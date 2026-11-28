@@ -197,7 +197,7 @@ FROM totals t LEFT JOIN details d ON true ORDER BY d.position DESC""",
         ORDER BY c.position DESC LIMIT 20 OFFSET 10000"""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    for name, query in queries.items():
+    def record_plan(name, query):
         plan = json.loads(sql("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + query))
         output = {"query": query, "plan": plan}
         (folder / f"{label}-{name}.json").write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -206,3 +206,32 @@ FROM totals t LEFT JOIN details d ON true ORDER BY d.position DESC""",
         print(f"PLAN {label} {name} execution_ms={result['Execution Time']:.2f} "
               f"shared_hit={root.get('Shared Hit Blocks',0)} read={root.get('Shared Read Blocks',0)} "
               f"temp_written={root.get('Temp Written Blocks',0)}", flush=True)
+
+    for name, query in queries.items():
+        record_plan(name, query)
+
+    if not baseline:
+        # Only the disposable benchmark database, after the strict HTTP load.
+        # Never force an index scan or change production schema. Visibility-map
+        # coverage after normal writes and after vacuum are distinct cases.
+        index = "chezhi_perf_overview_covering_fixture"
+        reference = queries["overview-combined"]
+        before = sql(projected(reference))
+        sql("CREATE INDEX " + index + " ON chezhi_cards (ref) "
+            "INCLUDE (revoked,expires,activated,device)")
+        try:
+            print("OVERVIEW_INDEX_EXPERIMENT bytes=" + sql(
+                "SELECT pg_relation_size('chezhi_perf_overview_covering_fixture')::text"), flush=True)
+            sql("ANALYZE chezhi_cards")
+            if sql(projected(reference)) != before:
+                raise AssertionError("overview covering index changed projection")
+            for trial in range(1, 4):
+                record_plan(f"overview-covering-dirty-{trial}", reference)
+            sql("VACUUM (ANALYZE) chezhi_cards")
+            if sql(projected(reference)) != before:
+                raise AssertionError("overview vacuum changed projection")
+            for trial in range(1, 4):
+                record_plan(f"overview-covering-vacuumed-{trial}", reference)
+        finally:
+            sql("DROP INDEX " + index)
+        print("OVERVIEW_INDEX_EXPERIMENT PASS exact projection; fixture index removed", flush=True)
