@@ -631,7 +631,39 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics):
         print(f"POOL cards={amount} instances={len(diagnostics)} before={baseline_metrics} after={end_metrics}",flush=True)
         plan_dir=os.getenv("CHEZHI_PLAN_DIR")
         if plan_dir and amount==100_000:
-            capture_plans(sql,plan_dir,"audited" if audited else "optimized",audited)
+            def experiment_load(stage):
+                # All stages use the same existing HTTPS load, two warmups,
+                # concurrency and sample counts. Separate from strict gates;
+                # experiment data cannot rescue a failed primary profile.
+                warmed = load(warmups)
+                if any(event[1] != 200 for event in warmed):
+                    print(f"OVERVIEW_INDEX_HTTP_WARMUP stage={stage} "
+                          f"errors={sum(e[1]!=200 for e in warmed)}", flush=True)
+                trial_p95 = {name: [] for name in paths}
+                all_status = {name: Counter() for name in paths}
+                for trial in range(1, trials + 1):
+                    before = benchmark_cpu_sample()
+                    events = load(iterations)
+                    resources = benchmark_cpu_delta(before, benchmark_cpu_sample())
+                    print(f"OVERVIEW_INDEX_HTTP_RESOURCES stage={stage} trial={trial} "
+                          f"counters={json.dumps(resources,sort_keys=True)}", flush=True)
+                    for name in paths:
+                        selected = [event for event in events if event[0] == name]
+                        statuses = Counter(e[1] for e in selected)
+                        all_status[name].update(statuses)
+                        samples = [e[2] for e in selected if e[1] == 200]
+                        p95 = perc(samples, 95) if samples else None
+                        trial_p95[name].append(p95)
+                        print(f"OVERVIEW_INDEX_HTTP stage={stage} trial={trial} section={name} "
+                              f"p95_ms={p95} statuses={dict(statuses)}", flush=True)
+                for name, values in trial_p95.items():
+                    complete = all(v is not None for v in values) and all_status[name] == Counter({200: 16*iterations*trials})
+                    p95 = median(values) if complete else None
+                    print(f"OVERVIEW_INDEX_HTTP_SUMMARY stage={stage} section={name} "
+                          f"median_trial_p95_ms={p95} all_success={complete}", flush=True)
+
+            capture_plans(sql,plan_dir,"audited" if audited else "optimized",audited,
+                          experiment_load if benchmark and not audited else None)
     print(f"PERFORMANCE_500MS_TARGET {'PASS' if slo_pass else 'MISS'} trials={trials} samples_per_page_per_trial={16*iterations}",flush=True)
     if strict:
         if not slo_pass:
