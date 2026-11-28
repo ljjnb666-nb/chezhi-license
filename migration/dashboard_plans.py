@@ -245,3 +245,147 @@ FROM totals t LEFT JOIN details d ON true ORDER BY d.position DESC""",
         if experiment_load:
             experiment_load("reference-after")
         print("OVERVIEW_INDEX_EXPERIMENT PASS exact projection; fixture index removed", flush=True)
+        projection_experiment(sql, projected, reference, record_plan, now, start, end)
+
+
+def projection_experiment(sql, projected, reference, record_plan, now, start, end):
+    """Disposable-only exact, transactionally maintained projection prototype.
+
+    The order quantity and status histogram are updated in the same transaction
+    as card mutations. Expiration is still evaluated at query time, not cached.
+    No production tables, grants, migration or server query are changed.
+    """
+    database = sql("SELECT current_database()")
+    if not database.startswith("chezhi_server_"):
+        raise AssertionError("projection experiment requires disposable database")
+
+    setup = """
+    BEGIN;
+    LOCK TABLE chezhi_cards IN SHARE ROW EXCLUSIVE MODE;
+    CREATE SCHEMA chezhi_perf_projection;
+    CREATE TABLE chezhi_perf_projection.quantities(ref text PRIMARY KEY,n bigint NOT NULL);
+    CREATE TABLE chezhi_perf_projection.status(kind integer NOT NULL,expiry numeric NOT NULL,
+        n bigint NOT NULL,PRIMARY KEY(kind,expiry));
+    INSERT INTO chezhi_perf_projection.quantities
+        SELECT ref,count(*) FROM chezhi_cards GROUP BY ref;
+    INSERT INTO chezhi_perf_projection.status
+        SELECT CASE WHEN revoked THEN 0 WHEN activated IS NULL THEN 1
+                    WHEN device='' THEN 2 ELSE 3 END,
+               CASE WHEN revoked OR activated IS NULL THEN 0::numeric
+                    ELSE coalesce(expires,315537897600::numeric) END,
+               count(*) FROM chezhi_cards GROUP BY 1,2;
+    CREATE FUNCTION chezhi_perf_projection.maintain() RETURNS trigger
+    LANGUAGE plpgsql SET search_path=pg_catalog,public AS $body$
+    DECLARE source text; negative boolean;
+    BEGIN
+        CASE TG_OP
+        WHEN 'INSERT' THEN source := 'SELECT ref,revoked,activated,expires,device,1 AS delta FROM new_rows';
+        WHEN 'DELETE' THEN source := 'SELECT ref,revoked,activated,expires,device,-1 AS delta FROM old_rows';
+        WHEN 'UPDATE' THEN source := 'SELECT ref,revoked,activated,expires,device,-1 AS delta FROM old_rows
+            UNION ALL SELECT ref,revoked,activated,expires,device,1 AS delta FROM new_rows';
+        ELSE RAISE EXCEPTION 'unsupported projection mutation';
+        END CASE;
+        EXECUTE 'WITH changed AS (
+            INSERT INTO chezhi_perf_projection.quantities(ref,n)
+            SELECT ref,sum(delta) FROM ('||source||') d GROUP BY ref HAVING sum(delta)<>0 ORDER BY ref
+            ON CONFLICT(ref) DO UPDATE SET n=quantities.n+excluded.n RETURNING n
+        ) SELECT coalesce(bool_or(n<0),false) FROM changed' INTO negative;
+        IF negative THEN RAISE EXCEPTION 'negative projected quantity'; END IF;
+        EXECUTE 'WITH facts AS (
+            SELECT CASE WHEN revoked THEN 0 WHEN activated IS NULL THEN 1
+                        WHEN device='''' THEN 2 ELSE 3 END AS kind,
+                   CASE WHEN revoked OR activated IS NULL THEN 0::numeric
+                        ELSE coalesce(expires,315537897600::numeric) END AS expiry,delta
+            FROM ('||source||') d
+        ), changed AS (
+            INSERT INTO chezhi_perf_projection.status(kind,expiry,n)
+            SELECT kind,expiry,sum(delta) FROM facts GROUP BY kind,expiry
+                HAVING sum(delta)<>0 ORDER BY kind,expiry
+            ON CONFLICT(kind,expiry) DO UPDATE SET n=status.n+excluded.n RETURNING n
+        ) SELECT coalesce(bool_or(n<0),false) FROM changed' INTO negative;
+        IF negative THEN RAISE EXCEPTION 'negative projected status'; END IF;
+        RETURN NULL;
+    END $body$;
+    CREATE TRIGGER chezhi_perf_projection_insert AFTER INSERT ON chezhi_cards
+        REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT
+        EXECUTE FUNCTION chezhi_perf_projection.maintain();
+    CREATE TRIGGER chezhi_perf_projection_update AFTER UPDATE ON chezhi_cards
+        REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT
+        EXECUTE FUNCTION chezhi_perf_projection.maintain();
+    CREATE TRIGGER chezhi_perf_projection_delete AFTER DELETE ON chezhi_cards
+        REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT
+        EXECUTE FUNCTION chezhi_perf_projection.maintain();
+    COMMIT;
+    """
+    cleanup = """BEGIN;
+    DROP TRIGGER chezhi_perf_projection_insert ON chezhi_cards;
+    DROP TRIGGER chezhi_perf_projection_update ON chezhi_cards;
+    DROP TRIGGER chezhi_perf_projection_delete ON chezhi_cards;
+    DROP SCHEMA chezhi_perf_projection CASCADE;
+    COMMIT;"""
+    candidate = f"""WITH sales AS (
+        SELECT CASE WHEN o.channel<>'test' AND o.created>={start}::numeric
+            AND o.created<{end}::numeric THEN floor((o.created-{start}::numeric)/86400)::int END AS day,
+            q.n AS cards,o.channel<>'test' AS paid,q.n::numeric*o.cents AS cents
+        FROM chezhi_perf_projection.quantities q JOIN chezhi_orders o USING(ref) WHERE q.n>0
+    ), rolled AS (
+        SELECT grouping(day) AS summary,day,coalesce(sum(cards) FILTER (WHERE paid),0) AS cards,
+            count(*) FILTER (WHERE paid) AS orders,coalesce(sum(cents) FILTER (WHERE paid),0) AS cents
+        FROM sales GROUP BY GROUPING SETS ((day),())
+    ), statuses AS (
+        SELECT coalesce(sum(n),0) AS total,
+            coalesce(sum(n) FILTER (WHERE kind=0),0) AS revoked,
+            coalesce(sum(n) FILTER (WHERE kind IN (2,3) AND expiry<={now}::numeric),0) AS expired,
+            coalesce(sum(n) FILTER (WHERE kind=1),0) AS unused,
+            coalesce(sum(n) FILTER (WHERE kind=2 AND expiry>{now}::numeric),0) AS unbound
+        FROM chezhi_perf_projection.status WHERE n>0
+    )
+    SELECT summary,day,cards,orders,cents,
+        CASE WHEN summary=1 THEN total ELSE 0 END,
+        CASE WHEN summary=1 THEN revoked ELSE 0 END,
+        CASE WHEN summary=1 THEN expired ELSE 0 END,
+        CASE WHEN summary=1 THEN unused ELSE 0 END,
+        CASE WHEN summary=1 THEN unbound ELSE 0 END
+    FROM rolled CROSS JOIN statuses"""
+
+    def equality():
+        return "SELECT ((" + projected(reference) + ")::jsonb = (" + projected(candidate) + ")::jsonb)::text"
+
+    sql(setup)
+    try:
+        sql("ANALYZE chezhi_perf_projection.quantities; ANALYZE chezhi_perf_projection.status")
+        if sql(equality()) != "true":
+            raise AssertionError("projection initial parity")
+        print("OVERVIEW_PROJECTION rows=" + sql(
+            "SELECT (SELECT count(*) FROM chezhi_perf_projection.quantities)||'|'||"
+            "(SELECT count(*) FROM chezhi_perf_projection.status)"), flush=True)
+        for trial in range(1, 4):
+            record_plan(f"overview-projection-{trial}", candidate)
+        # Mutate a dedicated order and card in one transaction, including
+        # active, unbound, revoked, delete and rollback. Each check shares
+        # a statement snapshot with its reference and reads its own writes.
+        ref = "'perf-projection-exclusive-fixture'"
+        insert_order = f"INSERT INTO chezhi_orders(ref,channel,cents,days,created) VALUES ({ref},'wechat',123,1,{now})"
+        insert_card = f"""INSERT INTO chezhi_cards(id,hash,prefix,ref,created,days,device,revoked)
+            SELECT left(h,24),h,'ABCDE',{ref},{now},1,'',false
+            FROM (SELECT repeat('c',64) AS h) x"""
+        where = f" WHERE ref={ref}"
+        steps = [insert_order, insert_card,
+                 f"UPDATE chezhi_cards SET activated={now},expires={now}+86400,device=repeat('b',64)" + where,
+                 "UPDATE chezhi_cards SET device=''" + where,
+                 "UPDATE chezhi_cards SET revoked=true" + where,
+                 "DELETE FROM chezhi_cards" + where,
+                 "DELETE FROM chezhi_orders" + where]
+        transaction = "BEGIN;" + ";".join(step + ";" + equality() for step in steps) + ";ROLLBACK;"
+        checks = sql(transaction).splitlines()
+        if checks != ["true"] * len(steps) or sql(equality()) != "true":
+            raise AssertionError("projection mutation/rollback parity")
+        # Verify actual rollback of changed counts, not just a net-zero batch.
+        check = sql("BEGIN;UPDATE chezhi_cards SET revoked=NOT revoked WHERE ref='http-scale-1';"
+                    + equality() + ";ROLLBACK;").splitlines()
+        if check != ["true"] or sql(equality()) != "true":
+            raise AssertionError("projection rollback parity")
+        print("OVERVIEW_PROJECTION_PARITY PASS initial mutation delete rollback", flush=True)
+    finally:
+        sql(cleanup)
+
