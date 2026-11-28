@@ -105,3 +105,10 @@
 - 文件系统 CI [46144279066](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/46144279066) job 140976777985 已通过：真实 2 MiB tmpfs ENOSPC、真实子进程 SIGKILL、两文件不匹配在任何模拟 DB 命令前拒绝、显式恢复旧配对通过。此为 Linux 合成程序 fixture，不等同手机突然掉电。
 - 桌面固定源码 1e1de17；真实 SDK DLL 已独立验证。新增独立 Windows 打包工作流下载固定 SDK archive，使用无执行能力的合成资源、保留 .invalid 域名和虚构信任字段，仅在 CI 私有副本替换 CoreHash；实际调用原 Build-LicensedCandidate.ps1，检查无效 SDK/core/Origin/部署 ID 拒绝、成功清单及 AMD64 PE。不得运行或上传生成的 fixture EXE。此工作流不构建认证核心、不连接校园网、不生成正式安装包。
 - 真实桌面构建仍需要操作者提供经独立审核的 CoreHash 对应核心产物，以及授权服务器 Origin、部署 ID、公开签名 key、可信 CA（若需要）；不得从待连接的未认证服务器盲信信任材料。签名、安装/卸载、实机联调和正式发布另验收。缺少这些输入时不伪造、不用 fixture 替代。
+
+## 12. M8.1 打包验收结论
+
+- 首次打包演练 46146415527 失败；修正工作流 PowerShell 自动变量 args 命名冲突、摘要大小写比较及清理变量初始化（d28b01e）。
+- [46146427512](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/46146427512) job 140983389365 PASS，日志 M8_DESKTOP_PACKAGING_FIXTURE_PASS。固定 SDK 实际下载与摘要核对、原打包脚本实际编译、四类无效输入拒绝、精确文件清单、构建清单和 AMD64 PE 检查成功。未运行或上传 fixture EXE，未构建真实核心。
+- M8.1 可关闭离线准备与演练范围；维护操作规程已固化，实际设备独占控制、可信旧配对及实机备份恢复证据仍待获取。真实桌面安装包仍依赖实际部署信任和经授权审查的核心产物、签名及安装验收。不得把离线准备完成标记为正式部署完成。
+- 下一门禁 M8.2：取得手机持续运行、资源、原有授权状态和备份证据；不允许为缩短等待而重启、升级或重置长跑计时。生产 HOLD。
