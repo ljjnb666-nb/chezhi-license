@@ -981,3 +981,37 @@ by an independent periodic checker after expiry. No checker is
 installed automatically. Same-UID tampering and untrusted ancestors
 remain outside the boundary. Real Termux flock/fsync behavior and
 independent liveness scheduling remain unverified. No phone action.
+
+### M7 regression and controlled optimization experiment
+
+CI 46139492956 on 6a663c4: 12/13 jobs passed. The source and packaged
+observer each passed all eight tests; exact 14-entry ZIP verification
+passed. Both strict 100k candidate overview profiles missed the
+500 ms gate (594.1 / 595.6 ms, 45 / 50 slow overview samples).
+The 100k orders P95 was 354.8 / 372.4 ms. Both mixed phases returned
+320/320 successful reads, first-attempt issuance and activation,
+no increase in pool waits or admission rejections. Representative
+post-load overview-combined SQL plans were 60.53 / 58.92 ms, no
+physical shared reads or temporary writes. Host CPU pressure was
+high and harness CPU consumption increased relative to prior passing
+runs; those counters do not establish a sole cause. No repeated
+retry to erase the failure.
+
+Two exact overview query alternatives are now evaluated in the
+existing post-load disposable benchmark: narrower per-order
+quantities plus separate status aggregate, and join-first grouping
+with distinct paid-order counts. The consumed projection (summary
+status, lifetime sales, seven-day sales) must match the existing
+query in one statement/MVCC snapshot before plan collection.
+Record EXPLAIN ANALYZE BUFFERS for both. These are experiments, not
+the production query or proof of concurrent improvement. Empty,
+test-only, expiry, permanent card and boundary parity plus repeated
+strict HTTPS load remain mandatory before selecting a replacement.
+
+The observer self-test now includes a Linux subprocess fixture with
+real /dev/full output failure, persisted pending event IDs, restart
+replay, actual second-writer refusal, abrupt termination, and a
+separately invoked stale-checkpoint check. The stale timestamp is
+synthetically aged; no real 90-second wait or Android execution is
+claimed. No phone operation, external delivery or production changes.
+HOLD until the next CI and further performance remediation.
