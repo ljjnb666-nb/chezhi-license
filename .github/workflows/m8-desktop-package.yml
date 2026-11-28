@@ -37,6 +37,7 @@ jobs:
           $sdkHash='fa84d9903ad772cef3d7e672b64554282a572acdc248e68a6d3997139fcc1a89'
           $root=(Resolve-Path desktop).Path
           if ((git -C $root rev-parse HEAD).Trim() -cne $pin) { throw 'Desktop checkout mismatch' }
+          $original=$null
           $work=Join-Path $env:RUNNER_TEMP ('m8-desktop-'+[Guid]::NewGuid().ToString('N'))
           [void](New-Item -ItemType Directory -Path $work)
           try {
@@ -57,9 +58,9 @@ jobs:
               $fixture=[regex]::Replace($raw,$pattern,('private const string CoreHash = "'+$coreHash+'";'))
               [IO.File]::WriteAllText($program,$fixture,[Text.UTF8Encoding]::new($false))
               $builder=Join-Path $root 'Build-LicensedCandidate.ps1'
-              $args=@{CorePath=$core;SdkPath=$sdk;SdkSha256=$sdkHash;Origin='https://m8-packaging.invalid';Deployment=('1'*64);SigningKey=('2'*64)}
+              $buildInputs=@{CorePath=$core;SdkPath=$sdk;SdkSha256=$sdkHash;Origin='https://m8-packaging.invalid';Deployment=('1'*64);SigningKey=('2'*64)}
               function Require-Denial($overrides) {
-                  $test=$args.Clone()
+                  $test=$buildInputs.Clone()
                   foreach ($k in $overrides.Keys) { $test[$k]=$overrides[$k] }
                   $denied=$false
                   try { & $builder @test } catch { $denied=$true }
@@ -72,7 +73,7 @@ jobs:
               [IO.File]::WriteAllBytes($wrong,[byte[]](1,2,3))
               Require-Denial @{CorePath=$wrong}
               if (Get-ChildItem -LiteralPath $root -Directory -Filter 'build-licensed-candidate-*') { throw 'Denied build left output' }
-              & $builder @args
+              & $builder @buildInputs
               $dirs=@(Get-ChildItem -LiteralPath $root -Directory -Filter 'build-licensed-candidate-*')
               if ($dirs.Count -ne 1) { throw 'Unexpected output count' }
               $folder=$dirs[0].FullName
@@ -82,7 +83,7 @@ jobs:
               $manifest=Get-Content -LiteralPath (Join-Path $folder 'candidate-manifest.json') -Raw | ConvertFrom-Json
               $exe=Join-Path $folder 'CheZhi-LicensedCandidate.exe'
               $outHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-              if ($manifest.status -cne 'NON_RELEASE_CANDIDATE' -or $manifest.sdkSource -cne '57369b9097534530db1b018e2ff9adbaa24c6578' -or $manifest.sdkSha256 -cne $sdkHash -or $manifest.coreSha256 -cne $coreHash -or $manifest.origin -cne $args.Origin -or $manifest.deployment -cne $args.Deployment -or $manifest.signingKey -cne $args.SigningKey -or $manifest.exeSha256 -cne $outHash) { throw 'Package manifest mismatch' }
+              if ($manifest.status -cne 'NON_RELEASE_CANDIDATE' -or $manifest.sdkSource -cne '57369b9097534530db1b018e2ff9adbaa24c6578' -or $manifest.sdkSha256 -cne $sdkHash -or $manifest.coreSha256 -cne $coreHash -or $manifest.origin -cne $buildInputs.Origin -or $manifest.deployment -cne $buildInputs.Deployment -or $manifest.signingKey -cne $buildInputs.SigningKey -or $manifest.exeSha256.ToLowerInvariant() -cne $outHash) { throw 'Package manifest mismatch' }
               if ((Get-FileHash -LiteralPath (Join-Path $folder 'chezhi_license_sdk.dll') -Algorithm SHA256).Hash.ToLowerInvariant() -cne $sdkHash) { throw 'Packaged SDK mismatch' }
               $bytes=[IO.File]::ReadAllBytes($exe)
               if ($bytes.Length -lt 64 -or $bytes[0] -ne 77 -or $bytes[1] -ne 90) { throw 'Not PE' }
