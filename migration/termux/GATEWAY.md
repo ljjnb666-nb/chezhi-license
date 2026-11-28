@@ -1015,3 +1015,30 @@ separately invoked stale-checkpoint check. The stale timestamp is
 synthetically aged; no real 90-second wait or Android execution is
 claimed. No phone operation, external delivery or production changes.
 HOLD until the next CI and further performance remediation.
+
+### Controlled covering index experiment (M7-D)
+
+CI 46140635695 on 54fdda8: 12/13 passed; source and packaged observer
+each passed nine tests, including the real subprocess failure fixture.
+Exact 14-entry ZIP verification passed. Strict overview P95 missed twice
+(610.6 / 579.9 ms). Both experimental SQL projections matched the
+original but were slower: original 58.25 / 59.26 ms, split
+60.35 / 62.02 ms, join-first 207.82 / 207.46 ms with 806 temp blocks
+written per measured plan. Reject both rewrites.
+
+Next experimental lever is a covering B-tree on cards(ref), including
+revoked, expires, activated and device. This is fixture-only DDL in the
+fresh disposable database after the original strict load and plan
+capture. Record its byte size; compare normalized projections and
+three plans before and after VACUUM ANALYZE. Run the existing HTTPS
+reader workload (same concurrency, warmup and samples) in four
+separately labeled stages: reference-before, covering-dirty,
+covering-vacuumed, reference-after. Dirty denotes normal visibility
+after the prior benchmark, not a guaranteed heap-fetch count. Do not
+force index scans. Drop the index in finally and verify projection
+again. Post-drop comparison is only a drift control because vacuum
+may improve heap visibility. Inspect plans, heap fetches, resource
+counters, status codes and per-section P95. This sequential experiment
+does not establish write overhead, sustained load or phone performance.
+No production migration or query change. Original capacity gate is
+unchanged; experimental success cannot rescue its failure.
