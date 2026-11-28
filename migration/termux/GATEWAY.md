@@ -1042,3 +1042,33 @@ counters, status codes and per-section P95. This sequential experiment
 does not establish write overhead, sustained load or phone performance.
 No production migration or query change. Original capacity gate is
 unchanged; experimental success cannot rescue its failure.
+
+### M7-D: reject covering index and evaluate exact incremental projection
+
+CI 46141118340 on ab41ee5 passed 13/13; strict overview P95
+358.9 / 379.7 ms (zero slow overview samples). Previous misses remain
+evidence. Index experiment 7,716,864 bytes per fixture; overview P95:
+reference-before 336.35 / 356.95 ms; covering-dirty 362.92 / 347.40 ms;
+covering-vacuumed 375.61 / 374.01 ms; reference-after 390.78 / 364.48 ms.
+Covering plans still reported 2713 shared hits; no consistent HTTP
+benefit. Reject the covering index as a production migration.
+
+The next disposable-only experiment maintains order card quantities
+and exact status/expiry histograms in the same transaction as card
+INSERT/UPDATE/DELETE, using statement transition tables and sorted
+delta upserts. Backfill locks the source table. Expiry is evaluated
+at the actual query timestamp, including equality, and permanent cards
+are represented by a sentinel outside the valid instant domain.
+Orders without cards and test revenue retain the original semantics.
+The prototype compares its consumed projection to the live query in
+one MVCC snapshot; checks activation, expiry equality, unbinding,
+revocation, deletion, rollback of nonzero deltas and committed update
+visibility across connections; records three candidate SQL plans.
+Tables/triggers are created only after strict load in the disposable
+database and removed in finally. No production migrations, runtime
+grants, query switch or deployment. A production design would still
+require TRUNCATE/import/restore handling, concurrent write and
+deadlock/retry testing, privileges, reconciliation, cardinality and
+zero-bucket retention bounds, and repeated actual HTTP/mixed load.
+Synthetic identical expiry timestamps may overstate compression;
+test realistic high-cardinality expiry distributions before selection.
