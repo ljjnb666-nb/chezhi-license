@@ -481,6 +481,64 @@ class Tests(unittest.TestCase):
                 fcntl.flock(second, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+    @unittest.skipUnless(os.name == "posix" and Path("/dev/full").exists(),
+                         "Linux real output failure fixture")
+    def test_real_process_output_failure_and_replay(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as root:
+            status, state = Path(root) / "status", Path(root) / "observer"
+            status.mkdir(mode=0o700)
+            state.mkdir(mode=0o700)
+            now = dt.datetime.now(UTC)
+            current = {**self.s, "started_utc": (now-dt.timedelta(seconds=60)).isoformat().replace("+00:00", "Z"),
+                       "observed_utc": now.isoformat().replace("+00:00", "Z"),
+                       "alert_5xx_open": True}
+            target = status / "status.json"
+            target.write_text(json.dumps(current))
+            target.chmod(0o600)
+            cmd = [sys.executable, os.path.abspath(__file__), "--directory", str(status),
+                   "--state-directory", str(state), "--watch"]
+            check = [sys.executable, os.path.abspath(__file__), "--state-directory", str(state), "--check-state"]
+            with open("/dev/full", "wb") as full:
+                failed = subprocess.run(cmd, stdout=full, stderr=subprocess.PIPE, timeout=10)
+            self.assertNotEqual(failed.returncode, 0)
+            with private_directory(str(state)) as fd:
+                pending = read_state(fd)
+                self.assertEqual(len(pending["pending"]), 2)
+                expected = ["gateway_observer id=" + e["id"] + " " + e["event"] for e in pending["pending"]]
+            self.assertEqual(subprocess.run(check, capture_output=True, timeout=5).returncode, 2)
+            output = Path(root) / "replay.log"
+            with output.open("wb") as sink, subprocess.Popen(cmd, stdout=sink, stderr=subprocess.DEVNULL) as proc:
+                try:
+                    deadline = time.monotonic() + 10
+                    while time.monotonic() < deadline:
+                        with private_directory(str(state)) as fd:
+                            saved = read_state(fd)
+                        if saved and not saved["pending"]:
+                            break
+                        if proc.poll() is not None:
+                            self.fail("observer exited before durable replay")
+                        time.sleep(0.05)
+                    else:
+                        self.fail("replay did not acknowledge")
+                    self.assertEqual(output.read_text().splitlines(), expected)
+                    self.assertEqual(subprocess.run(check, capture_output=True, timeout=5).returncode, 0)
+                    # A second actual writer must not acquire the lease.
+                    second = subprocess.run(cmd, capture_output=True, timeout=5)
+                    self.assertNotEqual(second.returncode, 0)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                    proc.wait(timeout=5)
+            # The independent check is freshness, not PID existence.
+            with private_directory(str(state)) as fd:
+                stale = {"version": 1, "last": None, "unavailable": True,
+                         "updated_utc": (dt.datetime.now(UTC)-dt.timedelta(seconds=91)).isoformat().replace("+00:00", "Z"),
+                         "pending": []}
+                save_state(fd, stale)
+            self.assertEqual(subprocess.run(check, capture_output=True, timeout=5).returncode, 2)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory")
