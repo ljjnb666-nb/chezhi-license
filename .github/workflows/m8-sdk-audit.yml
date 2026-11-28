@@ -1,0 +1,64 @@
+name: M8 independent SDK artifact audit
+
+on:
+  push:
+    branches: [audit/m8-deployment-readiness]
+    paths: ['.github/workflows/m8-sdk-audit.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Download fixed SDK archive and check independent digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = ljjnb666-nb/chezhi-license
+          mkdir -m 700 "$RUNNER_TEMP/m8-sdk-audit"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15262098125" > "$RUNNER_TEMP/m8-sdk-audit/metadata.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15262098125/zip" > "$RUNNER_TEMP/m8-sdk-audit/sdk.zip"
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, stat, struct, zipfile
+
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "m8-sdk-audit"
+          archive_sha = "4c429c24440bef41b8cce234998b92dc19f6b7af984e02410798ff9b9cdee386"
+          dll_sha = "fa84d9903ad772cef3d7e672b64554282a572acdc248e68a6d3997139fcc1a89"
+          source = "57369b9097534530db1b018e2ff9adbaa24c6578"
+          metadata = json.loads((root/"metadata.json").read_text())
+          assert metadata["id"] == 15262098125
+          assert metadata["workflow_run"]["id"] == 46143707837
+          assert metadata["name"] == "m8-windows-x64-sdk-unsigned-candidate"
+          assert not metadata["expired"] and metadata["digest"] == "sha256:" + archive_sha
+          archive = root/"sdk.zip"
+          limit = 64*1024*1024
+          assert archive.stat().st_size <= limit
+          assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive_sha
+          with zipfile.ZipFile(archive) as z:
+              expected = {"chezhi_license_sdk.dll", "SHA256SUMS", "source-commit.txt", "NOTICE", "build-info.txt"}
+              entries = z.infolist()
+              assert len(entries) == len(expected) and {e.filename for e in entries} == expected
+              assert sum(e.file_size for e in entries) <= limit
+              for entry in entries:
+                  assert not entry.is_dir() and not entry.flag_bits & 1
+                  assert stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFREG)
+              assert z.read("source-commit.txt").decode("ascii").splitlines() == [source]
+              assert z.read("SHA256SUMS").decode("ascii").splitlines() == [dll_sha+"  chezhi_license_sdk.dll"]
+              assert z.read("NOTICE").decode("ascii").splitlines() == ["UNSIGNED NON-RELEASE SDK CANDIDATE; NO PRODUCTION TRUST CONFIGURATION"]
+              dll = z.read("chezhi_license_sdk.dll")
+              assert hashlib.sha256(dll).hexdigest() == dll_sha
+              assert len(dll) >= 64 and dll[:2] == b"MZ"
+              off = struct.unpack_from("<I", dll, 60)[0]
+              assert off+26 <= len(dll) and dll[off:off+4] == b"PE\x00\x00"
+              assert struct.unpack_from("<H",dll,off+4)[0] == 0x8664
+              assert struct.unpack_from("<H",dll,off+22)[0] & 0x2000
+              assert struct.unpack_from("<H",dll,off+24)[0] == 0x20b
+              build = z.read("build-info.txt").decode("utf-8-sig")
+              assert "GOOS=windows" in build and "GOARCH=amd64" in build
+          print("M8_SDK_INDEPENDENT_ARCHIVE_PASS id=15262098125 source="+source+" dll_sha256="+dll_sha,flush=True)
+          PY
