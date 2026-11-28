@@ -305,7 +305,7 @@ def projection_experiment(sql, projected, reference, record_plan, now, start, en
         ) SELECT coalesce(bool_or(n<0),false) FROM changed' INTO negative;
         IF negative THEN RAISE EXCEPTION 'negative projected status'; END IF;
         RETURN NULL;
-    END $body$;
+    END; $body$;
     CREATE TRIGGER chezhi_perf_projection_insert AFTER INSERT ON chezhi_cards
         REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT
         EXECUTE FUNCTION chezhi_perf_projection.maintain();
@@ -365,12 +365,13 @@ def projection_experiment(sql, projected, reference, record_plan, now, start, en
         # active, unbound, revoked, delete and rollback. Each check shares
         # a statement snapshot with its reference and reads its own writes.
         ref = "'perf-projection-exclusive-fixture'"
-        insert_order = f"INSERT INTO chezhi_orders(ref,channel,cents,days,created) VALUES ({ref},'wechat',123,1,{now})"
+        insert_order = f"INSERT INTO chezhi_orders(ref,channel,cents,days,created) VALUES ({ref},'wechat',123,1,{now}-86400)"
         insert_card = f"""INSERT INTO chezhi_cards(id,hash,prefix,ref,created,days,device,revoked)
-            SELECT left(h,24),h,'ABCDE',{ref},{now},1,'',false
+            SELECT left(h,24),h,'ABCDE',{ref},{now}-86400,1,'',false
             FROM (SELECT repeat('c',64) AS h) x"""
         where = f" WHERE ref={ref}"
         steps = [insert_order, insert_card,
+                 f"UPDATE chezhi_cards SET activated={now}-86400,expires={now},device=repeat('b',64)" + where,
                  f"UPDATE chezhi_cards SET activated={now},expires={now}+86400,device=repeat('b',64)" + where,
                  "UPDATE chezhi_cards SET device=''" + where,
                  "UPDATE chezhi_cards SET revoked=true" + where,
@@ -385,7 +386,17 @@ def projection_experiment(sql, projected, reference, record_plan, now, start, en
                     + equality() + ";ROLLBACK;").splitlines()
         if check != ["true"] or sql(equality()) != "true":
             raise AssertionError("projection rollback parity")
-        print("OVERVIEW_PROJECTION_PARITY PASS initial mutation delete rollback", flush=True)
+        # Check committed deltas from a new psql connection and restore the
+        # exact original boolean values with the inverse update.
+        sql("UPDATE chezhi_cards SET revoked=NOT revoked WHERE ref='http-scale-1'")
+        try:
+            if sql(equality()) != "true":
+                raise AssertionError("projection committed update parity")
+        finally:
+            sql("UPDATE chezhi_cards SET revoked=NOT revoked WHERE ref='http-scale-1'")
+        if sql(equality()) != "true":
+            raise AssertionError("projection restored update parity")
+        print("OVERVIEW_PROJECTION_PARITY PASS initial expiry boundary mutation delete rollback commit", flush=True)
     finally:
         sql(cleanup)
 
