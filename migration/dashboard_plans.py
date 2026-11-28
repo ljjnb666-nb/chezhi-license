@@ -8,7 +8,7 @@ STATUS = """CASE WHEN c.revoked THEN '已吊销'
     WHEN c.device='' THEN '已解绑' ELSE '已激活' END"""
 
 
-def capture_plans(sql, folder, label, baseline):
+def capture_plans(sql, folder, label, baseline, experiment_load=None):
     now, start, end = [int(x) for x in sql("""SELECT
         (62135596800+floor(extract(epoch FROM now())))::bigint,
         (62135596800+extract(epoch FROM (
@@ -217,6 +217,8 @@ FROM totals t LEFT JOIN details d ON true ORDER BY d.position DESC""",
         index = "chezhi_perf_overview_covering_fixture"
         reference = queries["overview-combined"]
         before = sql(projected(reference))
+        if experiment_load:
+            experiment_load("reference-before")
         sql("CREATE INDEX " + index + " ON chezhi_cards (ref) "
             "INCLUDE (revoked,expires,activated,device)")
         try:
@@ -227,11 +229,19 @@ FROM totals t LEFT JOIN details d ON true ORDER BY d.position DESC""",
                 raise AssertionError("overview covering index changed projection")
             for trial in range(1, 4):
                 record_plan(f"overview-covering-dirty-{trial}", reference)
+            if experiment_load:
+                experiment_load("covering-dirty")
             sql("VACUUM (ANALYZE) chezhi_cards")
             if sql(projected(reference)) != before:
                 raise AssertionError("overview vacuum changed projection")
             for trial in range(1, 4):
                 record_plan(f"overview-covering-vacuumed-{trial}", reference)
+            if experiment_load:
+                experiment_load("covering-vacuumed")
         finally:
             sql("DROP INDEX " + index)
+        if sql(projected(reference)) != before:
+            raise AssertionError("overview index removal changed projection")
+        if experiment_load:
+            experiment_load("reference-after")
         print("OVERVIEW_INDEX_EXPERIMENT PASS exact projection; fixture index removed", flush=True)
