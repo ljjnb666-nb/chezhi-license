@@ -1,0 +1,39 @@
+name: M8.4 private gateway transport rehearsal
+
+on:
+  push:
+    branches: [audit/m8-deployment-readiness]
+    paths: ['.github/workflows/m8-private-transport.yml', 'migration/termux/test-m8-private-transport.py']
+
+permissions:
+  contents: read
+
+jobs:
+  private-transport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Build exact frozen gateway
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = ljjnb666-nb/chezhi-license
+          git fetch --no-tags --depth=1 origin 63c3ab685703166e85212c7eda5eb24393389da6
+          mkdir -m 700 "$RUNNER_TEMP/m84-frozen"
+          git archive 63c3ab685703166e85212c7eda5eb24393389da6 | tar -x -C "$RUNNER_TEMP/m84-frozen"
+          (cd "$RUNNER_TEMP/m84-frozen" && go build -trimpath -o "$RUNNER_TEMP/m84-gateway" ./cmd/license-gateway)
+      - name: Real restricted SSH local forwarding and TLS policy
+        run: |
+          set -euo pipefail
+          test -x /usr/sbin/sshd
+          sudo mkdir -p /run/sshd
+          M8_GATEWAY_BIN="$RUNNER_TEMP/m84-gateway" timeout 120s python3 migration/termux/test-m8-private-transport.py
