@@ -1,0 +1,133 @@
+name: M8 frozen deployment artifact audit
+
+on:
+  push:
+    branches: [audit/m8-deployment-readiness]
+    paths: ['.github/workflows/m8-deployment-audit.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify-frozen-artifacts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 63c3ab685703166e85212c7eda5eb24393389da6
+          persist-credentials: false
+      - name: Download immutable archives from successful frozen run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = ljjnb666-nb/chezhi-license
+          mkdir -m 700 "$RUNNER_TEMP/m8-audit"
+          for pair in gateway:15260894847 android:15260954704 windows:15260909851; do
+            name="${pair%%:*}"
+            id="${pair##*:}"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > "$RUNNER_TEMP/m8-audit/$name.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/m8-audit/$name.zip"
+          done
+      - name: Verify archive bytes, exact manifest and embedded source without executing payloads
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, stat, struct, subprocess, zipfile
+
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "m8-audit"
+          checkout = "bd29c5c736e3939a6cb87eb2fbcca562b3e30926"
+          run_id = 46141541549
+          records = {
+              "gateway": (15260894847, "local-license-gateway-android-arm64-unsigned", "e844f753a1143ec83eb61f27895793dcd9f55f42bf1633f6d07cdccf170ee980"),
+              "android": (15260954704, "termux-android-arm64-unsigned-staging", "0a40218b954779a76c5b2ec81723aa907977bddc498432e8b1f6f4c0e67ab60e"),
+              "windows": (15260909851, "windows-x64-ci-build", "20de3aee314cb85b852e61a62568017d8bd14e50ce47f7492b01cb631e4d2e77"),
+          }
+          android_files = {
+              "chezhi-server-android-arm64", "source-commit.txt", "build-info.txt", "NOTICE",
+              "migration/termux/staging.sh", "migration/termux/supervisor.sh",
+              "migration/termux/managed-backup.sh", "migration/termux/README.md",
+              "migration/postgres_runtime_grants.sql",
+          }
+          gateway_source = {
+              "GATEWAY.md", "cloudflared.disabled.yml", "gateway-service.sh",
+              "maintenance-preflight.sh", "postgres-logging.candidate.conf",
+              "encrypted-export.sh", "encrypted-receive.sh", "stage-loopback-tls.sh",
+              "postgres-log-retention.py", "gateway-status-observer.py",
+          }
+          limit = 64 * 1024 * 1024
+
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+
+          def check_archive(z, expected):
+              entries = z.infolist()
+              names = [e.filename for e in entries]
+              assert len(names) == len(set(names)), "duplicate archive entries"
+              # Directory entries are optional but only exact expected ancestors.
+              ancestors = {str(p) + "/" for name in expected for p in pathlib.PurePosixPath(name).parents if str(p) != "."}
+              assert set(names) - ancestors == expected, "unexpected archive members"
+              assert sum(e.file_size for e in entries) <= limit, "expanded size limit"
+              for e in entries:
+                  mode = stat.S_IFMT(e.external_attr >> 16)
+                  assert not (e.flag_bits & 1), "encrypted archive entry"
+                  if e.filename in ancestors:
+                      assert e.is_dir() and mode in (0, stat.S_IFDIR), "invalid directory entry"
+                  else:
+                      assert not e.is_dir() and mode in (0, stat.S_IFREG), "invalid file entry"
+
+          def manifest(z, expected):
+              actual = {}
+              for line in z.read("SHA256SUMS").decode("ascii").splitlines():
+                  m = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9_./-]+)", line)
+                  assert m and m[2] not in actual, "invalid manifest"
+                  actual[m[2]] = m[1]
+              assert set(actual) == expected, "manifest coverage mismatch"
+              for name, digest in actual.items():
+                  assert sha(z.read(name)) == digest, "manifest digest mismatch"
+              assert z.read("source-commit.txt") == (checkout + "\n").encode(), "checkout mismatch"
+
+          def arm64_elf(data):
+              assert data[:6] == b"\x7fELF\x02\x01" and len(data) >= 64
+              assert struct.unpack_from("<H", data, 18)[0] == 183, "not AArch64"
+
+          def amd64_pe(data):
+              assert data[:2] == b"MZ" and len(data) >= 64
+              off = struct.unpack_from("<I", data, 60)[0]
+              assert off + 26 <= len(data) and data[off:off+4] == b"PE\0\0"
+              assert struct.unpack_from("<H", data, off+4)[0] == 0x8664, "not AMD64"
+              assert struct.unpack_from("<H", data, off+24)[0] == 0x20b, "not PE32+"
+
+          for label, (ident, name, digest) in records.items():
+              meta = json.loads((root / (label + ".json")).read_text())
+              assert meta["id"] == ident and meta["name"] == name and not meta["expired"]
+              assert meta["workflow_run"]["id"] == run_id
+              assert meta["digest"] == "sha256:" + digest, "artifact metadata changed"
+              path = root / (label + ".zip")
+              assert path.stat().st_size <= limit
+              assert sha(path.read_bytes()) == digest, "outer archive digest mismatch"
+              if label == "gateway":
+                  subprocess.run(["python3", "migration/termux/verify-maintenance-zip.py",
+                                  str(path), digest, checkout], check=True)
+                  with zipfile.ZipFile(path) as z:
+                      arm64_elf(z.read("chezhi-gateway-android-arm64"))
+                      for name in gateway_source:
+                          assert z.read(name) == pathlib.Path("migration/termux", name).read_bytes(), "gateway source drift"
+              elif label == "android":
+                  with zipfile.ZipFile(path) as z:
+                      check_archive(z, android_files | {"SHA256SUMS"})
+                      manifest(z, android_files)
+                      arm64_elf(z.read("chezhi-server-android-arm64"))
+                      for name in android_files:
+                          if name.startswith("migration/"):
+                              assert z.read(name) == pathlib.Path(name).read_bytes(), "staging source drift"
+                      assert z.read("NOTICE") == b"UNSIGNED ANDROID STAGING CANDIDATE: build only; no phone or PostgreSQL 18 acceptance\n"
+              else:
+                  with zipfile.ZipFile(path) as z:
+                      check_archive(z, {"chezhi-license-win-x64.exe"})
+                      amd64_pe(z.read("chezhi-license-win-x64.exe"))
+              print("M8_ARTIFACT_VERIFIED", label, ident, digest, flush=True)
+          print("M8_ARTIFACT_AUDIT_PASS: archive integrity only; no installation, SDK DLL or production release")
+          PY
