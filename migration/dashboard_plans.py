@@ -119,6 +119,74 @@ FROM totals t LEFT JOIN details d ON true ORDER BY d.position DESC""",
             "orders-page": page.format(offset=80),
             "orders-deep": page.format(offset=5000),
         }
+    if not baseline:
+        # Experimental exact projections only: never replace the live SQL
+        # until correctness and repeated strict concurrent HTTP gates pass.
+        # Split: narrower per-order hash aggregate plus independent status scan.
+        queries["overview-experiment-split"] = f"""WITH quantities AS (
+            SELECT ref,count(*) AS cards FROM chezhi_cards GROUP BY ref
+        ), sales AS (
+            SELECT CASE WHEN o.channel<>'test' AND o.created>={start}::numeric
+                AND o.created<{end}::numeric THEN floor((o.created-{start}::numeric)/86400)::int END AS day,
+                q.cards,o.channel<>'test' AS paid,q.cards::numeric*o.cents AS cents
+            FROM quantities q JOIN chezhi_orders o USING(ref)
+        ), rolled AS (
+            SELECT grouping(day) AS summary,day,coalesce(sum(cards) FILTER (WHERE paid),0) AS cards,
+                count(*) FILTER (WHERE paid) AS orders,coalesce(sum(cents) FILTER (WHERE paid),0) AS cents
+            FROM sales GROUP BY GROUPING SETS ((day),())
+        ), statuses AS (
+            SELECT count(*) AS total,count(*) FILTER (WHERE revoked) AS revoked,
+                count(*) FILTER (WHERE NOT revoked AND expires<={now}::numeric) AS expired,
+                count(*) FILTER (WHERE NOT revoked AND activated IS NULL) AS unused,
+                count(*) FILTER (WHERE NOT revoked AND activated IS NOT NULL AND device=''
+                    AND (expires<={now}::numeric) IS NOT TRUE) AS unbound
+            FROM chezhi_cards
+        )
+        SELECT summary,day,cards,orders,cents,
+            CASE WHEN summary=1 THEN total ELSE 0 END,
+            CASE WHEN summary=1 THEN revoked ELSE 0 END,
+            CASE WHEN summary=1 THEN expired ELSE 0 END,
+            CASE WHEN summary=1 THEN unused ELSE 0 END,
+            CASE WHEN summary=1 THEN unbound ELSE 0 END
+        FROM rolled CROSS JOIN statuses"""
+        # Join-first: group the card facts directly by day and count distinct
+        # paid orders; trades the per-ref hash stage for a distinct aggregate.
+        queries["overview-experiment-join-first"] = f"""WITH sales AS (
+            SELECT CASE WHEN o.channel<>'test' AND o.created>={start}::numeric
+                AND o.created<{end}::numeric THEN floor((o.created-{start}::numeric)/86400)::int END AS day,
+                c.ref,o.channel<>'test' AS paid,o.cents,c.revoked,c.expires,c.activated,c.device
+            FROM chezhi_cards c JOIN chezhi_orders o USING(ref)
+        )
+        SELECT grouping(day),day,count(*) FILTER (WHERE paid),
+            count(DISTINCT ref) FILTER (WHERE paid),coalesce(sum(cents::numeric) FILTER (WHERE paid),0),
+            count(*),count(*) FILTER (WHERE revoked),
+            count(*) FILTER (WHERE NOT revoked AND expires<={now}::numeric),
+            count(*) FILTER (WHERE NOT revoked AND activated IS NULL),
+            count(*) FILTER (WHERE NOT revoked AND activated IS NOT NULL AND device=''
+                AND (expires<={now}::numeric) IS NOT TRUE)
+        FROM sales GROUP BY GROUPING SETS ((day),())"""
+        def projected(query):
+            # The server consumes status buckets only from the summary row,
+            # and consumes sales data only for valid day rows and the summary.
+            # Compare as sets of ordered JSON arrays, not planner row ordering.
+            normalized = ("SELECT COALESCE(jsonb_agg(jsonb_build_array(summary,day,cards,orders,cents,"
+                          "CASE WHEN summary=1 THEN total ELSE 0 END,"
+                          "CASE WHEN summary=1 THEN revoked ELSE 0 END,"
+                          "CASE WHEN summary=1 THEN expired ELSE 0 END,"
+                          "CASE WHEN summary=1 THEN unused ELSE 0 END,"
+                          "CASE WHEN summary=1 THEN unbound ELSE 0 END) "
+                          "ORDER BY summary,day NULLS LAST),'[]'::jsonb)::text "
+                          "FROM (" + query + ") AS rows(summary,day,cards,orders,cents,total,revoked,expired,unused,unbound) "
+                          "WHERE summary=1 OR day IS NOT NULL")
+            return normalized
+        reference = queries["overview-combined"]
+        for name in ("overview-experiment-split", "overview-experiment-join-first"):
+            # One statement gives both sides exactly the same MVCC snapshot.
+            equivalent = sql("SELECT ((" + projected(reference) + ")::jsonb = (" +
+                             projected(queries[name]) + ")::jsonb)::text")
+            if equivalent != "true":
+                raise AssertionError("overview projection experiment differs: " + name)
+            print("OVERVIEW_EXPERIMENT_PARITY PASS " + name, flush=True)
     queries["cards-search-count"] = f"""SELECT (SELECT count(*) FROM chezhi_cards),count(*)
         FROM chezhi_cards c JOIN chezhi_orders o USING(ref) {cards_filter}"""
     queries["cards-unfiltered-count"] = ("SELECT (SELECT count(*) FROM chezhi_cards),count(*) "
