@@ -1,0 +1,20 @@
+tunnel: REPLACE_WITH_DEDICATED_TUNNEL_UUID
+credentials-file: /data/data/com.termux/files/home/.chezhi-admin-gateway/connector.json
+metrics: 127.0.0.1:18448
+no-autoupdate: true
+ingress:
+  - hostname: REPLACE_WITH_ADMIN_HOST
+    service: https://127.0.0.1:18447
+    originRequest:
+      originServerName: REPLACE_WITH_ADMIN_HOST
+      httpHostHeader: REPLACE_WITH_ADMIN_HOST
+      caPool: /data/data/com.termux/files/home/.chezhi-admin-gateway/tls/ca.pem
+      noTLSVerify: false
+      connectTimeout: 5s
+      tlsTimeout: 5s
+      access:
+        required: true
+        teamName: REPLACE_WITH_ACCESS_TEAM
+        audTag:
+          - REPLACE_WITH_SINGLE_APP_AUDIENCE
+  - service: http_status:404
