@@ -7,9 +7,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/term"
@@ -35,7 +37,7 @@ func ownerResetCommand(ctx context.Context, args []string) error {
 	if os.Getenv("CHEZHI_DATABASE_URL") != "" {
 		return errors.New("administrator recovery requires a protected CHEZHI_DATABASE_URL_FILE")
 	}
-	dsn, err := readProtectedInput("CHEZHI_DATABASE_URL_FILE", 4096)
+	dsn, err := readOwnerRecoveryURL(os.Getenv("CHEZHI_DATABASE_URL_FILE"))
 	if err != nil {
 		return err
 	}
@@ -54,6 +56,29 @@ func ownerResetCommand(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintln(os.Stderr, "Administrator password reset; prior administrator sessions revoked.")
 	return nil
+}
+
+func readOwnerRecoveryURL(path string) (string, error) {
+	invalid := errors.New("administrator recovery requires a protected regular PostgreSQL URL file")
+	before, err := os.Lstat(path)
+	if err != nil || !before.Mode().IsRegular() {
+		return "", invalid
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", invalid
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(before, opened) || !ownerRecoveryFileProtected(file, opened) {
+		return "", invalid
+	}
+	data, err := io.ReadAll(io.LimitReader(file, 4097))
+	defer clear(data)
+	if err != nil || len(data) == 0 || len(data) > 4096 {
+		return "", invalid
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r"), nil
 }
 
 func checkOwnerRecoveryURL(dsn string) error {

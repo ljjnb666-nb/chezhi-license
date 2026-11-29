@@ -5,7 +5,7 @@ Recovery is an operator action on the server controlling the existing PostgreSQL
 ## Before maintenance
 
 1. Use a reviewed recovery executable built from this version and a protected backup of the active database. Verify the archive, the current service readiness and the current signing deployment ID before stopping the service.
-2. Use the existing migration-account PostgreSQL URL file, readable only by the operator. On Unix/Termux use mode 0600; on Windows restrict the file ACL to the authorized operating-system principal. Point `CHEZHI_DATABASE_URL_FILE` at that file. Use a literal loopback PostgreSQL TCP address.
+2. Use the existing migration-account PostgreSQL URL file, readable only by the operator. On Unix/Termux use mode 0600. On Windows, restrict the file ACL to the current operator, Local System and built-in Administrators. The command rejects symlinks, nonregular files, and files that grant access outside these boundaries. Point `CHEZHI_DATABASE_URL_FILE` at that file. Use a literal loopback PostgreSQL TCP address.
 3. Confirm the database name and the signing deployment ID against independent deployment records. The ID is the existing public value displayed by `db-signing-info`, not the signing key. Keep PostgreSQL running. Stop the application instances and suppress automatic application restarts until the reset completes. The exclusive deployment lease is required and is held from before the password prompt through commit.
 
 ## Run and verify
