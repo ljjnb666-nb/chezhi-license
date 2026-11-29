@@ -156,7 +156,7 @@ func (g *adminGateway) handleOwnerPassword(rw http.ResponseWriter, r *http.Reque
 		_ = page.Execute(rw, View{Section: "account", CSRF: s.csrf, Principal: Principal{Name: s.name, Role: s.role}, Error: msg, OwnerConfigured: g.owner != nil})
 	}
 	p := r.PostForm.Get("new_password")
-	if len(p) > 128 || utf8.RuneCountInString(p) < 14 || !utf8.ValidString(p) || p != r.PostForm.Get("confirm_password") {
+	if !validOwnerPassword(p) || p != r.PostForm.Get("confirm_password") {
 		render("请输入 14–128 字节范围内的长密码，并确保两次输入一致（至少 14 个字符）。")
 		return
 	}
@@ -207,8 +207,12 @@ func (g *adminGateway) handleOwnerPassword(rw http.ResponseWriter, r *http.Reque
 	http.Redirect(rw, r, "/login", 303)
 }
 
+func validOwnerPassword(password string) bool {
+	return utf8.ValidString(password) && utf8.RuneCountInString(password) >= 14 && len(password) <= 128
+}
+
 func (p *postgresStore) initializeOwner(ctx context.Context, password string) error {
-	if !utf8.ValidString(password) || utf8.RuneCountInString(password) < 14 || len(password) > 128 {
+	if !validOwnerPassword(password) {
 		return errors.New("owner password must be 14 or more characters and at most 128 bytes")
 	}
 	credential := deriveOwnerCredential(password)
