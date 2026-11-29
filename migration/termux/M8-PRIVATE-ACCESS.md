@@ -32,3 +32,44 @@ test-m8-private-transport.py plus m8-private-transport.yml use exact frozen Go g
 5. Build new non-release Windows candidate from fixed source 1e1de17 and actual reviewed core + independently audited SDK artifact 15262098125; bind the reviewed gateway origin, gateway CA DER, unchanged actual deployment ID and signing public key. Preserve current old/USB candidates. Install separately; do not execute third-party network operations.
 6. With USB data connection removed, test real synthetic card signing/activation/validation/renewal, device rejection, invalid card, revocation, interruption and reconnect. Record which actual gateway counter/request IDs support the route. Test negative routes and no direct fallback. Reopen application; leave a working approved local candidate, revoke synthetic test cards. Do not claim natural active-session timer or real campus session verification from a probe.
 7. Stop/revoke temporary access, or leave a specific approved foreground test connection only with explicit operator authorization. Report exact remaining listeners, rollback points, new build hash and resource samples. Preserve uncompleted 24/72h evidence. No production release/public exposure/PR merges.
+
+## M8.4 direction update — Internet HTTPS via Cloudflare Tunnel (2026-11-29)
+
+Operator decision: keep the verified M8.3 USB route for debugging and rollback. The LAN SSH design above is an internal fallback and was not deployed. The target is a stable public license hostname for the native Windows SDK. **Offline preparation PASS; Internet deployment HOLD.** Account linkage, domain acquisition and public activation each require explicit operator authorization.
+
+### Reviewed boundary
+
+- Windows SDK → public HTTPS hostname and system public trust → Cloudflare TLS edge → cloudflared on the phone → HTTPS gateway 127.0.0.1:18445 → HTTPS authorization origin 127.0.0.1:18443. The edge terminates TLS and can process authorization request bodies. Never include card values in URLs, edge logs or operational evidence. Deployment ID, Ed25519 trust, device proof and both application rate limits remain in place.
+- Keep the public DNS name separate from the connector's fixed origin request Host and TLS server name, both `license.example.invalid`. Use the staged gateway-only CA, strict local name verification and `noTLSVerify: false`. The real Windows build embeds the approved public hostname and keeps system public trust; no private origin CA in that build. The existing phone authorization certificate, keys, database and USB trust are preserved.
+- Publish one API ingress only, with an anchored four-path allowlist and catch-all 404. Gateway independently rejects other methods, noncanonical targets and prohibited headers. Before Internet activation also validate edge rules for POST on the four exact paths, no caching or response transforms, and narrowly scoped rate control compatible with a non-browser SDK. Gateway limits are shared across callers, not per-client capacity. Do not route admin, diagnostics, PostgreSQL or SSH. Egress 7844 on the authorized phone network must be verified; no inbound port or router mapping.
+- If activation is later authorized, stage/swap only the gateway certificate with its saved pair as rollback, verify origin continuity, then separately approve and enable the public route. On failure disable the public route/connector first, restore the verified prior gateway pair if needed, and verify the original USB candidate and origin. No boot/persistence grant is implied.
+
+Inactive parser fixture — no real public hostname or tunnel credentials:
+
+```yaml
+# Offline review only. No credentials, no real public hostname.
+tunnel: 00000000-0000-0000-0000-000000000000
+credentials-file: /nonexistent/chezhi-m84-disabled.json
+ingress:
+  - hostname: authorization-edge.example.invalid
+    path: ^/api/v2/licenses/(challenge|activate|validate|renew)$
+    service: https://127.0.0.1:18445
+    originRequest:
+      httpHostHeader: license.example.invalid
+      originServerName: license.example.invalid
+      caPool: /nonexistent/chezhi-m84-gateway-ca.pem
+      noTLSVerify: false
+      connectTimeout: 3s
+      tlsTimeout: 3s
+  - service: http_status:404
+```
+
+### Actual evidence
+
+- [Private OpenSSH fixture 46153132393](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/46153132393) passed and remains evidence for the fallback only. The phone and Windows paths observed at the start were on different subnets. No inter-network SSH attempt or LAN listener was enabled. Dedicated staged LAN authorization was removed and temporary USB maintenance key revocation verified.
+- Frozen baseline AQM-AL10, Termux OpenSSH 10.6p2 and cloudflared 2026.11.2. Service 31778, gateway 31858 and PostgreSQL 9374 kept their process start ticks. At 11:56:53 UTC+08:00 RSS was 16.0/10.2/12.4 MiB respectively, sampled CPU 0.0% each and free storage approximately 99 GiB. Origin readiness and Windows USB trusted HTTPS passed. No new gateway certificate was activated, no database writes, and no Cloudflare process/account action.
+- Phone cloudflared syntax and 14 offline route checks passed: four positive paths and ten fallback cases. The actual running gateway passed 12 Host/method decisions plus five non-API route refusals and wrong CA rejection. The staged gateway leaf was independently checked on both Windows and Termux for DNS and IP SAN, chain, serverAuth and correspondence with the current gateway key. The independent CA has CA=true and keyCertSign. Exact-tree Windows Go tests: 12 top-level PASS, one POSIX-mode case skipped on Windows.
+- Frozen Windows build, approved core and audited SDK: offline AMD64 placeholder build using system trust and unchanged deployment/signing configuration succeeded. EXE SHA256 `f396eb51918edf00868e9cae0c0f92085dd4f21ca74aecb3ac84d775ae2b16c6`. It was neither installed nor run. The already accepted USB candidate remains unchanged.
+- Pending: approved domain and Cloudflare account, actual connector/edge traffic, public certificate and SDK interoperability from separate authorized networks, gateway request-ID/metric correlation, synthetic end-to-end license lifecycle over the Internet, and negative endpoint/credential checks on the real edge. No claim of Internet availability or 24/72-hour completion.
+
+References: [Cloudflare routing](https://developers.cloudflare.com/tunnel/concepts/routing/), [origin settings](https://developers.cloudflare.com/tunnel/reference/origin-parameters/), [connector egress](https://developers.cloudflare.com/tunnel/configuration/), [edge custom rules](https://developers.cloudflare.com/waf/custom-rules/).
