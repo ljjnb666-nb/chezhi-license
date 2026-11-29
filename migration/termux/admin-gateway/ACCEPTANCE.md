@@ -9,7 +9,7 @@ Recorded on 2026-11-30 China Standard Time. The management path is deployed and 
 | Edge and gateway | Public unauthenticated and forged identity requests redirected to Access. Loopback requests with missing or forged tokens returned 403. Wrong host, diagnostics, backup and license routes returned 404. Wrong CA and hostname failed TLS validation. Gateway returned no-store. |
 | Existing license path | The original license domain passed public TLS and denied management, backup, export and diagnostic paths with 404. PIDs of the original source, PostgreSQL, license V2 gateway and connector remained unchanged across the management deployment. |
 | Browser and roles | Windows Edge opened the actual admin login after Cloudflare Access. The owner signed in and the overview and issue pages were observed. |
-| Synthetic issue and activation | The admin issued one zero-value internal test card. The Windows Internet candidate displayed successful license validation. A read-only phone SQL query confirmed one matching card with activation and device binding. |
+| Synthetic issue and activation | The admin issued one zero-value internal test card. The Windows Internet candidate displayed successful license validation. A read-only phone SQL query confirmed one matching card with activation and device binding. The same card was revoked through Edge and a second read-only SQL query confirmed the revocation. |
 | Private backup | The 2026-11-29 scheduled database archive passed its stored checksum and complete pg_restore decode. The archive contains 68 TOC entries. This check did not run a restore into a database. Backup download and export are blocked on the management gateway. |
 | Persistence | Gateway and connector run under an independent runit supervisor with bounded log rotation. The dedicated Termux:Boot entry ran manually and left both services ready. Cold boot was outside this window. |
 | Local software gates | Go tests and vet passed. The Android/arm64 executable and native Android resolver were deployed with verified hashes. No GitHub check suite was reported for the gateway commit at observation time. |
@@ -25,4 +25,5 @@ Android resolver SHA-256: 9e435ad58567341b98afd4f6629b52ae705f01e066a67edabfdd3d
 
 ## Pending checks
 
-Revocation and client revalidation, administrator logout, phone browser layout, member-role enforcement with a test identity, unbind and remaining business write flows, cold boot, and 24/72-hour stability. Use the rollback procedure in DEPLOYMENT.md to disable only the management ingress.
+Client revalidation after full process exit, administrator logout, phone browser layout, member-role enforcement with a test identity, unbind and remaining business write flows, cold boot, and 24/72-hour stability. Use the rollback procedure in DEPLOYMENT.md to disable only the management ingress.
+The Windows close action minimized the candidate to the notification area and retained the original PID, so the displayed pre-revocation state does not establish revalidation. A clean relaunch is required to close that check.
