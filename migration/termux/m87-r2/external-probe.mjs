@@ -86,6 +86,7 @@ export function record(previous, scheduled, readings) {
 }
 
 export function summary(data) {
+    const expected = (data.slot % 288) + 1;
     const availability = counts => {
         const observed = counts.up + counts.down;
         return observed ? Math.round(10000 * counts.up / observed) / 100 : null;
@@ -93,6 +94,8 @@ export function summary(data) {
     return Object.fromEntries(Object.entries(data.entries).map(([name, item]) => [
         name,
         { latest: item.reading, incident: item.state, ...item.today,
-          availabilityPercent: availability(item.today), previousDay: item.previousDay },
+          availabilityPercent: availability(item.today), expected,
+          missed: expected - item.today.up - item.today.down - item.today.unknown,
+          previousDay: item.previousDay },
     ]));
 }

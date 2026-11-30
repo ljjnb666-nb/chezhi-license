@@ -110,7 +110,7 @@ func allowedRoute(r *http.Request) bool {
 	switch r.URL.Path {
 	case "/login":
 		return true
-	case "/admin-ui.js":
+	case "/admin-ui.js", "/server.webmanifest":
 		return r.Method == http.MethodGet
 	case "/logout", "/logout-all", "/members", "/account/password":
 		return r.Method == http.MethodPost
@@ -118,6 +118,17 @@ func allowedRoute(r *http.Request) bool {
 		args, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
 			return false
+		}
+		if args.Get("view") == "server" {
+			if r.Method != http.MethodGet || len(r.URL.RawQuery) > 128 {
+				return false
+			}
+			for name, values := range args {
+				if len(values) != 1 || name != "view" && name != "ops_hours" && name != "ops_event" {
+					return false
+				}
+			}
+			return true // The origin validates the enumerated filters and owner role.
 		}
 		for name, values := range args {
 			if !filterNames[name] || len(values) != 1 || len(values[0]) > 128 {

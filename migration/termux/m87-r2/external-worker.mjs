@@ -22,7 +22,14 @@ export class IncidentMonitor extends DurableObject {
                     console.error("alert_delivery_pending", alert.id);
                 }
             }
-            return { day: state.day, checks: summary(state), queued: state.outbox.length, dropped: state.droppedAlerts };
+            return {
+                schema: "chezhi.external.v2",
+                sampled_at: new Date(state.slot * 300000).toISOString().replace(".000Z", "Z"),
+                window_start: state.day + "T00:00:00Z",
+                checks: summary(state),
+                queued: state.outbox.length,
+                dropped: state.droppedAlerts,
+            };
         });
     }
 }
