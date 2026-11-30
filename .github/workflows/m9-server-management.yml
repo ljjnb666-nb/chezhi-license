@@ -48,6 +48,21 @@ jobs:
             go version -m "$binary" | grep -F 'GOOS=android'
             sha256sum "$binary"
           done
+      - name: Package phone maintenance candidate
+        run: |
+          candidate="$RUNNER_TEMP/m9-phone"
+          mkdir "$candidate"
+          install -m 0700 "$RUNNER_TEMP/chezhi-android" "$candidate/chezhi-server-android-arm64"
+          install -m 0700 "$RUNNER_TEMP/admin-android" "$candidate/chezhi-admin-gateway-android-arm64"
+          install -m 0700 migration/termux/m9/{collect,opsctl}.py "$candidate/"
+          install -m 0600 migration/termux/m9/README.md "$candidate/README.md"
+          git rev-parse HEAD > "$candidate/source-commit.txt"
+          (cd "$candidate" && sha256sum -- * > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m9-android-arm64-unsigned-maintenance
+          path: ${{ runner.temp }}/m9-phone
+          if-no-files-found: error
   collector-and-external:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
