@@ -21,6 +21,7 @@ class ControlsTests(unittest.TestCase):
             entries = [json.loads(line) for line in (work / "operations-audit.jsonl").read_text().splitlines()]
             self.assertEqual([entry["result"] for entry in entries], ["requested", "completed"])
             self.assertEqual(entries[0]["id"], entries[1]["id"])
+            self.assertEqual(set(run.call_args.kwargs["env"]), {"HOME","PREFIX","PATH","TMPDIR","LANG","LC_ALL"})
             self.assertEqual(run.call_count, 1)
 
 

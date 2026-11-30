@@ -248,7 +248,10 @@ def backup_info(home, work, cached):
     if re.search(rb'while \[ "\$\{#dirs\[@\]\}" -gt 7 \];', bounded(control)):
         out["retention"] = 7
     restore = read_json(work / "restore-evidence.json")
-    if restore.get("schema") == "chezhi.restore.v1" and restore.get("state") in ("pass","fail") and timestamp(restore.get("at")):
+    restore_time = timestamp(restore.get("at"))
+    if (restore.get("schema") == "chezhi.restore.v1" and restore.get("state") in ("pass", "fail") and
+            restore.get("kind") == "isolated_postgresql_restore" and restore_time and restore_time <= dt.datetime.now(UTC) and
+            isinstance(restore.get("archive_sha256"), str) and re.fullmatch("[0-9a-f]{64}", restore["archive_sha256"])):
         out.update(restore=restore["state"], restore_at=restore["at"])
     if parent.is_symlink() or not parent.is_dir():
         return out

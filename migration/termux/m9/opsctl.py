@@ -53,8 +53,10 @@ def execute(home, prefix, action, command_runner=subprocess.run):
         operation_id = uuid.uuid4().hex
         audit = work / "operations-audit.jsonl"
         append_event(audit, operation_id, action, "requested")
+        env = {"HOME": str(home), "PREFIX": str(prefix), "PATH": str(prefix / "bin") + ":/system/bin",
+               "TMPDIR": str(prefix / "tmp"), "LANG": "C", "LC_ALL": "C"}
         try:
-            result = command_runner(options[action], check=False, timeout=180, stdin=subprocess.DEVNULL,
+            result = command_runner(options[action], check=False, timeout=180, stdin=subprocess.DEVNULL, env=env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             outcome = "completed" if result.returncode == 0 else "failed"
         except subprocess.TimeoutExpired:
