@@ -312,6 +312,10 @@ func (g *adminGateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			g.handleMembers(rw, r, s)
 			return
 		}
+		if r.URL.Path == "/" && r.URL.RawQuery == "view=client-releases" && r.Method == http.MethodPost {
+			g.handleReleaseDraft(rw, r, s, clientReleaseRoot())
+			return
+		}
 		rr := withPrincipal(r.Clone(r.Context()), p)
 		w.ServeHTTP(rw, rr)
 		return

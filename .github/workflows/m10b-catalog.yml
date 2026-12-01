@@ -1,7 +1,7 @@
 name: M10-B server catalog checks
 on:
   pull_request:
-    paths: ['updatefeed/**', 'cmd/windows-feed-sign/**', 'client_releases*', 'index.html', 'main.go', 'migration/termux/admin-gateway/**', '.github/workflows/m10b-catalog.yml']
+    paths: ['updatefeed/**', 'cmd/windows-feed-sign/**', 'client_release*', 'index.html', 'main.go', 'session.go', 'migration/termux/admin-gateway/**', '.github/workflows/m10b-catalog.yml']
   push:
     branches: [codex/m10b-client-updates]
 permissions:

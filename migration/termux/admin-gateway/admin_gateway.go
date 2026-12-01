@@ -120,7 +120,7 @@ func allowedRoute(r *http.Request) bool {
 			return false
 		}
 		if args.Get("view") == "client-releases" {
-			return r.Method == http.MethodGet && r.URL.RawQuery == "view=client-releases"
+			return r.URL.RawQuery == "view=client-releases"
 		}
 		if args.Get("view") == "server" {
 			if r.Method != http.MethodGet || len(r.URL.RawQuery) > 128 {

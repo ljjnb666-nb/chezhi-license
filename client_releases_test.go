@@ -71,6 +71,9 @@ func TestClientReleaseEnvelopeTakesPrecedenceOverDetachedFiles(t *testing.T) {
 		t.Skip("Termux catalog directory mode checks require POSIX permissions")
 	}
 	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
 	write := func(name string, body []byte) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(root, name), body, 0600); err != nil {

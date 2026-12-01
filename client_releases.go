@@ -21,6 +21,14 @@ type clientReleaseView struct {
 	Digest   string
 	Warning  string
 	Release  *updatefeed.Release
+	Draft    *releaseDraft
+}
+
+func clientReleaseRoot() string {
+	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
+		return filepath.Join(home, ".chezhi-client-updates")
+	}
+	return ""
 }
 
 func (w Web) serveClientReleases(rw http.ResponseWriter, r *http.Request, who Principal, authenticated bool) {
@@ -38,13 +46,13 @@ func (w Web) serveClientReleases(rw http.ResponseWriter, r *http.Request, who Pr
 		return
 	}
 	var entries []clientReleaseView
-	if home, err := os.UserHomeDir(); err == nil {
-		entries = clientReleaseEntries(filepath.Join(home, ".chezhi-client-updates"), time.Now())
+	if root := clientReleaseRoot(); root != "" {
+		entries = clientReleaseEntries(root, time.Now())
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
 	rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-	_ = page.Execute(rw, View{Section: "client-releases", Principal: who, ClientReleases: entries})
+	_ = page.Execute(rw, View{Section: "client-releases", Principal: who, ClientReleases: entries, CSRF: w.csrf})
 }
 
 func clientReleaseEntries(root string, now time.Time) []clientReleaseView {
@@ -52,7 +60,11 @@ func clientReleaseEntries(root string, now time.Time) []clientReleaseView {
 	key, _ := hex.DecodeString(string(readReleaseFile(root, "catalog-public-key.hex", 64)))
 	for _, channel := range []string{"stable", "internal"} {
 		raw, sig := managedReleaseFiles(root, channel)
-		result = append(result, managedReleaseView(channel, key, raw, sig, now))
+		row := managedReleaseView(channel, key, raw, sig, now)
+		if draft, err := readReleaseDraft(root, channel); err == nil {
+			row.Draft = &draft
+		}
+		result = append(result, row)
 	}
 	return result
 }

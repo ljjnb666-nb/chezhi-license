@@ -14,8 +14,27 @@
 <div class="workspace"><header class="topbar"><div class="breadcrumb">授权管理 / <b>{{if .Ops}}服务器管理{{else if eq .Section "client-releases"}}客户端版本管理{{else if eq .Section "issue"}}人工发卡{{else if eq .Section "cards"}}卡密管理{{else if eq .Section "orders"}}订单管理{{else if eq .Section "devices"}}设备管理{{else if eq .Section "audit"}}操作日志{{else if eq .Section "settings"}}客服设置{{else if eq .Section "plans"}}套餐管理{{else if eq .Section "members"}}成员管理{{else if eq .Section "backup"}}数据备份{{else if eq .Section "account"}}账户与安全{{else}}概览{{end}}</b></div><span class="environment"><span class="dot"></span>测试环境</span></header><main id="main" class="content">
 {{if .Ops}}{{template "serverOps" .Ops}}
 {{else if eq .Section "client-releases"}}
-<div class="page-head"><h1>客户端版本管理</h1><p>这里展示本机已导入的签名清单。</p></div>
-{{range .ClientReleases}}<section><h2>{{.Channel}}</h2><p>{{.State}}</p>{{if .Warning}}<p class="error" role="status">{{.Warning}}</p>{{end}}{{if .Sequence}}<p>清单序号 {{.Sequence}} · 有效期 {{.Expires}}</p><p>清单 SHA256 <code>{{.Digest}}</code></p>{{end}}{{with .Release}}<p>版本 {{.Version}} · {{.Policy}} · {{.Bytes}} 字节</p><p>提交 <code>{{.Commit}}</code></p><p>安装包 SHA256 <code>{{.PackageSHA256}}</code></p><pre>{{.Notes}}</pre>{{end}}</section>{{end}}
+<div class="page-head"><h1>客户端版本管理</h1><p>编辑版本草稿并核对离线签名清单。审核记录用于后续分发审批。</p></div>
+{{range .ClientReleases}}<section>
+<h2>{{.Channel}}</h2><p>{{.State}}</p>{{if .Warning}}<p class="error" role="status">{{.Warning}}</p>{{end}}
+{{if .Sequence}}<p>清单序号 {{.Sequence}} · 有效期 {{.Expires}}</p><p>清单 SHA256 <code>{{.Digest}}</code></p>{{end}}
+{{with .Release}}<p>版本 {{.Version}} · {{.Policy}} · {{.Bytes}} 字节</p><p>提交 <code>{{.Commit}}</code></p><p>安装包 SHA256 <code>{{.PackageSHA256}}</code></p><pre>{{.Notes}}</pre>{{end}}
+{{if .Draft}}<h3>版本草稿</h3>
+{{if .Draft.Revision}}<p>修订 {{.Draft.Revision}} · {{.Draft.Actor}} · {{localTime .Draft.SavedAt}}</p>{{end}}
+{{if .Draft.ManifestDigest}}<p>已审核清单 <code>{{.Draft.ManifestDigest}}</code></p>{{end}}
+<form method="post" action="/?view=client-releases">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="channel" value="{{.Channel}}"><input type="hidden" name="revision" value="{{.Draft.Revision}}">
+<label>版本 <input name="version" value="{{.Draft.Version}}" placeholder="1.2.0" maxlength="17" required></label>
+<label>构建提交 <input name="commit" value="{{.Draft.Commit}}" maxlength="40" required></label>
+<label>更新策略 <select name="policy"><option value="normal">普通更新</option><option value="recommended" {{if eq .Draft.Policy "recommended"}}selected{{end}}>推荐更新</option></select></label>
+<label>更新日志 <textarea name="notes" rows="4" maxlength="8192">{{.Draft.Notes}}</textarea></label>
+<label>管理员密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
+<button name="action" value="save">保存草稿</button></form>
+{{if and .Draft.Revision .Digest .Release}}<form method="post" action="/?view=client-releases">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="channel" value="{{.Channel}}"><input type="hidden" name="revision" value="{{.Draft.Revision}}"><input type="hidden" name="manifest_digest" value="{{.Digest}}">
+<label>管理员密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
+<button name="action" value="review">审核签名清单</button></form>{{end}}
+{{else}}<p>草稿目录未配置或暂不可用。</p>{{end}}</section>{{end}}
 
 {{else if .SnapshotUnavailable}}
 <div class="page-head"><div><h1>业务数据暂不可用</h1><p class="muted">当前无法读取统计、业务列表及套餐。请稍后从导航重新打开页面。</p></div></div>

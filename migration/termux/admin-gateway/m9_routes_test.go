@@ -42,3 +42,32 @@ func TestM9RouteRequiresVerifiedAccessAndStaysReadOnly(t *testing.T) {
 		t.Fatalf("proxied %d requests", calls)
 	}
 }
+
+func TestClientReleasePostRequiresExactRouteAccessAndOrigin(t *testing.T) {
+	calls := 0
+	g := &gate{verify: func(_ context.Context, token string) bool { return token == "fixture-valid" },
+		proxy: http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls++ }), budget: make(chan struct{}, 1)}
+	for _, tc := range []struct {
+		path, token, origin string
+		want                int
+	}{
+		{"/?view=client-releases", "fixture-valid", "https://" + edgeHost, 200},
+		{"/?view=client-releases", "", "https://" + edgeHost, 403},
+		{"/?view=client-releases", "fixture-valid", "https://example.invalid", 403},
+		{"/?view=client-releases&other=yes", "fixture-valid", "https://" + edgeHost, 404},
+	} {
+		r := httptest.NewRequest("POST", tc.path, nil)
+		r.Host, r.TLS = edgeHost, &tls.ConnectionState{}
+		r.Header.Set("Cf-Access-Jwt-Assertion", tc.token)
+		r.Header.Set("Origin", tc.origin)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%s: got %d want %d", tc.path, w.Code, tc.want)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("proxied %d client-release writes", calls)
+	}
+}
