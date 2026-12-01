@@ -1,0 +1,83 @@
+name: M10 deployment isolation
+
+on:
+  push:
+    branches: [codex/m10-deployment-engine]
+  pull_request:
+    paths: ['.github/workflows/m10-deployment.yml', 'migration/termux/m10/**']
+
+permissions:
+  contents: read
+
+jobs:
+  state-and-trust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/termux/m10 -v
+      - run: node --test migration/termux/m87-r2/test_external.mjs
+
+  local-deployment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Linux fixture with real server, gateway and PostgreSQL
+        run: |
+          dest="$RUNNER_TEMP/m10-fixture"
+          mkdir "$dest"
+          CGO_ENABLED=0 go build -trimpath -o "$dest/chezhi-server" .
+          CGO_ENABLED=0 go build -trimpath -o "$dest/chezhi-gateway-android-arm64" ./cmd/license-gateway
+          (cd migration/termux/admin-gateway && CGO_ENABLED=0 go build -trimpath -o "$dest/admin-gateway" .)
+          docker build -t m10-fixture -f migration/termux/m10/fixture.Dockerfile migration/termux/m10
+          docker run --rm --network none \
+            --mount "type=bind,source=$PWD,target=/repo,readonly" \
+            --mount "type=bind,source=$dest,target=/m10-fixture,readonly" m10-fixture
+          docker run --rm --network none --user root --entrypoint python3 \
+            --tmpfs /m10-low:rw,size=1m,mode=0700 -e M10_ENOSPC_FIXTURE=1 \
+            --mount "type=bind,source=$PWD,target=/repo,readonly" m10-fixture \
+            -m unittest discover -s /repo/migration/termux/m10 -v
+
+  regression-and-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 13
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fixture-only
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 4s --health-retries 15
+    env:
+      CHEZHI_TEST_DATABASE_URL: postgres://postgres:fixture-only@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Existing authority, manager, PostgreSQL and Android build
+        run: |
+          go test -race ./...
+          go vet ./...
+          (cd migration/termux/admin-gateway && go test -race ./... && go vet ./...)
+          export GOOS=android GOARCH=arm64 CGO_ENABLED=0
+          go build -trimpath -o "$RUNNER_TEMP/server" .
+          go build -trimpath -o "$RUNNER_TEMP/v2" ./cmd/license-gateway
+          (cd migration/termux/admin-gateway && go build -trimpath -o "$RUNNER_TEMP/admin" .)
+          for name in server v2 admin; do
+            readelf -h "$RUNNER_TEMP/$name" | grep AArch64
+            go version -m "$RUNNER_TEMP/$name" | grep 'GOOS=android'
+          done
