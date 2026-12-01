@@ -202,6 +202,8 @@ func (g *adminGateway) handleReleaseDraft(rw http.ResponseWriter, r *http.Reques
 	switch {
 	case errors.Is(err, errDraftConflict):
 		http.Error(rw, "草稿已变更，请刷新后重试", http.StatusConflict)
+	case errors.Is(err, errSessionInvalid), errors.Is(err, errAccountChanged):
+		http.Error(rw, "会话已失效，请重新登录", http.StatusForbidden)
 	case err != nil:
 		http.Error(rw, "无法确认草稿写入，请刷新核对", http.StatusServiceUnavailable)
 	default:

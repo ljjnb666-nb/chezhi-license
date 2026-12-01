@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
@@ -129,5 +130,59 @@ func TestClientReleaseDraftSaveReviewAndConflict(t *testing.T) {
 	}
 	if err := appendReleaseDraft(root, "internal", reviewed); !errors.Is(err, errDraftConflict) {
 		t.Fatalf("existing review could be replaced: %v", err)
+	}
+}
+
+func TestPostgresClientReleaseDraftRejectsRevokedSharedSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Termux draft storage uses POSIX permission bits")
+	}
+	store, _ := postgresFixture(t)
+	pgInitialize(t, store)
+	ctx := context.Background()
+	const password = "isolated test owner password"
+	if err := store.pg.initializeOwner(ctx, password); err != nil {
+		t.Fatal(err)
+	}
+	g := newAdminGateway(Web{store, "", "fixture-root", "127.0.0.1:12345"})
+	if g.loadErr != nil {
+		t.Fatal(g.loadErr)
+	}
+	token := randomToken()
+	if err := store.pg.createSharedSession(ctx, "", token, "admin", "owner", g.revisions["admin"]); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := store.pg.sharedSession(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx = context.WithValue(ctx, accountRevisionKey{}, g.accountRevision)
+	ctx = context.WithValue(ctx, sharedSessionKey{}, digestSecret(token))
+	origin := "http://" + g.w.host
+	ctx = context.WithValue(ctx, serverRequestKey{}, serverRequest{config: &serverConfig{origin: origin}})
+	form := url.Values{"csrf": {owner.csrf}, "action": {"save"}, "channel": {"internal"}, "revision": {"0"},
+		"current_password": {password}, "version": {"1.0.0"}, "commit": {strings.Repeat("a", 40)}, "policy": {"normal"}}
+	call := func() int {
+		w := httptest.NewRecorder()
+		g.handleReleaseDraft(w, releaseDraftTestRequest(g, form).WithContext(ctx), owner, root)
+		return w.Code
+	}
+	if status := call(); status != http.StatusSeeOther {
+		t.Fatalf("shared owner save: %d", status)
+	}
+	if err := store.pg.revokeSharedSession(context.Background(), token, "admin", false); err != nil {
+		t.Fatal(err)
+	}
+	form.Set("revision", "1")
+	if status := call(); status != http.StatusForbidden {
+		t.Fatalf("revoked shared session write: %d", status)
+	}
+	draft, err := readReleaseDraft(root, "internal")
+	if err != nil || draft.Revision != 1 {
+		t.Fatalf("revoked session changed draft: %+v %v", draft, err)
 	}
 }
