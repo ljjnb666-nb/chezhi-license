@@ -73,7 +73,7 @@ class Engine:
                 return self.perform(tx)
             except (Hold, OSError, ValueError, RuntimeError) as e:
                 if tx.get("swap_intent"):
-                    return self.recover(tx, "upgrade_or_rollback_failed")
+                    return self.recover(tx, safe_code(e))
                 interrupted_install = tx.get("install_intent")
                 self.event(tx, "manual" if interrupted_install else "failed", safe_code(e))
                 raise

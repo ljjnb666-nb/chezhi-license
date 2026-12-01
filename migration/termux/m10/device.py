@@ -83,6 +83,8 @@ class Device:
             return None
 
     def compatible_database(self, version=18):
+        private_dir(self.source)
+        private_dir(self.source / "pgdata")
         tool = self.command("pg_ctl", "--version").stdout
         if not re.search(rb"PostgreSQL\) " + str(version).encode() + rb"\.", tool) or self.pg_major() != version:
             raise Hold("postgres_major_incompatible")

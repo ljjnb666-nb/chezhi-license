@@ -122,8 +122,10 @@ def verified_release(key, manifest, signature, archive, openssl, env):
     if (not isinstance(meta, dict) or set(meta) != {"schema", "channel", "sequence", "commit", "target", "postgres", "archive_sha256", "files"}
             or meta["schema"] != "chezhi.release.v1" or meta["channel"] != "stable"
             or meta["target"] != "android-arm64" or type(meta["sequence"]) is not int or not 10 <= meta["sequence"] < 2**31
-            or type(meta["postgres"]) is not int or meta["postgres"] != 18 or not COMMIT.fullmatch(str(meta["commit"]))
+            or type(meta["postgres"]) is not int or meta["postgres"] != 18
+            or not isinstance(meta["commit"], str) or not COMMIT.fullmatch(meta["commit"])
             or not isinstance(meta["files"], dict) or set(meta["files"]) != NAMES
+            or any(not isinstance(value, str) or not DIGEST.fullmatch(value) for value in meta["files"].values())
             or len(archive) > MAX_ARCHIVE or sha(archive) != meta["archive_sha256"]):
         raise Hold("invalid_release_manifest")
     with zipfile.ZipFile(io.BytesIO(archive)) as z:
