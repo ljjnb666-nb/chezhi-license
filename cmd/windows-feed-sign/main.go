@@ -64,7 +64,17 @@ func run(args []string) error {
 	if err := os.WriteFile(filepath.Join(args[2], "catalog.json"), data, 0600); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(args[2], "catalog.sig"), sig, 0600)
+	if err := os.WriteFile(filepath.Join(args[2], "catalog.sig"), sig, 0600); err != nil {
+		return err
+	}
+	envelope, err := json.Marshal(struct {
+		Catalog   []byte `json:"catalog"`
+		Signature []byte `json:"signature"`
+	}{data, sig})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(args[2], "catalog-envelope.json"), envelope, 0600)
 }
 
 func main() {
