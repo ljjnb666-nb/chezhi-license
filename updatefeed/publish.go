@@ -1,0 +1,224 @@
+package updatefeed
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"time"
+)
+
+var ErrObjectMissing = errors.New("release object missing")
+var ErrConcurrentPublish = errors.New("release object changed during publication")
+
+type Object struct {
+	Body   io.ReadCloser
+	ETag   string
+	SHA256 string // content-address metadata, if this is an installer
+}
+
+// PublicationStore writes one object at a time. Put must enforce Condition
+// atomically and verify the SHA256 checksum against the received bytes.
+type PublicationStore interface {
+	Get(ctx context.Context, key string) (Object, error)
+	Put(ctx context.Context, key string, body io.ReadSeeker, options PutOptions) error
+}
+
+type PutOptions struct {
+	// An empty Match creates the object only if the key is absent.
+	Match       string
+	ContentType string
+	Cache       string
+	Bytes       int64
+	SHA256      string // hexadecimal SHA256 of the whole object
+	Metadata    map[string]string
+}
+
+type PublishRequest struct {
+	Channel              string
+	Audience             string
+	Approval             []byte
+	ReviewKey            ed25519.PublicKey
+	Previous             string // Expected SHA256 of the current catalog.
+	Floor                uint64
+	Initialize           bool
+	Withdraw             bool
+	Envelope             []byte
+	Setup                io.ReadSeeker
+	VerifySetupPublisher func(expectedSHA256 string) error
+}
+
+type PublishResult struct {
+	Channel  string `json:"channel"`
+	Sequence uint64 `json:"sequence"`
+	Digest   string `json:"catalog_sha256"`
+	Withdraw bool   `json:"withdrawn"`
+	Revision uint64 `json:"review_revision"`
+}
+
+const maxEnvelopeSize = 48 << 10
+
+type envelopeWire struct {
+	Catalog   []byte `json:"catalog"`
+	Signature []byte `json:"signature"`
+}
+
+func authenticateEnvelope(body []byte, keys []ed25519.PublicKey, channel string, now time.Time, historical bool) (Catalog, Checkpoint, error) {
+	var x envelopeWire
+	if len(body) < 1 || len(body) > maxEnvelopeSize || json.Unmarshal(body, &x) != nil {
+		return Catalog{}, Checkpoint{}, errors.New("invalid release envelope")
+	}
+	if historical {
+		var stamp Catalog
+		if len(x.Catalog) > MaxFeed || json.Unmarshal(x.Catalog, &stamp) != nil || stamp.Issued.After(now) {
+			return Catalog{}, Checkpoint{}, errors.New("invalid stored release timestamp")
+		}
+		// The current R2 publication remains the sequence checkpoint even
+		// after clients stop accepting its expired validity window.
+		now = stamp.Issued
+	}
+	return Accept(x.Catalog, x.Signature, keys, channel, Checkpoint{}, now)
+}
+
+func readPublication(ctx context.Context, store PublicationStore, key string) ([]byte, string, error) {
+	object, err := store.Get(ctx, key)
+	if err != nil {
+		return nil, "", err
+	}
+	defer object.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(object.Body, maxEnvelopeSize+1))
+	if err != nil || int64(len(data)) > maxEnvelopeSize {
+		return nil, "", errors.New("could not read current publication")
+	}
+	return data, object.ETag, nil
+}
+
+var strongETag = regexp.MustCompile(`^"[a-zA-Z0-9_-]{1,128}"$`)
+
+// Publish releases an approved, pre-signed envelope to independent storage.
+// It accepts public trust material only. It never signs or creates a bucket.
+func Publish(ctx context.Context, store PublicationStore, keys []ed25519.PublicKey, req PublishRequest, clock func() time.Time) (PublishResult, error) {
+	var result PublishResult
+	now := clock()
+	if (req.Channel != "stable" && req.Channel != "internal") || req.Floor == 0 ||
+		(req.Initialize && req.Previous != "") || (!req.Initialize && !shaRE.MatchString(req.Previous)) ||
+		(req.Initialize && req.Withdraw) || (req.Withdraw == (req.Setup != nil)) ||
+		(!req.Withdraw && req.VerifySetupPublisher == nil) {
+		return result, errors.New("explicit publication scope, floor and reviewed digests required")
+	}
+	for _, key := range keys {
+		if bytes.Equal(key, req.ReviewKey) {
+			return result, errors.New("review and release keys must be different")
+		}
+	}
+	approval, err := verifyApproval(req.Approval, req.ReviewKey, now)
+	if err != nil {
+		return result, err
+	}
+	catalog, selected, err := authenticateEnvelope(req.Envelope, keys, req.Channel, now, false)
+	if err != nil {
+		return result, err
+	}
+	if selected.CatalogSHA256 != approval.Digest || selected.Sequence != approval.Sequence ||
+		approval.Audience != req.Audience || approval.Channel != req.Channel || approval.Withdraw != req.Withdraw ||
+		selected.Sequence < req.Floor || req.Withdraw != (catalog.Release == nil) {
+		return result, errors.New("publication differs from reviewed scope")
+	}
+	if catalog.Release != nil {
+		if err := req.VerifySetupPublisher(catalog.Release.PublisherSHA256); err != nil {
+			return result, err
+		}
+	}
+	result = PublishResult{req.Channel, selected.Sequence, selected.CatalogSHA256, req.Withdraw, approval.Revision}
+	catalogKey := "catalogs/" + req.Channel + ".json"
+	active, etag, err := readPublication(ctx, store, catalogKey)
+	alreadyPublished := false
+	switch {
+	case err == nil:
+		old, previous, err := authenticateEnvelope(active, keys, req.Channel, now, true)
+		if err != nil {
+			return PublishResult{}, fmt.Errorf("invalid current publication: %w", err)
+		}
+		alreadyPublished = previous == selected
+		if !alreadyPublished {
+			if req.Initialize || !strongETag.MatchString(etag) || previous.CatalogSHA256 != req.Previous || selected.Sequence <= previous.Sequence {
+				return PublishResult{}, ErrConcurrentPublish
+			}
+			if !req.Withdraw && old.Release != nil && old.Release.Version != catalog.Release.Version {
+				newer, err := IsNewer(catalog.Release.Version, old.Release.Version)
+				if err != nil || !newer {
+					return PublishResult{}, errors.New("publication would downgrade the current version")
+				}
+			}
+			if !req.Withdraw && old.Release != nil && old.Release.Version == catalog.Release.Version &&
+				(old.Release.PackageSHA256 != catalog.Release.PackageSHA256 || old.Release.PublisherSHA256 != catalog.Release.PublisherSHA256 || old.Release.Commit != catalog.Release.Commit) {
+				return PublishResult{}, errors.New("an existing version cannot point to a different build")
+			}
+		}
+	case errors.Is(err, ErrObjectMissing) && req.Initialize:
+		etag = ""
+	default:
+		return PublishResult{}, err
+	}
+	if !req.Withdraw {
+		if err := storeSetup(ctx, store, req.Setup, *catalog.Release); err != nil {
+			return PublishResult{}, err
+		}
+	}
+	if alreadyPublished {
+		return result, nil
+	}
+	if finished := clock(); !finished.Before(catalog.Expires) || !finished.Before(approval.Expires) {
+		return PublishResult{}, errors.New("approved catalog expired before publication")
+	}
+	envelopeDigest := sha256.Sum256(req.Envelope)
+	if err := store.Put(ctx, catalogKey, bytes.NewReader(req.Envelope), PutOptions{
+		Match: etag, ContentType: "application/json", Cache: "no-store", Bytes: int64(len(req.Envelope)), SHA256: hex.EncodeToString(envelopeDigest[:]),
+		Metadata: map[string]string{"catalog-sha256": selected.CatalogSHA256, "review-revision": fmt.Sprint(approval.Revision)},
+	}); err != nil {
+		// A lost reply can follow a successful commit. Reconcile against
+		// actual signed contents; never retry with a new precondition here.
+		current, _, readErr := readPublication(ctx, store, catalogKey)
+		_, installed, verifyErr := authenticateEnvelope(current, keys, req.Channel, now, true)
+		if readErr != nil || verifyErr != nil || installed != selected {
+			return PublishResult{}, err
+		}
+	}
+	return result, nil
+}
+
+func storeSetup(ctx context.Context, store PublicationStore, body io.ReadSeeker, release Release) error {
+	if _, err := body.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	if err := release.VerifyPackage(body); err != nil {
+		return err
+	}
+	if _, err := body.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	key := "packages/" + release.PackageSHA256 + ".exe"
+	err := store.Put(ctx, key, body, PutOptions{
+		ContentType: "application/octet-stream", Cache: "public, max-age=31536000, immutable", Bytes: release.Bytes, SHA256: release.PackageSHA256,
+		Metadata: map[string]string{"sha256": release.PackageSHA256},
+	})
+	if err == nil {
+		return nil
+	}
+	// The immutable object may already exist, or a write reply may be lost.
+	object, readErr := store.Get(ctx, key)
+	if readErr != nil {
+		return err
+	}
+	defer object.Body.Close()
+	if object.SHA256 != release.PackageSHA256 {
+		return errors.New("stored Setup object does not have its content-address metadata")
+	}
+	return release.VerifyPackage(object.Body)
+}

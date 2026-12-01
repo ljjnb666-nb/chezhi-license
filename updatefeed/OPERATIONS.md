@@ -4,6 +4,20 @@
 
 先在受信 Windows 环境验证 Setup 的 Authenticode 和发布者证书指纹。离线调用 `windows-feed-sign catalog.json dedicated-pkcs8.pem new-output-directory verified-Setup.exe`，工具会核对该文件的字节数和 SHA256。撤回清单的发布项为 null，调用时省略 Setup 参数。将公钥写入私有目录中的 `catalog-public-key.hex`，将签名工具输出的 `catalog-envelope.json` 带入服务账号的私有目录，命名为 `internal.envelope.json` 或 `stable.envelope.json`，文件权限为 `0600`。准备临时同目录文件并校验之后再重命名，可以一次替换清单和签名。
 
-页面展示当前清单摘要。审核会重新读取签名材料，校验签名、渠道、有效期和页面显示的摘要，再比较草稿中的版本、构建提交、日志与策略。每次保存或审核增加一条不可覆写的修订记录，包含操作者、时间和已审核摘要。另一会话先保存时，页面提示刷新。草稿修改后的新修订需要重新审核。
+页面展示当前清单摘要。审核会重新读取签名材料，校验签名、渠道、有效期和页面显示的摘要，再比较草稿中的版本、构建提交、日志与策略。每次保存或审核增加一条不可覆写的修订记录，包含操作者、时间、审核过的清单摘要和签名审核记录。另一会话先保存时，页面提示刷新。草稿修改后的新修订需要重新审核。
 
-审核签名清单只记录已核对的材料。后续分发还需要实际产物验证、发布审批和分发端写入。查看记录时通过修订文件及清单摘要核对证据。
+## 配置审核密钥
+
+为隔离环境生成新的 Ed25519 审核密钥，例如用 `openssl genpkey -algorithm ED25519` 输出 PKCS#8 PEM。以 `0600` 权限保存为服务账号私有目录中的 `approval-key.pem`。通过可信渠道将对应公钥 PEM 交给分发操作员。目录中的 `publication-audience.txt` 使用 `<Cloudflare 账户 ID>/<已批准的私有 R2 bucket>` 格式。这把审核密钥独立于发布签名、卡密签名及部署签名。
+
+## 发布和撤回
+
+将页面上的签名审核记录导出为本地 JSON。发布安装包时，从独立 Windows 工作站调用 `windows-feed-publish`，发布器会核对 Authenticode 和清单固定的发布者指纹。凭据仅在该进程使用的环境变量 `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY` 和可选 `AWS_SESSION_TOKEN` 中提供。仅配置已批准的私有 bucket。发布器使用固定 Cloudflare R2 HTTPS 端点。
+
+```text
+windows-feed-publish -account ACCOUNT -bucket BUCKET -channel internal -floor 20 -keys catalog-public-keys.hex -review-key approval-public.pem -approval review.json -envelope catalog-envelope.json -setup Verified-Setup.exe -previous PREVIOUS_CATALOG_SHA256
+```
+
+初次发布使用 `-initialize`，省略 `-previous`。已有发布时，使用上一笔成功发布记录的清单 SHA256。发现冲突时，先核对当前 R2 清单的签名、摘要和序号，再重新决定发布。发布器会先检查审核签名、审核目的地、两种签名材料的有效期、批准版本和此前清单；随后用 SHA256 校验并按摘要创建不可变安装包。只有包验证成功后才以当前 ETag 为条件提交清单。若清单写入冲突，新包可能留在对象存储中供后续复核。
+
+撤回前用发布密钥离线签署序号更高且发布项为 null 的清单。在管理页审核该撤回清单并取得新的审核记录。发布命令使用 `-withdraw`，省略 `-setup` 并保留 `-previous`。撤回替换不可缓存的渠道清单，客户端再检查时会拒绝此前的待安装包。按内容寻址的安装包继续遵循不可变缓存策略。

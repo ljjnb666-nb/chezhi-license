@@ -22,6 +22,7 @@
 {{if .Draft}}<h3>版本草稿</h3>
 {{if .Draft.Revision}}<p>修订 {{.Draft.Revision}} · {{.Draft.Actor}} · {{localTime .Draft.SavedAt}}</p>{{end}}
 {{if .Draft.ManifestDigest}}<p>已审核清单 <code>{{.Draft.ManifestDigest}}</code></p>{{end}}
+{{if .Draft.Approval}}<label>签名审核记录 <textarea readonly rows="3" spellcheck="false">{{.Draft.Approval}}</textarea></label>{{end}}
 <form method="post" action="/?view=client-releases">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="channel" value="{{.Channel}}"><input type="hidden" name="revision" value="{{.Draft.Revision}}">
 <label>版本 <input name="version" value="{{.Draft.Version}}" placeholder="1.2.0" maxlength="17" required></label>
@@ -30,10 +31,10 @@
 <label>更新日志 <textarea name="notes" rows="4" maxlength="8192">{{.Draft.Notes}}</textarea></label>
 <label>管理员密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
 <button name="action" value="save">保存草稿</button></form>
-{{if and .Draft.Revision .Digest .Release}}<form method="post" action="/?view=client-releases">
+{{if and .Draft.Revision .Digest .Active}}<form method="post" action="/?view=client-releases">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="channel" value="{{.Channel}}"><input type="hidden" name="revision" value="{{.Draft.Revision}}"><input type="hidden" name="manifest_digest" value="{{.Digest}}">
 <label>管理员密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
-<button name="action" value="review">审核签名清单</button></form>{{end}}
+{{if .Release}}<button name="action" value="review">审核签名清单</button>{{else}}<button name="action" value="review-withdrawal">审核撤回清单</button>{{end}}</form>{{end}}
 {{else}}<p>草稿目录未配置或暂不可用。</p>{{end}}</section>{{end}}
 
 {{else if .SnapshotUnavailable}}

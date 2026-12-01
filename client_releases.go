@@ -20,6 +20,7 @@ type clientReleaseView struct {
 	Expires  string
 	Digest   string
 	Warning  string
+	Active   bool
 	Release  *updatefeed.Release
 	Draft    *releaseDraft
 }
@@ -110,6 +111,7 @@ func managedReleaseView(channel string, key ed25519.PublicKey, raw, sig []byte, 
 		row.Warning = "签名清单将在 24 小时内到期"
 	}
 	row.Sequence = catalog.Sequence
+	row.Active = now.Before(catalog.Expires)
 	row.Expires = catalog.Expires.UTC().Format(time.RFC3339)
 	row.Digest = checkpoint.CatalogSHA256
 	row.Release = catalog.Release

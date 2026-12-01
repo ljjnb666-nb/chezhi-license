@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -105,7 +107,21 @@ func TestClientReleaseDraftSaveReviewAndConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string][]byte{"internal.envelope.json": envelope, "catalog-public-key.hex": []byte(hex.EncodeToString(pub))} {
+	_, reviewKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(reviewKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{
+		"internal.envelope.json":   envelope,
+		"catalog-public-key.hex":   []byte(hex.EncodeToString(pub)),
+		"approval-key.pem":         pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}),
+		"publication-audience.txt": []byte(strings.Repeat("a", 32) + "/test-releases"),
+	}
+	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(root, name), body, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -125,11 +141,39 @@ func TestClientReleaseDraftSaveReviewAndConflict(t *testing.T) {
 		t.Fatalf("review: %d", status)
 	}
 	reviewed, err := readReleaseDraft(root, "internal")
-	if err != nil || reviewed.Revision != 2 || reviewed.ManifestDigest != pinned.CatalogSHA256 {
+	if err != nil || reviewed.Revision != 2 || reviewed.ManifestDigest != pinned.CatalogSHA256 || reviewed.Approval == "" || reviewed.Withdrawal {
 		t.Fatalf("reviewed draft: %+v %v", reviewed, err)
 	}
 	if err := appendReleaseDraft(root, "internal", reviewed); !errors.Is(err, errDraftConflict) {
 		t.Fatalf("existing review could be replaced: %v", err)
+	}
+	catalog.Sequence++
+	catalog.Release = nil
+	raw, err = json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig = ed25519.Sign(key, raw)
+	envelope, err = json.Marshal(map[string][]byte{"catalog": raw, "signature": sig})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "internal.envelope.json"), envelope, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, pinned, err = updatefeed.Accept(raw, sig, []ed25519.PublicKey{pub}, "internal", updatefeed.Checkpoint{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form.Set("action", "review-withdrawal")
+	form.Set("revision", "2")
+	form.Set("manifest_digest", pinned.CatalogSHA256)
+	if status := post(); status != http.StatusSeeOther {
+		t.Fatalf("review withdrawal: %d", status)
+	}
+	withdrawn, err := readReleaseDraft(root, "internal")
+	if err != nil || withdrawn.Revision != 3 || !withdrawn.Withdrawal || withdrawn.Approval == "" {
+		t.Fatalf("reviewed withdrawal: %+v %v", withdrawn, err)
 	}
 }
 

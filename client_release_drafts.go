@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/subtle"
+	"crypto/x509"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
@@ -30,10 +32,13 @@ type releaseDraft struct {
 	Actor          string
 	SavedAt        time.Time
 	ManifestDigest string
+	Withdrawal     bool
+	Approval       string
 }
 
 var errDraftConflict = errors.New("release draft changed")
 var errDraftManifest = errors.New("signed manifest changed or does not match the draft")
+var errReviewConfig = errors.New("dedicated release review key or distribution destination unavailable")
 var releaseCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func validReleaseDraft(d releaseDraft) bool {
@@ -107,18 +112,46 @@ func appendReleaseDraft(root, channel string, draft releaseDraft) error {
 	return errors.Join(dir.Sync(), dir.Close())
 }
 
-func reviewReleaseDraft(root, channel string, draft releaseDraft, expected string, now time.Time) (string, error) {
+func reviewReleaseDraft(root, channel string, draft *releaseDraft, expected string, withdrawal bool, now time.Time) error {
 	raw, sig := managedReleaseFiles(root, channel)
 	key, _ := hex.DecodeString(string(readReleaseFile(root, "catalog-public-key.hex", 64)))
 	catalog, checkpoint, err := updatefeed.Accept(raw, sig, []ed25519.PublicKey{key}, channel, updatefeed.Checkpoint{}, now)
-	if err != nil || catalog.Release == nil || checkpoint.CatalogSHA256 != expected {
-		return "", errDraftManifest
+	if err != nil || withdrawal != (catalog.Release == nil) || checkpoint.CatalogSHA256 != expected || draft.Revision == 0 {
+		return errDraftManifest
 	}
-	r := catalog.Release
-	if r.Version != draft.Version || r.Commit != draft.Commit || r.Notes != draft.Notes || r.Policy != draft.Policy {
-		return "", errDraftManifest
+	if r := catalog.Release; r != nil && (r.Version != draft.Version || r.Commit != draft.Commit || r.Notes != draft.Notes || r.Policy != draft.Policy) {
+		return errDraftManifest
 	}
-	return checkpoint.CatalogSHA256, nil
+	keyFile := readReleaseFile(root, "approval-key.pem", 1024)
+	defer clear(keyFile)
+	block, tail := pem.Decode(keyFile)
+	if block == nil || block.Type != "PRIVATE KEY" || len(tail) != 0 {
+		return errReviewConfig
+	}
+	defer clear(block.Bytes)
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	reviewKey, ok := parsed.(ed25519.PrivateKey)
+	if err != nil || !ok {
+		return errReviewConfig
+	}
+	defer clear(reviewKey)
+	if subtle.ConstantTimeCompare(reviewKey.Public().(ed25519.PublicKey), key) == 1 {
+		return errReviewConfig
+	}
+	expires := now.Add(24 * time.Hour)
+	if catalog.Expires.Before(expires) {
+		expires = catalog.Expires
+	}
+	approval, err := updatefeed.SignApproval(updatefeed.Approval{
+		Audience: strings.TrimSpace(string(readReleaseFile(root, "publication-audience.txt", 128))),
+		Channel:  channel, Digest: checkpoint.CatalogSHA256, Sequence: checkpoint.Sequence,
+		Revision: draft.Revision + 1, Withdraw: withdrawal, Issued: now, Expires: expires,
+	}, reviewKey, now)
+	if err != nil {
+		return errReviewConfig
+	}
+	draft.ManifestDigest, draft.Withdrawal, draft.Approval = checkpoint.CatalogSHA256, withdrawal, string(approval)
+	return nil
 }
 
 func (g *adminGateway) handleReleaseDraft(rw http.ResponseWriter, r *http.Request, session adminSession, root string) {
@@ -139,7 +172,7 @@ func (g *adminGateway) handleReleaseDraft(rw http.ResponseWriter, r *http.Reques
 	form := r.PostForm.Get
 	channel, action := form("channel"), form("action")
 	revision, err := strconv.ParseUint(form("revision"), 10, 64)
-	if (channel != "stable" && channel != "internal") || (action != "save" && action != "review") || err != nil {
+	if (channel != "stable" && channel != "internal") || (action != "save" && action != "review" && action != "review-withdrawal") || err != nil {
 		http.Error(rw, "草稿参数无效", http.StatusBadRequest)
 		return
 	}
@@ -182,8 +215,10 @@ func (g *adminGateway) handleReleaseDraft(rw http.ResponseWriter, r *http.Reques
 			return
 		}
 	} else {
-		draft.ManifestDigest, err = reviewReleaseDraft(root, channel, draft, form("manifest_digest"), now)
-		if err != nil {
+		if err := reviewReleaseDraft(root, channel, &draft, form("manifest_digest"), action == "review-withdrawal", now); errors.Is(err, errReviewConfig) {
+			http.Error(rw, "审核签名配置不可用", http.StatusServiceUnavailable)
+			return
+		} else if err != nil {
 			http.Error(rw, "签名清单与草稿不一致、已变更或已过期", http.StatusConflict)
 			return
 		}

@@ -1,0 +1,214 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"chezhi.local/licenseprototype/updatefeed"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+)
+
+type fixtureObject struct {
+	body         []byte
+	etag, digest string
+	cache        string
+}
+
+func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
+	var mu sync.Mutex
+	objects := map[string]fixtureObject{}
+	errorResponse := func(w http.ResponseWriter, status int, code string) {
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, "<Error><Code>%s</Code></Error>", code)
+	}
+	var calls int
+	const catalogPath = "/isolated-releases/catalogs/internal.json"
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=isolated-fixture/") {
+			errorResponse(w, 403, "AccessDenied")
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		obj, exists := objects[r.URL.Path]
+		switch r.Method {
+		case http.MethodGet:
+			if !exists {
+				errorResponse(w, 404, "NoSuchKey")
+				return
+			}
+			w.Header().Set("ETag", obj.etag)
+			w.Header().Set("x-amz-meta-sha256", obj.digest)
+			_, _ = w.Write(obj.body)
+		case http.MethodPut:
+			if r.Header.Get("If-Match") == "" && r.Header.Get("If-None-Match") != "*" {
+				t.Error("unconditional object write")
+				errorResponse(w, 400, "InvalidRequest")
+				return
+			}
+			if (r.Header.Get("If-None-Match") == "*" && exists) ||
+				(r.Header.Get("If-Match") != "" && (!exists || r.Header.Get("If-Match") != obj.etag)) {
+				errorResponse(w, 412, "PreconditionFailed")
+				return
+			}
+			body, err := io.ReadAll(r.Body)
+			sum := sha256.Sum256(body)
+			if err != nil || r.ContentLength != int64(len(body)) || r.Header.Get("x-amz-checksum-sha256") != base64.StdEncoding.EncodeToString(sum[:]) {
+				t.Error("PUT body or SHA256 checksum did not match the wire contract")
+				errorResponse(w, 400, "BadDigest")
+				return
+			}
+			etag := fmt.Sprintf("\"%x\"", sum)
+			objects[r.URL.Path] = fixtureObject{body, etag, r.Header.Get("x-amz-meta-sha256"), r.Header.Get("Cache-Control")}
+			w.Header().Set("ETag", etag)
+		default:
+			t.Error("unexpected S3 method")
+			errorResponse(w, 405, "MethodNotAllowed")
+		}
+	}))
+	defer server.Close()
+	store := r2Store{client: s3.New(s3.Options{
+		Region: "auto", BaseEndpoint: aws.String(server.URL), UsePathStyle: true, HTTPClient: server.Client(),
+		Credentials:                credentials.NewStaticCredentialsProvider("isolated-fixture", "test-only", ""),
+		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
+		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
+	}), bucket: "isolated-releases"}
+	releasePub, releaseKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewPub, reviewKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	clock := func() time.Time { return now }
+	audience := strings.Repeat("a", 32) + "/isolated-releases"
+	setup := []byte("only an isolated signed-catalog fixture payload")
+	setupHash := sha256.Sum256(setup)
+	makeRequest := func(version string, sequence uint64, previous string, withdraw bool) (updatefeed.PublishRequest, string) {
+		t.Helper()
+		catalog := updatefeed.Catalog{Schema: updatefeed.Schema, Channel: "internal", Sequence: sequence, Issued: now,
+			Expires: now.Add(time.Hour)}
+		var payload io.ReadSeeker
+		if !withdraw {
+			catalog.Release = &updatefeed.Release{Version: version, Commit: strings.Repeat("c", 40), Policy: "normal", Bytes: int64(len(setup)),
+				PackageSHA256: hex.EncodeToString(setupHash[:]), PublisherSHA256: strings.Repeat("b", 64)}
+			payload = bytes.NewReader(setup)
+		}
+		raw, err := json.Marshal(catalog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		envelope, err := json.Marshal(map[string][]byte{"catalog": raw, "signature": ed25519.Sign(releaseKey, raw)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sha := sha256.Sum256(raw)
+		digest := hex.EncodeToString(sha[:])
+		proof, err := updatefeed.SignApproval(updatefeed.Approval{Audience: audience, Channel: "internal",
+			Digest: digest, Sequence: sequence, Revision: 7, Withdraw: withdraw, Issued: now, Expires: now.Add(time.Hour)}, reviewKey, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return updatefeed.PublishRequest{Channel: "internal", Audience: audience, Approval: proof, ReviewKey: reviewPub, Previous: previous,
+			Floor: 20, Initialize: previous == "", Withdraw: withdraw, Envelope: envelope, Setup: payload,
+			VerifySetupPublisher: func(pin string) error {
+				if pin != strings.Repeat("b", 64) {
+					return errors.New("unexpected fixture publisher")
+				}
+				return nil
+			}}, digest
+	}
+	publish := func(req updatefeed.PublishRequest) (updatefeed.PublishResult, error) {
+		return updatefeed.Publish(context.Background(), store, []ed25519.PublicKey{releasePub}, req, clock)
+	}
+	first, digest := makeRequest("1.2.0", 20, "", false)
+	bad := first
+	bad.Audience = strings.Repeat("b", 32) + "/isolated-releases"
+	if _, err := publish(bad); err == nil {
+		t.Fatal("cross-bucket approval accepted")
+	}
+	bad = first
+	bad.ReviewKey = releasePub
+	if _, err := publish(bad); err == nil {
+		t.Fatal("release key accepted as review key")
+	}
+	bad = first
+	bad.Approval = nil
+	if _, err := publish(bad); err == nil {
+		t.Fatal("unsigned approval accepted")
+	}
+	mu.Lock()
+	before := calls
+	mu.Unlock()
+	if before != 0 {
+		t.Fatal("invalid approval accessed storage")
+	}
+	bad = first
+	bad.Setup = strings.NewReader("tampered fixture")
+	if _, err := publish(bad); err == nil {
+		t.Fatal("tampered package published")
+	}
+	if result, err := publish(first); err != nil || result.Digest != digest || result.Revision != 7 {
+		t.Fatalf("initial publish: %+v %v", result, err)
+	}
+	if result, err := publish(first); err != nil || result.Digest != digest {
+		t.Fatalf("idempotent publish: %+v %v", result, err)
+	}
+	stale, _ := makeRequest("1.2.1", 20, digest, false)
+	if _, err := publish(stale); !errors.Is(err, updatefeed.ErrConcurrentPublish) {
+		t.Fatalf("accepted same sequence with different contents: %v", err)
+	}
+	a, _ := makeRequest("1.2.1", 21, digest, false)
+	b, _ := makeRequest("1.2.2", 21, digest, false)
+	competing := make(chan error, 2)
+	go func() { _, err := publish(a); competing <- err }()
+	go func() { _, err := publish(b); competing <- err }()
+	one, two := <-competing, <-competing
+	if !((one == nil && errors.Is(two, updatefeed.ErrConcurrentPublish)) || (two == nil && errors.Is(one, updatefeed.ErrConcurrentPublish))) {
+		t.Fatalf("concurrent publication outcomes: %v, %v", one, two)
+	}
+	current, err := store.Get(context.Background(), "catalogs/internal.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(current.Body)
+	current.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope struct{ Catalog []byte }
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	currentDigest := sha256.Sum256(envelope.Catalog)
+	remove, withdrawDigest := makeRequest("", 22, hex.EncodeToString(currentDigest[:]), true)
+	if result, err := publish(remove); err != nil || result.Digest != withdrawDigest || !result.Withdraw {
+		t.Fatalf("withdrawal: %+v %v", result, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(objects) != 2 || objects[catalogPath].cache != "no-store" || !bytes.Equal(objects[catalogPath].body, remove.Envelope) {
+		t.Fatal("withdrawal did not replace only the non-cacheable catalog object")
+	}
+}
