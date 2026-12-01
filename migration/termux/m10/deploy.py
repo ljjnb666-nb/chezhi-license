@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local M10 operator entry point. Stdout is newline-delimited safe JSON."""
 import argparse
+import http.client
 import json
 import os
 from pathlib import Path
@@ -38,7 +39,7 @@ def fetch(root, sequence, env):
             with client.open(source + name, timeout=15) as response:
                 amount = response.headers.get("Content-Length")
                 data = response.read(limit + 1)
-        except OSError as exc:
+        except (OSError, http.client.HTTPException) as exc:
             raise Hold("release_download_incomplete") from exc
         if len(data) > limit or (amount is not None and (not amount.isdecimal() or int(amount) != len(data))):
             raise Hold("release_download_incomplete")

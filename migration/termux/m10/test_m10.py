@@ -1,5 +1,6 @@
 import datetime as dt
 import errno
+import http.client
 import io
 import json
 import os
@@ -9,9 +10,11 @@ import signal
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from cloud import Cloud, HOSTS, SERVICES
+from deploy import fetch
 from device import copies
 from engine import Engine
 from monitor import normalize
@@ -231,6 +234,23 @@ class ReleaseTests(unittest.TestCase):
     def test_signed_x64_still_rejected(self):
         with self.assertRaisesRegex(Hold, "wrong_release_architecture"):
             self.verify(self.bundle(62))
+
+    def test_interrupted_http_transfer_does_not_publish_partial_release(self):
+        class BrokenResponse(io.BytesIO):
+            headers = {"Content-Length": "24"}
+
+            def read(self, *args):
+                raise http.client.IncompleteRead(b"first bytes", 13)
+
+        inbox = self.directory / "inbox"
+        inbox.mkdir(mode=0o700)
+        atomic(inbox / "manifest.json", b"previous validated manifest")
+        with patch("deploy.urllib.request.build_opener") as opener:
+            opener.return_value.open.return_value = BrokenResponse()
+            with self.assertRaisesRegex(Hold, "release_download_incomplete"):
+                fetch(self.directory, 10, {})
+        self.assertEqual((inbox / "manifest.json").read_bytes(), b"previous validated manifest")
+        self.assertEqual(len(list(inbox.iterdir())), 1)
 
 
 class MonitorTests(unittest.TestCase):
