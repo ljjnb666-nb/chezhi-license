@@ -18,7 +18,7 @@
 {{range .ClientReleases}}<section>
 <h2>{{.Channel}}</h2><p>{{.State}}</p>{{if .Warning}}<p class="error" role="status">{{.Warning}}</p>{{end}}
 {{if .Sequence}}<p>清单序号 {{.Sequence}} · 有效期 {{.Expires}}</p><p>清单 SHA256 <code>{{.Digest}}</code></p>{{end}}
-{{with .Release}}<p>版本 {{.Version}} · {{.Policy}} · {{.Bytes}} 字节</p><p>提交 <code>{{.Commit}}</code></p><p>安装包 SHA256 <code>{{.PackageSHA256}}</code></p><pre>{{.Notes}}</pre>{{end}}
+{{with .Release}}<p>版本 {{.Version}} · {{.Policy}} · {{.Bytes}} 字节</p><p>覆盖 {{if .RolloutPercent}}{{.RolloutPercent}}%{{else}}100%{{end}}{{if .MinimumVersion}} · 最低支持版本 {{.MinimumVersion}}{{end}}</p><p>提交 <code>{{.Commit}}</code></p><p>安装包 SHA256 <code>{{.PackageSHA256}}</code></p><pre>{{.Notes}}</pre>{{end}}
 {{if .Draft}}<h3>版本草稿</h3>
 {{if .Draft.Revision}}<p>修订 {{.Draft.Revision}} · {{.Draft.Actor}} · {{localTime .Draft.SavedAt}}</p>{{end}}
 {{if .Draft.ManifestDigest}}<p>已审核清单 <code>{{.Draft.ManifestDigest}}</code></p>{{end}}
@@ -28,6 +28,8 @@
 <label>版本 <input name="version" value="{{.Draft.Version}}" placeholder="1.2.0" maxlength="17" required></label>
 <label>构建提交 <input name="commit" value="{{.Draft.Commit}}" maxlength="40" required></label>
 <label>更新策略 <select name="policy"><option value="normal">普通更新</option><option value="recommended" {{if eq .Draft.Policy "recommended"}}selected{{end}}>推荐更新</option></select></label>
+<label>灰度比例（%） <input type="number" name="rollout_percent" min="1" max="100" step="1" value="{{if .Draft.RolloutPercent}}{{.Draft.RolloutPercent}}{{end}}" placeholder="100"></label>
+<label>最低支持版本（全量时可填） <input name="minimum_version" value="{{.Draft.MinimumVersion}}" maxlength="17"></label>
 <label>更新日志 <textarea name="notes" rows="4" maxlength="8192">{{.Draft.Notes}}</textarea></label>
 <label>管理员密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
 <button name="action" value="save">保存草稿</button></form>

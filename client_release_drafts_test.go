@@ -72,7 +72,7 @@ func TestClientReleaseDraftSaveReviewAndConflict(t *testing.T) {
 	g.sessions[id] = owner
 	form := url.Values{"csrf": {owner.csrf}, "channel": {"internal"}, "action": {"save"}, "revision": {"0"},
 		"version": {"1.2.3"}, "commit": {strings.Repeat("b", 40)}, "notes": {"Fixture notes"},
-		"policy": {"recommended"}, "current_password": {"isolated-test-password"}}
+		"policy": {"recommended"}, "rollout_percent": {"25"}, "current_password": {"isolated-test-password"}}
 	post := func() int {
 		r := releaseDraftTestRequest(g, form)
 		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: id})
@@ -87,7 +87,7 @@ func TestClientReleaseDraftSaveReviewAndConflict(t *testing.T) {
 		t.Fatalf("stale edit: %d", status)
 	}
 	draft, err := readReleaseDraft(root, "internal")
-	if err != nil || draft.Revision != 1 || draft.Actor != "admin" || draft.ManifestDigest != "" {
+	if err != nil || draft.Revision != 1 || draft.Actor != "admin" || draft.ManifestDigest != "" || draft.RolloutPercent != 25 {
 		t.Fatalf("saved draft: %+v %v", draft, err)
 	}
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
@@ -97,7 +97,7 @@ func TestClientReleaseDraftSaveReviewAndConflict(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	catalog := updatefeed.Catalog{Schema: updatefeed.Schema, Channel: "internal", Sequence: 17, Issued: now, Expires: now.Add(time.Hour),
 		Release: &updatefeed.Release{Version: draft.Version, Commit: draft.Commit, Notes: draft.Notes, Policy: draft.Policy,
-			Bytes: 12, PackageSHA256: strings.Repeat("c", 64), PublisherSHA256: strings.Repeat("d", 64)}}
+			RolloutPercent: draft.RolloutPercent, Bytes: 12, PackageSHA256: strings.Repeat("c", 64), PublisherSHA256: strings.Repeat("d", 64)}}
 	raw, err := json.Marshal(catalog)
 	if err != nil {
 		t.Fatal(err)

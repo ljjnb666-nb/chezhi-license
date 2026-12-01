@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -32,6 +33,8 @@ type Release struct {
 	PackageSHA256   string `json:"package_sha256"`
 	PublisherSHA256 string `json:"publisher_sha256"`
 	Bytes           int64  `json:"bytes"`
+	RolloutPercent  uint8  `json:"rollout_percent,omitempty"`
+	MinimumVersion  string `json:"minimum_version,omitempty"`
 }
 
 type Catalog struct {
@@ -87,11 +90,61 @@ func Accept(raw, signature []byte, keys []ed25519.PublicKey, channel string, che
 		return Catalog{}, checkpoint, errors.New("catalog replay or sequence conflict")
 	}
 	if r := result.Release; r != nil {
-		if !versionRE.MatchString(r.Version) || !commitRE.MatchString(r.Commit) || len(r.Notes) > 8192 || !shaRE.MatchString(r.PackageSHA256) || !shaRE.MatchString(r.PublisherSHA256) || r.Bytes < 1 || r.Bytes > MaxPackage || (r.Policy != "normal" && r.Policy != "recommended") {
+		if !commitRE.MatchString(r.Commit) || len(r.Notes) > 8192 || !shaRE.MatchString(r.PackageSHA256) || !shaRE.MatchString(r.PublisherSHA256) || r.Bytes < 1 || r.Bytes > MaxPackage ||
+			ValidateReleasePolicy(r.Version, r.Policy, r.RolloutPercent, r.MinimumVersion) != nil {
 			return Catalog{}, checkpoint, errors.New("invalid release metadata")
 		}
 	}
 	return result, next, nil
+}
+
+func ValidateReleasePolicy(version, policy string, rollout uint8, minimum string) error {
+	if !versionRE.MatchString(version) || (policy != "normal" && policy != "recommended") || rollout > 100 {
+		return errors.New("invalid release policy")
+	}
+	if minimum != "" {
+		aboveRelease, err := IsNewer(minimum, version)
+		if err != nil || aboveRelease || (rollout > 0 && rollout < 100) {
+			return errors.New("minimum supported version requires a full rollout and an adequate update")
+		}
+	}
+	return nil
+}
+
+type OfferPolicy struct {
+	Eligible bool
+	Required bool
+}
+
+// EvaluateOffer applies a verified catalog to a local random cohort identity.
+// Sequence, note changes and percentage increases do not move an installation
+// to a different cohort for the same channel and version.
+func EvaluateOffer(catalog Catalog, installed string, cohort [32]byte) (OfferPolicy, error) {
+	r := catalog.Release
+	if r == nil {
+		return OfferPolicy{}, nil
+	}
+	newer, err := IsNewer(r.Version, installed)
+	if err != nil || !newer {
+		return OfferPolicy{}, err
+	}
+	if r.RolloutPercent > 0 && r.RolloutPercent < 100 {
+		hash := sha256.New()
+		hash.Write([]byte("chezhi-rollout-v1\x00" + catalog.Channel + "\x00" + r.Version + "\x00"))
+		hash.Write(cohort[:])
+		digest := hash.Sum(nil)
+		if binary.BigEndian.Uint64(digest[:8])%100 >= uint64(r.RolloutPercent) {
+			return OfferPolicy{}, nil
+		}
+	}
+	var required bool
+	if r.MinimumVersion != "" {
+		required, err = IsNewer(r.MinimumVersion, installed)
+		if err != nil {
+			return OfferPolicy{}, err
+		}
+	}
+	return OfferPolicy{Eligible: true, Required: required}, nil
 }
 
 func IsNewer(candidate, current string) (bool, error) {

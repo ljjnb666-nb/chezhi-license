@@ -29,6 +29,8 @@ type releaseDraft struct {
 	Commit         string
 	Notes          string
 	Policy         string
+	RolloutPercent uint8
+	MinimumVersion string
 	Actor          string
 	SavedAt        time.Time
 	ManifestDigest string
@@ -42,10 +44,9 @@ var errReviewConfig = errors.New("dedicated release review key or distribution d
 var releaseCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func validReleaseDraft(d releaseDraft) bool {
-	_, versionErr := updatefeed.IsNewer(d.Version, d.Version)
-	return versionErr == nil && releaseCommit.MatchString(d.Commit) && utf8.ValidString(d.Notes) &&
-		len(d.Notes) <= 8192 && !strings.ContainsRune(d.Notes, 0) &&
-		(d.Policy == "normal" || d.Policy == "recommended")
+	return updatefeed.ValidateReleasePolicy(d.Version, d.Policy, d.RolloutPercent, d.MinimumVersion) == nil &&
+		releaseCommit.MatchString(d.Commit) && utf8.ValidString(d.Notes) &&
+		len(d.Notes) <= 8192 && !strings.ContainsRune(d.Notes, 0)
 }
 
 func draftName(channel string, revision uint64) string {
@@ -119,7 +120,8 @@ func reviewReleaseDraft(root, channel string, draft *releaseDraft, expected stri
 	if err != nil || withdrawal != (catalog.Release == nil) || checkpoint.CatalogSHA256 != expected || draft.Revision == 0 {
 		return errDraftManifest
 	}
-	if r := catalog.Release; r != nil && (r.Version != draft.Version || r.Commit != draft.Commit || r.Notes != draft.Notes || r.Policy != draft.Policy) {
+	if r := catalog.Release; r != nil && (r.Version != draft.Version || r.Commit != draft.Commit || r.Notes != draft.Notes ||
+		r.Policy != draft.Policy || r.RolloutPercent != draft.RolloutPercent || r.MinimumVersion != draft.MinimumVersion) {
 		return errDraftManifest
 	}
 	keyFile := readReleaseFile(root, "approval-key.pem", 1024)
@@ -209,7 +211,15 @@ func (g *adminGateway) handleReleaseDraft(rw http.ResponseWriter, r *http.Reques
 	now := g.now().UTC()
 	if action == "save" {
 		draft = releaseDraft{Version: form("version"), Commit: form("commit"), Policy: form("policy"),
-			Notes: strings.ReplaceAll(form("notes"), "\r\n", "\n")}
+			Notes: strings.ReplaceAll(form("notes"), "\r\n", "\n"), MinimumVersion: form("minimum_version")}
+		if value := form("rollout_percent"); value != "" {
+			percent, parseErr := strconv.ParseUint(value, 10, 8)
+			if parseErr != nil || percent == 0 || percent > 100 {
+				http.Error(rw, "灰度比例必须为 1 至 100", http.StatusBadRequest)
+				return
+			}
+			draft.RolloutPercent = uint8(percent)
+		}
 		if !validReleaseDraft(draft) {
 			http.Error(rw, "版本、提交、策略或更新日志无效", http.StatusBadRequest)
 			return
