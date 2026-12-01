@@ -15,7 +15,7 @@
 {{if .Ops}}{{template "serverOps" .Ops}}
 {{else if eq .Section "client-releases"}}
 <div class="page-head"><h1>客户端版本管理</h1><p>这里展示本机已导入的签名清单。</p></div>
-{{range .ClientReleases}}<section><h2>{{.Channel}}</h2><p>{{.State}}</p>{{if .Sequence}}<p>清单序号 {{.Sequence}} · 有效期 {{.Expires}}</p>{{end}}{{with .Release}}<p>版本 {{.Version}} · {{.Policy}} · {{.Bytes}} 字节</p><p>提交 <code>{{.Commit}}</code></p><p>SHA256 <code>{{.PackageSHA256}}</code></p><pre>{{.Notes}}</pre>{{end}}</section>{{end}}
+{{range .ClientReleases}}<section><h2>{{.Channel}}</h2><p>{{.State}}</p>{{if .Warning}}<p class="error" role="status">{{.Warning}}</p>{{end}}{{if .Sequence}}<p>清单序号 {{.Sequence}} · 有效期 {{.Expires}}</p><p>清单 SHA256 <code>{{.Digest}}</code></p>{{end}}{{with .Release}}<p>版本 {{.Version}} · {{.Policy}} · {{.Bytes}} 字节</p><p>提交 <code>{{.Commit}}</code></p><p>安装包 SHA256 <code>{{.PackageSHA256}}</code></p><pre>{{.Notes}}</pre>{{end}}</section>{{end}}
 
 {{else if .SnapshotUnavailable}}
 <div class="page-head"><div><h1>业务数据暂不可用</h1><p class="muted">当前无法读取统计、业务列表及套餐。请稍后从导航重新打开页面。</p></div></div>

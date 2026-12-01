@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/ed25519"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -17,6 +18,8 @@ type clientReleaseView struct {
 	State    string
 	Sequence uint64
 	Expires  string
+	Digest   string
+	Warning  string
 	Release  *updatefeed.Release
 }
 
@@ -48,20 +51,57 @@ func clientReleaseEntries(root string, now time.Time) []clientReleaseView {
 	var result []clientReleaseView
 	key, _ := hex.DecodeString(string(readReleaseFile(root, "catalog-public-key.hex", 64)))
 	for _, channel := range []string{"stable", "internal"} {
-		row := clientReleaseView{Channel: channel, State: "无有效签名清单"}
-		raw := readReleaseFile(root, channel+".json", updatefeed.MaxFeed)
-		sig := readReleaseFile(root, channel+".sig", ed25519.SignatureSize)
-		catalog, _, err := updatefeed.Accept(raw, sig, []ed25519.PublicKey{key}, channel, updatefeed.Checkpoint{}, now)
-		if err == nil {
-			row.State = "有有效签名清单，已暂停提供更新"
-			row.Sequence, row.Expires, row.Release = catalog.Sequence, catalog.Expires.UTC().Format(time.RFC3339), catalog.Release
-			if row.Release != nil {
-				row.State = "有有效签名清单"
-			}
-		}
-		result = append(result, row)
+		raw, sig := managedReleaseFiles(root, channel)
+		result = append(result, managedReleaseView(channel, key, raw, sig, now))
 	}
 	return result
+}
+
+func managedReleaseFiles(root, channel string) ([]byte, []byte) {
+	name := channel + ".envelope.json"
+	if _, err := os.Lstat(filepath.Join(root, name)); os.IsNotExist(err) {
+		return readReleaseFile(root, channel+".json", updatefeed.MaxFeed),
+			readReleaseFile(root, channel+".sig", ed25519.SignatureSize)
+	}
+	var envelope struct {
+		Catalog   []byte `json:"catalog"`
+		Signature []byte `json:"signature"`
+	}
+	if err := json.Unmarshal(readReleaseFile(root, name, 48<<10), &envelope); err != nil {
+		return nil, nil
+	}
+	return envelope.Catalog, envelope.Signature
+}
+
+func managedReleaseView(channel string, key ed25519.PublicKey, raw, sig []byte, now time.Time) clientReleaseView {
+	row := clientReleaseView{Channel: channel, State: "无有效签名清单"}
+	catalog, checkpoint, err := updatefeed.Accept(raw, sig, []ed25519.PublicKey{key}, channel, updatefeed.Checkpoint{}, now)
+	if err != nil {
+		// Expired input may only be attributed to the owner after validating
+		// the entire signed catalog at a time when it was in effect.
+		var observed updatefeed.Catalog
+		if len(raw) > updatefeed.MaxFeed || json.Unmarshal(raw, &observed) != nil || now.Before(observed.Expires) {
+			return row
+		}
+		catalog, checkpoint, err = updatefeed.Accept(raw, sig, []ed25519.PublicKey{key}, channel, updatefeed.Checkpoint{}, observed.Issued)
+		if err != nil {
+			return row
+		}
+		row.State = "签名清单已过期"
+		row.Warning = "请离线续签并重新审批发布"
+	} else if catalog.Release == nil {
+		row.State = "签名清单已暂停提供更新"
+	} else {
+		row.State = "有有效签名清单"
+	}
+	if now.Before(catalog.Expires) && catalog.Expires.Sub(now) <= 24*time.Hour {
+		row.Warning = "签名清单将在 24 小时内到期"
+	}
+	row.Sequence = catalog.Sequence
+	row.Expires = catalog.Expires.UTC().Format(time.RFC3339)
+	row.Digest = checkpoint.CatalogSHA256
+	row.Release = catalog.Release
+	return row
 }
 
 func readReleaseFile(root, name string, limit int64) []byte {
