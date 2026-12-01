@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/json"
@@ -17,8 +18,8 @@ import (
 )
 
 func run(args []string) error {
-	if len(args) != 3 {
-		return errors.New("usage: windows-feed-sign catalog.json dedicated-pkcs8.pem new-output-directory")
+	if len(args) < 3 || len(args) > 4 {
+		return errors.New("usage: windows-feed-sign catalog.json dedicated-pkcs8.pem new-output-directory [verified-Setup.exe]")
 	}
 	keyData, err := os.ReadFile(args[1])
 	if err != nil {
@@ -41,7 +42,14 @@ func run(args []string) error {
 		return err
 	}
 	defer f.Close()
-	dec := json.NewDecoder(io.LimitReader(f, updatefeed.MaxFeed))
+	input, err := io.ReadAll(io.LimitReader(f, updatefeed.MaxFeed+1))
+	if err != nil {
+		return err
+	}
+	if len(input) > updatefeed.MaxFeed {
+		return errors.New("catalog input exceeds size limit")
+	}
+	dec := json.NewDecoder(bytes.NewReader(input))
 	dec.DisallowUnknownFields()
 	var catalog updatefeed.Catalog
 	if err := dec.Decode(&catalog); err != nil {
@@ -49,6 +57,18 @@ func run(args []string) error {
 	}
 	if err := dec.Decode(new(any)); err != io.EOF {
 		return errors.New("extra input after catalog")
+	}
+	if catalog.Release == nil {
+		if len(args) != 3 {
+			return errors.New("withdrawal catalogs cannot include an installer")
+		}
+	} else {
+		if len(args) != 4 {
+			return errors.New("a release catalog requires the exact verified Setup")
+		}
+		if err := verifySetup(args[3], *catalog.Release); err != nil {
+			return err
+		}
 	}
 	data, err := json.Marshal(catalog)
 	if err != nil {
@@ -75,6 +95,29 @@ func run(args []string) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(args[2], "catalog-envelope.json"), envelope, 0600)
+}
+
+func verifySetup(path string, release updatefeed.Release) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != release.Bytes {
+		return errors.New("invalid Setup file or size")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, opened) {
+		return errors.New("Setup file was replaced")
+	}
+	return release.VerifyPackage(f)
 }
 
 func main() {
