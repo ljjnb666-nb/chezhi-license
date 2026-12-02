@@ -1,0 +1,97 @@
+name: M8 Windows desktop packaging rehearsal
+
+on:
+  push:
+    branches: [audit/m8-deployment-readiness]
+    paths: ['.github/workflows/m8-desktop-package.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  package-fixture:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: ljjnb666-nb/campus-network-auth
+          ref: 1e1de176f6dcbe781c57d75e0059afcef96f0ec1
+          path: desktop
+          persist-credentials: false
+      - name: Download independently reviewed SDK archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = ljjnb666-nb/chezhi-license
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15262098125/zip" > "$RUNNER_TEMP/m8-desktop-sdk.zip"
+          printf '%s  %s\n' 4c429c24440bef41b8cce234998b92dc19f6b7af984e02410798ff9b9cdee386 "$RUNNER_TEMP/m8-desktop-sdk.zip" | sha256sum -c -
+      - name: Exercise actual packager with inert core and non-routable fixture trust
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $pin='1e1de176f6dcbe781c57d75e0059afcef96f0ec1'
+          $sdkHash='fa84d9903ad772cef3d7e672b64554282a572acdc248e68a6d3997139fcc1a89'
+          $root=(Resolve-Path desktop).Path
+          if ((git -C $root rev-parse HEAD).Trim() -cne $pin) { throw 'Desktop checkout mismatch' }
+          $original=$null
+          $work=Join-Path $env:RUNNER_TEMP ('m8-desktop-'+[Guid]::NewGuid().ToString('N'))
+          [void](New-Item -ItemType Directory -Path $work)
+          try {
+              $archive=Join-Path $env:RUNNER_TEMP 'm8-desktop-sdk.zip'
+              if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne '4c429c24440bef41b8cce234998b92dc19f6b7af984e02410798ff9b9cdee386') { throw 'Archive mismatch' }
+              Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $work 'sdk')
+              $sdk=Join-Path $work 'sdk\chezhi_license_sdk.dll'
+              if ((Get-FileHash -LiteralPath $sdk -Algorithm SHA256).Hash.ToLowerInvariant() -cne $sdkHash) { throw 'DLL mismatch' }
+              # A new inert resource for this rehearsal, never the campus core.
+              $core=Join-Path $work 'inert-resource.bin'
+              [IO.File]::WriteAllBytes($core,[Text.Encoding]::ASCII.GetBytes('M8_INERT_RESOURCE_NOT_EXECUTABLE'))
+              $coreHash=(Get-FileHash -LiteralPath $core -Algorithm SHA256).Hash.ToLowerInvariant()
+              $program=Join-Path $root 'Program.cs'
+              $original=[IO.File]::ReadAllBytes($program)
+              $raw=Get-Content -LiteralPath $program -Raw -Encoding UTF8
+              $pattern='private const string CoreHash = "([0-9a-fA-F]{64})";'
+              if ([regex]::Matches($raw,$pattern).Count -ne 1) { throw 'Core digest anchor mismatch' }
+              $fixture=[regex]::Replace($raw,$pattern,('private const string CoreHash = "'+$coreHash+'";'))
+              [IO.File]::WriteAllText($program,$fixture,[Text.UTF8Encoding]::new($false))
+              $builder=Join-Path $root 'Build-LicensedCandidate.ps1'
+              $buildInputs=@{CorePath=$core;SdkPath=$sdk;SdkSha256=$sdkHash;Origin='https://m8-packaging.invalid';Deployment=('1'*64);SigningKey=('2'*64)}
+              function Require-Denial($overrides) {
+                  $test=$buildInputs.Clone()
+                  foreach ($k in $overrides.Keys) { $test[$k]=$overrides[$k] }
+                  $denied=$false
+                  try { & $builder @test } catch { $denied=$true }
+                  if (-not $denied) { throw 'Invalid packaging input accepted' }
+              }
+              Require-Denial @{SdkSha256=('0'*64)}
+              Require-Denial @{Origin='http://m8-packaging.invalid'}
+              Require-Denial @{Deployment=('0'*64)}
+              $wrong=Join-Path $work 'wrong-core'
+              [IO.File]::WriteAllBytes($wrong,[byte[]](1,2,3))
+              Require-Denial @{CorePath=$wrong}
+              if (Get-ChildItem -LiteralPath $root -Directory -Filter 'build-licensed-candidate-*') { throw 'Denied build left output' }
+              & $builder @buildInputs
+              $dirs=@(Get-ChildItem -LiteralPath $root -Directory -Filter 'build-licensed-candidate-*')
+              if ($dirs.Count -ne 1) { throw 'Unexpected output count' }
+              $folder=$dirs[0].FullName
+              $expected=@('CheZhi-LicensedCandidate.exe','CheZhi-LicensedCandidate.exe.config','candidate-manifest.json','chezhi_license_sdk.dll') | Sort-Object
+              $actual=@(Get-ChildItem -LiteralPath $folder -Force | ForEach-Object Name | Sort-Object)
+              if (Compare-Object $expected $actual) { throw 'Unexpected output inventory' }
+              $manifest=Get-Content -LiteralPath (Join-Path $folder 'candidate-manifest.json') -Raw | ConvertFrom-Json
+              $exe=Join-Path $folder 'CheZhi-LicensedCandidate.exe'
+              $outHash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($manifest.status -cne 'NON_RELEASE_CANDIDATE' -or $manifest.sdkSource -cne '57369b9097534530db1b018e2ff9adbaa24c6578' -or $manifest.sdkSha256 -cne $sdkHash -or $manifest.coreSha256 -cne $coreHash -or $manifest.origin -cne $buildInputs.Origin -or $manifest.deployment -cne $buildInputs.Deployment -or $manifest.signingKey -cne $buildInputs.SigningKey -or $manifest.exeSha256.ToLowerInvariant() -cne $outHash) { throw 'Package manifest mismatch' }
+              if ((Get-FileHash -LiteralPath (Join-Path $folder 'chezhi_license_sdk.dll') -Algorithm SHA256).Hash.ToLowerInvariant() -cne $sdkHash) { throw 'Packaged SDK mismatch' }
+              $bytes=[IO.File]::ReadAllBytes($exe)
+              if ($bytes.Length -lt 64 -or $bytes[0] -ne 77 -or $bytes[1] -ne 90) { throw 'Not PE' }
+              $off=[BitConverter]::ToUInt32($bytes,60)
+              if ($off -gt $bytes.Length-26 -or [BitConverter]::ToUInt32($bytes,$off) -ne 0x4550 -or [BitConverter]::ToUInt16($bytes,$off+4) -ne 0x8664 -or [BitConverter]::ToUInt16($bytes,$off+24) -ne 0x20b) { throw 'Not AMD64 PE32+' }
+              Write-Host 'M8_DESKTOP_PACKAGING_FIXTURE_PASS exact files, manifest, SDK and invalid-input denial; inert resource; no execution or executable upload'
+          } finally {
+              if ($null -ne $original) { [IO.File]::WriteAllBytes($program,$original) }
+              Get-ChildItem -LiteralPath $root -Directory -Filter 'build-licensed-candidate-*' | Remove-Item -Recurse -Force
+              Remove-Item -LiteralPath $work -Recurse -Force
+          }

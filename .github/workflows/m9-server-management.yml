@@ -1,0 +1,96 @@
+name: M9 server operations acceptance
+
+on:
+  push:
+    branches: [codex/m9-server-management]
+  pull_request:
+    paths: ['.github/workflows/m9-server-management.yml', 'server_ops*.go', 'main.go', 'index.html', 'server-ops.html', 'migration/termux/m9/**', 'migration/termux/admin-gateway/**', 'migration/termux/m87-r2/external-*.mjs']
+
+permissions:
+  contents: read
+
+jobs:
+  security-and-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fixture-only
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 4s --health-retries 15
+    env:
+      CHEZHI_TEST_DATABASE_URL: postgres://postgres:fixture-only@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Authorization, PostgreSQL, race and vet
+        run: |
+          go test -race ./...
+          go vet ./...
+          (cd migration/termux/admin-gateway && go test -race ./... && go vet ./...)
+      - name: Android ARM64 server and both gateways
+        run: |
+          export GOOS=android GOARCH=arm64 CGO_ENABLED=0
+          go build -trimpath -o "$RUNNER_TEMP/chezhi-android" .
+          go build -trimpath -o "$RUNNER_TEMP/v2-android" ./cmd/license-gateway
+          (cd migration/termux/admin-gateway && go build -trimpath -o "$RUNNER_TEMP/admin-android" .)
+          for binary in "$RUNNER_TEMP/"{chezhi,v2,admin}-android; do
+            readelf -h "$binary" | grep -E 'Machine:[[:space:]]+AArch64'
+            go version -m "$binary" | grep -F 'GOOS=android'
+            sha256sum "$binary"
+          done
+      - name: Package phone maintenance candidate
+        run: |
+          candidate="$RUNNER_TEMP/m9-phone"
+          mkdir "$candidate"
+          install -m 0700 "$RUNNER_TEMP/chezhi-android" "$candidate/chezhi-server-android-arm64"
+          install -m 0700 "$RUNNER_TEMP/admin-android" "$candidate/chezhi-admin-gateway-android-arm64"
+          install -m 0700 migration/termux/m9/{collect,opsctl}.py "$candidate/"
+          install -m 0600 migration/termux/m9/README.md "$candidate/README.md"
+          git rev-parse HEAD > "$candidate/source-commit.txt"
+          (cd "$candidate" && sha256sum -- * > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m9-android-arm64-unsigned-maintenance
+          path: ${{ runner.temp }}/m9-phone
+          if-no-files-found: error
+  collector-and-external:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Projection privacy and external monitoring state
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/termux/m9 -v
+          node --check migration/termux/m87-r2/external-worker.mjs
+          node --test migration/termux/m87-r2/test_external.mjs
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Install isolated browser runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/m9-node" --no-audit --no-fund playwright@1.58.2
+          "$RUNNER_TEMP/m9-node/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Login, filter, stale state and mobile layout
+        run: |
+          go build -o "$RUNNER_TEMP/m9-server" .
+          NODE_PATH="$RUNNER_TEMP/m9-node/node_modules" M9_SERVER_BIN="$RUNNER_TEMP/m9-server" node migration/termux/m9/browser-e2e.cjs

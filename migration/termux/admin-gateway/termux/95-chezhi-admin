@@ -1,0 +1,7 @@
+#!/data/data/com.termux/files/usr/bin/bash
+set -eu
+umask 077
+export PATH="/data/data/com.termux/files/usr/bin:/system/bin"
+base="$HOME/.chezhi-admin-gateway"
+test ! -e "$base/disabled" || exit 0
+exec "$base/adminctl" start

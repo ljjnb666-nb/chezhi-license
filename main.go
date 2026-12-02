@@ -29,6 +29,9 @@ var adminJS string
 //go:embed index.html
 var html string
 
+//go:embed server-ops.html
+var opsHTML string
+
 //go:embed purchase.html
 var purchaseHTML string
 var purchasePage = template.Must(template.New("purchase").Parse(purchaseHTML))
@@ -36,7 +39,13 @@ var purchasePage = template.Must(template.New("purchase").Parse(purchaseHTML))
 //go:embed activate.html
 var activationHTML string
 var funcs = template.FuncMap{"plan": plan, "when": when, "localTime": localTime, "status": cardStatus, "money": money, "unitMoney": func(c int) string { return money(int64(c)) }, "channel": channelName, "auditLabel": auditLabel, "roleLabel": roleLabel, "viewAllowed": viewAllowed, "actionAllowed": actionAllowed}
-var page = template.Must(template.New("index").Funcs(funcs).Parse(html))
+var page = newAdminPage()
+
+func newAdminPage() *template.Template {
+	t := template.Must(template.New("index").Funcs(funcs).Parse(html))
+	template.Must(t.New("ops-components").Parse(opsHTML))
+	return t
+}
 var activationPage = template.Must(template.New("activate").Funcs(funcs).Parse(activationHTML))
 
 func randomToken() string {
@@ -63,6 +72,7 @@ type View struct {
 	Credential           string
 	OwnerConfigured      bool
 	SnapshotUnavailable  bool
+ Ops *opsView
 }
 
 func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -111,6 +121,10 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 		rw.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		_, _ = rw.Write([]byte(adminJS))
+		return
+	}
+	if r.URL.Path == "/server.webmanifest" || r.URL.Path == "/" && r.URL.Query().Get("view") == "server" {
+		w.serveOps(rw, r, View{Section: "server", Principal: principal(r), Now: w.s.now().UTC()}, hasPrincipal)
 		return
 	}
 	if r.URL.Path == "/backup" || r.URL.Path == "/export" {
@@ -313,7 +327,7 @@ func run(ctx context.Context, args []string) error {
 		if strings.HasPrefix(args[0], "-") {
 			if (args[0] == "-h" || args[0] == "--help") && len(args) == 1 {
 				fmt.Println("CheZhi License: run without arguments for the configured mode, or pass a local JSON data directory.")
-				fmt.Println("Commands: health-probe, license-key-generate, db-init, db-check, db-import, db-owner-init, db-set-mode, db-recover-security, db-set-signing-key, db-signing-info.")
+				fmt.Println("Commands: health-probe, license-key-generate, db-init, db-check, db-import, db-owner-init, db-owner-reset, db-set-mode, db-recover-security, db-set-signing-key, db-signing-info.")
 				fmt.Println("See migration/SERVER.md for standalone configuration.")
 				return nil
 			}
@@ -328,6 +342,8 @@ func run(ctx context.Context, args []string) error {
 		case "license-key-generate":
 			if len(args) != 2 { return errors.New("usage: license-key-generate <new-protected-file>") }
 			return generateSigningKey(args[1])
+		case "db-owner-reset":
+			return ownerResetCommand(ctx, args)
 		case "db-init", "db-check", "db-import", "db-owner-init", "db-set-mode", "db-recover-security", "db-set-signing-key", "db-signing-info":
 			return databaseCommand(ctx, args)
 		}

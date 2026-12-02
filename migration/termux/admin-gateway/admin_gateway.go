@@ -1,0 +1,321 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"flag"
+	"io"
+	"log"
+	"mime"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+)
+
+const edgeHost = "admin.082515.online"
+const sourceHost = "127.0.0.1:18443"
+const sessionName = "__Host-chezhi_admin"
+const maxFormSize = 32768
+
+var teamName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+var appAudience = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var sessionValue = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var adminViews = map[string]bool{
+	"overview": true, "issue": true, "cards": true, "orders": true, "devices": true,
+	"plans": true, "members": true, "audit": true, "account": true, "settings": true, "backup": true,
+}
+var filterNames = map[string]bool{
+	"view": true, "q": true, "status": true, "channel": true, "page": true, "ap": true, "oq": true, "oc": true, "ds": true, "op": true,
+}
+
+type gate struct {
+	verify func(context.Context, string) bool
+	proxy  http.Handler
+	budget chan struct{}
+}
+
+func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store, max-age=0")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if r.TLS == nil || r.Host != edgeHost || !allowedRoute(r) {
+		http.NotFound(w, r)
+		return
+	}
+	select {
+	case g.budget <- struct{}{}:
+		defer func() { <-g.budget }()
+	default:
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "busy", http.StatusServiceUnavailable)
+		return
+	}
+	assertions := r.Header.Values("Cf-Access-Jwt-Assertion")
+	if len(assertions) != 1 || len(assertions[0]) > 8192 {
+		log.Print("access_rejected=assertion_header")
+		http.Error(w, "access denied", http.StatusForbidden)
+		return
+	}
+	if !g.verify(r.Context(), assertions[0]) {
+		http.Error(w, "access denied", http.StatusForbidden)
+		return
+	}
+	if r.Method == http.MethodPost {
+		origins := r.Header.Values("Origin")
+		sites := r.Header.Values("Sec-Fetch-Site")
+		if len(origins) != 1 || origins[0] != "https://"+edgeHost ||
+			(len(sites) > 0 && (len(sites) != 1 || sites[0] != "same-origin")) {
+			http.Error(w, "invalid origin", http.StatusForbidden)
+			return
+		}
+		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || media != "application/x-www-form-urlencoded" {
+			http.Error(w, "invalid form", http.StatusUnsupportedMediaType)
+			return
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxFormSize))
+		if err != nil {
+			http.Error(w, "invalid form size", http.StatusRequestEntityTooLarge)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		r.ContentLength = int64(len(body))
+		r.TransferEncoding = nil
+	} else if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		http.Error(w, "unexpected body", http.StatusBadRequest)
+		return
+	}
+	g.proxy.ServeHTTP(w, r)
+}
+
+func allowedRoute(r *http.Request) bool {
+	if r.URL.IsAbs() || r.URL.EscapedPath() != r.URL.Path || r.URL.ForceQuery ||
+		len(r.URL.RawQuery) > 1024 || (r.Method != http.MethodGet && r.Method != http.MethodPost) {
+		return false
+	}
+	if r.URL.Path != "/" && r.URL.RawQuery != "" {
+		return false
+	}
+	switch r.URL.Path {
+	case "/login":
+		return true
+	case "/admin-ui.js", "/server.webmanifest":
+		return r.Method == http.MethodGet
+	case "/logout", "/logout-all", "/members", "/account/password":
+		return r.Method == http.MethodPost
+	case "/":
+		args, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			return false
+		}
+		if args.Get("view") == "server" {
+			if r.Method != http.MethodGet || len(r.URL.RawQuery) > 128 {
+				return false
+			}
+			for name, values := range args {
+				if len(values) != 1 || name != "view" && name != "ops_hours" && name != "ops_event" {
+					return false
+				}
+			}
+			return true // The origin validates the enumerated filters and owner role.
+		}
+		for name, values := range args {
+			if !filterNames[name] || len(values) != 1 || len(values[0]) > 128 {
+				return false
+			}
+		}
+		view := args.Get("view")
+		if r.Method == http.MethodPost {
+			return len(args) == 1 && (view == "issue" || view == "cards" || view == "plans" || view == "settings")
+		}
+		return view == "" || adminViews[view]
+	default:
+		return false
+	}
+}
+
+func accessVerifier(team, audience, email string) (func(context.Context, string) bool, error) {
+	if !teamName.MatchString(team) || !appAudience.MatchString(audience) ||
+		email == "" || strings.Count(email, "@") != 1 || strings.ContainsAny(email, " \t\r\n") {
+		return nil, errors.New("invalid Access configuration")
+	}
+	host := team + ".cloudflareaccess.com"
+	issuer := "https://" + host
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, errors.New("cannot locate Android system resolver helper")
+	}
+	helper := filepath.Join(filepath.Dir(executable), "resolve-jwks")
+	if info, err := os.Lstat(helper); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0700 {
+		return nil, errors.New("missing or insecure Android system resolver helper")
+	}
+	hc := &http.Client{
+		Timeout: 8 * time.Second,
+		Transport: &http.Transport{
+			DialContext:           androidJWKSDialer(helper, host),
+			TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
+			ResponseHeaderTimeout: 4 * time.Second,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	ctx := oidc.ClientContext(context.Background(), hc)
+	keys := oidc.NewRemoteKeySet(ctx, issuer+"/cdn-cgi/access/certs")
+	return verifyAccessClaims(issuer, audience, email, keys), nil
+}
+
+func androidJWKSDialer(helper, expectedHost string) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil || host != expectedHost || port != "443" {
+			return nil, errors.New("unexpected JWKS endpoint")
+		}
+		resolution, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		addresses, err := exec.CommandContext(resolution, helper, host).Output()
+		if err != nil {
+			return nil, errors.New("lookup failed in Android system resolver")
+		}
+		dialer := net.Dialer{Timeout: 1250 * time.Millisecond}
+		for _, address := range strings.Fields(string(addresses)) {
+			ip := net.ParseIP(address)
+			if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+				continue
+			}
+			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+		}
+		return nil, errors.New("could not connect to resolved JWKS endpoint")
+	}
+}
+
+func verifyAccessClaims(issuer, audience, email string, keys oidc.KeySet) func(context.Context, string) bool {
+	verifier := oidc.NewVerifier(issuer, keys, &oidc.Config{ClientID: audience, SupportedSigningAlgs: []string{oidc.RS256}})
+	return func(ctx context.Context, raw string) bool {
+		token, err := verifier.Verify(ctx, raw)
+		if err != nil {
+			reason := "token_validation"
+			switch message := err.Error(); {
+			case strings.Contains(message, "lookup "):
+				reason = "jwks_dns"
+			case strings.Contains(message, "certificate"):
+				reason = "jwks_tls"
+			case strings.Contains(message, "different provider"):
+				reason = "issuer"
+			case strings.Contains(message, "expected audience"):
+				reason = "audience"
+			case strings.Contains(message, "verify signature"):
+				reason = "signature_or_jwks"
+			}
+			log.Print("access_rejected=" + reason)
+			return false
+		}
+		if token.Subject == "" || len(token.Audience) != 1 || token.Audience[0] != audience {
+			log.Print("access_rejected=subject_or_audience_cardinality")
+			return false
+		}
+		var claim struct {
+			Email     string `json:"email"`
+			NotBefore int64  `json:"nbf"`
+		}
+		now := time.Now()
+		if token.Claims(&claim) != nil {
+			log.Print("access_rejected=claim_format")
+			return false
+		}
+		if token.IssuedAt.IsZero() || token.IssuedAt.After(now.Add(30*time.Second)) ||
+			(claim.NotBefore != 0 && claim.NotBefore > now.Unix()) {
+			log.Print("access_rejected=claim_time")
+			return false
+		}
+		if !strings.EqualFold(claim.Email, email) {
+			log.Print("access_rejected=identity")
+			return false
+		}
+		return true
+	}
+}
+
+func sourceProxy(roots *x509.CertPool) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+			TLSHandshakeTimeout: 3 * time.Second, ResponseHeaderTimeout: 8 * time.Second, MaxResponseHeaderBytes: 16384},
+		Rewrite: func(p *httputil.ProxyRequest) {
+			p.Out.URL.Scheme = "https"
+			p.Out.URL.Host = sourceHost
+			p.Out.Host = sourceHost
+			// Forward only the application's own cookie and actual browser form headers.
+			p.Out.Header = make(http.Header)
+			for _, name := range []string{"Accept", "Accept-Language", "Content-Type"} {
+				if v := p.In.Header.Get(name); v != "" {
+					p.Out.Header.Set(name, v)
+				}
+			}
+			if p.In.Method == http.MethodPost {
+				p.Out.Header.Set("Origin", "https://"+sourceHost)
+			}
+			if known := p.In.CookiesNamed(sessionName); len(known) == 1 && sessionValue.MatchString(known[0].Value) {
+				p.Out.AddCookie(known[0])
+			}
+		},
+		ModifyResponse: func(r *http.Response) error {
+			r.Header.Set("Cache-Control", "private, no-store, max-age=0")
+			if location := r.Header.Get("Location"); location != "" {
+				if location != "/" && location != "/login" {
+					return errors.New("unexpected upstream redirect")
+				}
+			}
+			cookies := r.Cookies()
+			r.Header.Del("Set-Cookie")
+			for _, cookie := range cookies {
+				if cookie.Name == sessionName && cookie.Domain == "" && cookie.Path == "/" && cookie.Secure &&
+					cookie.HttpOnly && cookie.SameSite == http.SameSiteStrictMode {
+					r.Header.Add("Set-Cookie", cookie.String())
+				}
+			}
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			http.Error(w, "management source unavailable", http.StatusBadGateway)
+		},
+	}
+}
+
+func main() {
+	var team, audience, email, ca, cert, key string
+	flag.StringVar(&team, "team", "", "Cloudflare Access team name")
+	flag.StringVar(&audience, "audience", "", "Cloudflare Access application audience")
+	flag.StringVar(&email, "allow-email", "", "single approved Access email")
+	flag.StringVar(&ca, "origin-ca", "", "existing pinned origin CA")
+	flag.StringVar(&cert, "cert", "", "management gateway leaf certificate")
+	flag.StringVar(&key, "key", "", "management gateway private key")
+	flag.Parse()
+	check, err := accessVerifier(team, audience, email)
+	if err != nil {
+		log.Fatal("invalid Access configuration")
+	}
+	pem, err := os.ReadFile(ca)
+	roots := x509.NewCertPool()
+	if err != nil || !roots.AppendCertsFromPEM(pem) {
+		log.Fatal("invalid management upstream trust file")
+	}
+	server := &http.Server{Addr: "127.0.0.1:18447", Handler: &gate{verify: check, proxy: sourceProxy(roots), budget: make(chan struct{}, 4)},
+		ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
+		MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+		ErrorLog: log.New(io.Discard, "", 0)}
+	if err := server.ListenAndServeTLS(cert, key); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal("management listener failed")
+	}
+}

@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CheZhi local read-only health",
+  "type": "object",
+  "required": ["schema", "monitor"],
+  "properties": {
+    "schema": { "const": "chezhi.health.v1" },
+    "monitor": { "enum": ["fresh", "unknown_or_stale"] }
+  },
+  "if": { "properties": { "monitor": { "const": "fresh" } } },
+  "then": {
+    "required": ["boot", "boottime", "sample_utc", "connectors", "local", "public", "wan_tcp_7844"],
+    "properties": {
+      "boot": { "type": "string", "minLength": 1 },
+      "boottime": { "type": "number", "minimum": 0 },
+      "sample_utc": { "type": "string", "format": "date-time" },
+      "connectors": {
+        "type": "object",
+        "required": ["license", "admin"],
+        "properties": {
+          "license": { "$ref": "#/$defs/connector" },
+          "admin": { "$ref": "#/$defs/connector" }
+        }
+      },
+      "local": {
+        "type": "object",
+        "required": ["source", "database", "license_gateway", "admin_gateway"],
+        "properties": {
+          "source": { "$ref": "#/$defs/probe" },
+          "database": { "$ref": "#/$defs/probe" },
+          "license_gateway": { "$ref": "#/$defs/probe" },
+          "admin_gateway": { "$ref": "#/$defs/probe" }
+        }
+      },
+      "public": {
+        "type": "object",
+        "required": ["license_contract", "admin"],
+        "properties": {
+          "license_contract": { "$ref": "#/$defs/probe" },
+          "admin": { "$ref": "#/$defs/probe" }
+        }
+      },
+      "wan_tcp_7844": { "type": ["boolean", "null"] }
+    }
+  },
+  "$defs": {
+    "connector": {
+      "type": "object",
+      "required": ["state", "ready_http", "attempts", "last_attempt_result"],
+      "properties": {
+        "state": { "type": "string" },
+        "ready_http": { "type": ["integer", "null"] },
+        "live_http": { "type": ["integer", "null"] },
+        "attempts": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "last_attempt_result": { "enum": ["none", "reserved", "restart_requested", "restart_failed"] }
+      }
+    },
+    "probe": {
+      "type": "object",
+      "required": ["status", "scope"],
+      "properties": {
+        "status": { "enum": ["pass", "fail", "unknown"] },
+        "scope": { "type": "string" },
+        "http": { "type": "integer" }
+      }
+    }
+  }
+}

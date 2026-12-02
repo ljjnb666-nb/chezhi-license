@@ -1,0 +1,68 @@
+name: M8 isolated upgrade rollback rehearsal
+
+on:
+  push:
+    branches: [audit/m8-deployment-readiness]
+    paths: ['.github/workflows/m8-upgrade.yml', 'migration/m8_upgrade_fixture.py']
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_DB: chezhi
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_ephemeral_only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d chezhi"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Build exact old and new Linux fixture binaries
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/m8-old" "$RUNNER_TEMP/m8-new"
+          for pair in old:7e0b61183bf93d96cf712e0b264fdc172ef8a748 new:63c3ab685703166e85212c7eda5eb24393389da6; do
+            label="${pair%%:*}"
+            pin="${pair##*:}"
+            git fetch --no-tags --depth=1 origin "$pin"
+            git archive "$pin" | tar -x -C "$RUNNER_TEMP/m8-$label"
+            (cd "$RUNNER_TEMP/m8-$label" && go build -trimpath -o "$RUNNER_TEMP/m8-$label.bin" .)
+          done
+          # All migration SQL, runtime grants and existing staging/supervisor
+          # scripts must agree exactly; never silently migrate for this test.
+          for file in "$RUNNER_TEMP/m8-old"/postgres_v*.sql; do
+            cmp "$file" "$RUNNER_TEMP/m8-new/$(basename "$file")"
+          done
+          diff <(cd "$RUNNER_TEMP/m8-old" && ls postgres_v*.sql) <(cd "$RUNNER_TEMP/m8-new" && ls postgres_v*.sql)
+          for path in migration/postgres_runtime_grants.sql migration/termux/staging.sh migration/termux/supervisor.sh migration/termux/managed-backup.sh; do
+            cmp "$RUNNER_TEMP/m8-old/$path" "$RUNNER_TEMP/m8-new/$path"
+          done
+          echo M8_SCHEMA_AND_DEPLOYMENT_SCRIPT_PARITY_PASS
+      - name: Rehearse binary cutover and rollback in private disposable PG18 fixture
+        env:
+          CHEZHI_TEST_DATABASE_URL: postgres://postgres:ci_ephemeral_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/chezhi?sslmode=disable
+          CHEZHI_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$CHEZHI_TEST_POSTGRES_CONTAINER" postgres --version
+          python3 migration/m8_upgrade_fixture.py "$RUNNER_TEMP/m8-old.bin" "$RUNNER_TEMP/m8-new.bin"

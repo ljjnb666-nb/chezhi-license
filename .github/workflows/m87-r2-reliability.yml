@@ -1,0 +1,39 @@
+name: M8.7-R2 connector reliability
+
+on:
+  push:
+    branches: [codex/m87-r2-reliability]
+  pull_request:
+    paths:
+      - '.github/workflows/m87-r2-reliability.yml'
+      - 'migration/termux/m87-r2/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runit-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install test supervisor
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends runit
+      - name: Real isolated HTTP 503, process isolation and restart ledger
+        run: PYTHONDONTWRITEBYTECODE=1 python3 migration/termux/m87-r2/test_recovery.py -v
+  external-monitor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate unprivileged probes and alert transitions
+        run: |
+          node --check migration/termux/m87-r2/external-worker.mjs
+          node --test migration/termux/m87-r2/test_external.mjs

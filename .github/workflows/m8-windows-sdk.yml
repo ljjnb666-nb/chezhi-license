@@ -1,0 +1,74 @@
+name: M8 pinned Windows SDK candidate
+
+on:
+  push:
+    branches: [audit/m8-deployment-readiness]
+    paths: ['.github/workflows/m8-windows-sdk.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  windows-sdk:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 57369b9097534530db1b018e2ff9adbaa24c6578
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Rebuild fixed client SDK and run actual ABI smoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pin = '57369b9097534530db1b018e2ff9adbaa24c6578'
+          if ((git rev-parse HEAD).Trim() -cne $pin) { throw 'SDK source mismatch' }
+          $env:GOTOOLCHAIN='local'
+          $gcc=Get-Command gcc.exe -ErrorAction SilentlyContinue
+          if (-not $gcc) {
+            $candidate='C:\mingw64\bin\gcc.exe'
+            if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { throw 'x64 MinGW unavailable' }
+            $env:PATH=(Split-Path -Parent $candidate)+';'+$env:PATH
+            $gcc=Get-Command gcc.exe
+          }
+          $machine=& $gcc.Source -dumpmachine
+          if ($LASTEXITCODE -ne 0 -or $machine -notmatch '^x86_64.*mingw') { throw 'Wrong toolchain' }
+          & $gcc.Source --version
+          if ($LASTEXITCODE -ne 0) { throw 'Toolchain check failed' }
+          $env:CGO_ENABLED='1'; $env:GOOS='windows'; $env:GOARCH='amd64'; $env:CC=$gcc.Source
+          [void](New-Item -ItemType Directory -Force bin)
+          go build -trimpath -buildmode=c-shared -o bin/chezhi_license_sdk.dll ./cmd/windows-license-sdk
+          if ($LASTEXITCODE -ne 0) { throw 'SDK build failed' }
+          $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          $smoke=(Resolve-Path -LiteralPath 'sdk/windows/AbiSmoke.cs').Path
+          $out=Join-Path $PWD 'bin\AbiSmoke.exe'
+          & $csc /nologo /target:exe /platform:x64 "/out:$out" $smoke
+          if ($LASTEXITCODE -ne 0) { throw 'ABI test compile failed' }
+          & $out
+          if ($LASTEXITCODE -ne 0) { throw 'ABI test failed' }
+          $dll=Join-Path $PWD 'bin\chezhi_license_sdk.dll'
+          $bytes=[IO.File]::ReadAllBytes($dll)
+          if ($bytes.Length -lt 64 -or $bytes[0] -ne 77 -or $bytes[1] -ne 90) { throw 'Not PE' }
+          $off=[BitConverter]::ToUInt32($bytes,60)
+          if ($off -gt $bytes.Length-26 -or [BitConverter]::ToUInt32($bytes,$off) -ne 0x4550 -or [BitConverter]::ToUInt16($bytes,$off+4) -ne 0x8664 -or ([BitConverter]::ToUInt16($bytes,$off+22) -band 0x2000) -eq 0 -or [BitConverter]::ToUInt16($bytes,$off+24) -ne 0x20b) { throw 'Not AMD64 PE DLL' }
+          $folder=Join-Path $PWD 'm8-sdk-candidate'
+          [void](New-Item -ItemType Directory -Path $folder)
+          Copy-Item -LiteralPath $dll -Destination $folder
+          $digest=(Get-FileHash -LiteralPath (Join-Path $folder 'chezhi_license_sdk.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -cne (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant()) { throw 'Copy digest mismatch' }
+          $pin | Set-Content -Encoding ascii (Join-Path $folder 'source-commit.txt')
+          "$digest  chezhi_license_sdk.dll" | Set-Content -Encoding ascii (Join-Path $folder 'SHA256SUMS')
+          'UNSIGNED NON-RELEASE SDK CANDIDATE; NO PRODUCTION TRUST CONFIGURATION' | Set-Content -Encoding ascii (Join-Path $folder 'NOTICE')
+          go version -m $dll | Set-Content -Encoding utf8 (Join-Path $folder 'build-info.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Build metadata failed' }
+          Write-Host "M8_SDK_CANDIDATE_PASS source=$pin dll_sha256=$digest"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m8-windows-x64-sdk-unsigned-candidate
+          path: m8-sdk-candidate/
+          if-no-files-found: error
+          retention-days: 14

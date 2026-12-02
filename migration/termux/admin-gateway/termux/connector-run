@@ -1,0 +1,6 @@
+#!/data/data/com.termux/files/usr/bin/sh
+set -eu
+umask 077
+base="$HOME/.chezhi-admin-gateway"
+exec 2>&1
+exec cloudflared tunnel --config "$base/tunnel.yml" run

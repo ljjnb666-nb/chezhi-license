@@ -1,0 +1,11 @@
+#!/data/data/com.termux/files/usr/bin/sh
+set -eu
+umask 077
+base="$HOME/.chezhi-admin-gateway"
+{
+  read -r team
+  read -r audience
+  read -r email
+} <"$base/access.conf"
+exec 2>&1
+exec "$base/admin-gateway" -team "$team" -audience "$audience" -allow-email "$email" -origin-ca "$base/source-ca.pem" -cert "$base/tls/leaf.pem" -key "$base/tls/leaf-key.pem"

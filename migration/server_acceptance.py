@@ -400,6 +400,57 @@ def verify_secure_restore(binary,a,b,pg,sql,cli,migration_env,runtime_env,grants
         run(["docker","exec",os.environ["CHEZHI_TEST_POSTGRES_CONTAINER"],"rm","-f",dump])
 
 
+def benchmark_cpu_sample():
+    """Optional Linux counters; no subprocess, sampling thread or query load.
+    Host CPU and pressure are host-wide; cgroup counters apply to this
+    harness's cgroup, which need not include the PostgreSQL container.
+    Missing counters must not be interpreted as zero or change the gate.
+    """
+    sample = {"harness_process_ns": time.process_time_ns(),
+              "wall_ns": time.monotonic_ns()}
+    try:
+        with open("/proc/stat", encoding="ascii") as source:
+            fields = source.readline().split()
+        if fields[0] == "cpu" and len(fields) >= 9:
+            ticks = [int(x) for x in fields[1:9]]
+            sample["host_total_ticks"] = sum(ticks)
+            sample["host_idle_ticks"] = ticks[3]
+            sample["host_iowait_ticks"] = ticks[4]
+            sample["host_steal_ticks"] = ticks[7]
+    except (OSError, ValueError, IndexError):
+        pass
+    for resource in ("cpu", "io", "memory"):
+        try:
+            with open("/proc/pressure/" + resource, encoding="ascii") as source:
+                for line in source:
+                    match = re.fullmatch(r"(some|full) .* total=([0-9]+)\s*", line)
+                    if match:
+                        sample["host_" + resource + "_" + match[1] + "_us"] = int(match[2])
+        except (OSError, ValueError):
+            pass
+    try:
+        # Resolve only the kernel-supplied cgroup v2 path within the mount.
+        with open("/proc/self/cgroup", encoding="ascii") as source:
+            groups = [line.strip().split(":", 2)[2] for line in source if line.startswith("0::")]
+        root = Path("/sys/fs/cgroup").resolve()
+        if len(groups) == 1:
+            group = (root / groups[0].lstrip("/")).resolve()
+            if group == root or root in group.parents:
+                with (group / "cpu.stat").open(encoding="ascii") as source:
+                    for line in source:
+                        key, value = line.split()
+                        if key in {"usage_usec", "nr_periods", "nr_throttled", "throttled_usec"}:
+                            sample["harness_cgroup_" + key] = int(value)
+    except (OSError, ValueError, IndexError):
+        pass
+    return sample
+
+
+def benchmark_cpu_delta(before, after):
+    return {key: after[key] - value for key, value in before.items()
+            if key in after and after[key] >= value}
+
+
 def measure_dashboard_http(a,b,cookie,sql,diagnostics):
     paths = dict(overview="/?view=overview", cards="/?view=cards&page=5", orders="/?view=orders&op=5",
                  devices="/?view=devices&op=5", audit="/?view=audit&ap=5")
@@ -410,10 +461,16 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics):
     iterations=4 if benchmark else 1
     warmups=2 if benchmark else 0
     slo_pass=True
+    strict=os.getenv("CHEZHI_REQUIRE_CAPACITY")=="1"
+    assert not strict or (benchmark and not audited), "capacity gate requires candidate benchmark"
+    capacity_failures=[]
     def stats(client):
         code,_,body=client.request("/metrics")
         assert code==200
-        return {key:int(value) for key,value in re.findall(r"^(chezhi_db_[a-z_]+) (\d+)$",body,re.M)}
+        values={key:int(value) for key,value in re.findall(r"^(chezhi_db_[a-z_]+) (\d+)$",body,re.M)}
+        for group,value in re.findall(r'^chezhi_admission_rejected_total\{group="([a-z_]+)"\} (\d+)$',body,re.M):
+            values["admission_"+group]=int(value)
+        return values
     def perc(values,percent):
         values=sorted(values)
         return values[(percent*len(values)+99)//100-1]
@@ -475,7 +532,13 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics):
         trial_p95={name:[] for name in paths}
         combined={name:[] for name in paths}
         for trial in range(trials):
+            cpu_before = benchmark_cpu_sample() if benchmark else None
             events=load(iterations)
+            if benchmark:
+                cpu_after = benchmark_cpu_sample()
+                evidence = benchmark_cpu_delta(cpu_before, cpu_after)
+                print(f"BENCHMARK_RESOURCES cards={amount} trial={trial+1} "
+                      f"counters={json.dumps(evidence,sort_keys=True)}", flush=True)
             for name in paths:
                 selected=[x for x in events if x[0]==name]
                 statuses=Counter(x[1] for x in selected)
@@ -498,6 +561,7 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics):
 
         if benchmark:
             csrf=a.csrf("/?view=issue",cookie)
+            mixed_before=[stats(diag) for diag in diagnostics]
             started,sampled,finished=Event(),Event(),Event()
             lock_samples=[]
             def observe():
@@ -521,6 +585,7 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics):
                         return outcomes
                     assert status in (429,503),status
                     time.sleep(0.025)
+                print(f"MIXED_ISSUE_EXHAUSTED cards={amount} issue_responses={dict(outcomes)}",flush=True)
                 raise AssertionError("mixed benchmark could not issue a card")
 
             with ThreadPoolExecutor(18) as pool:
@@ -533,13 +598,30 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics):
                     writes=work.result()
                 finally:
                     finished.set()
-                observed.result()
+                    observed.result()
+                    mixed_after=[stats(diag) for diag in diagnostics]
+                    for index,(old,new) in enumerate(zip(mixed_before,mixed_after)):
+                        delta={key:new[key]-old[key] for key in new if key.startswith("admission_") and key in old}
+                        print(f"MIXED_ADMISSION cards={amount} instance={index+1} counters={delta or 'not available in historical baseline'}",flush=True)
             assert sampled.is_set()
             status=Counter(event[1] for event in mixed)
             print(f"MIXED cards={amount} reads={len(mixed)} responses={dict(status)} "
                   f"error_rate={(len(mixed)-status[200])/len(mixed):.4f} http_503={status[503]} http_429={status[429]} "
                   f"issue_responses={dict(writes)} activations=1 lock_samples={len(lock_samples)} "
                   f"lock_waiters_peak={max(lock_samples,default=0)}",flush=True)
+            if strict:
+                before_failures=len(capacity_failures)
+                if len(mixed)!=320 or status!=Counter({200:320}) or writes!=Counter({200:1}):
+                    capacity_failures.append(f"mixed cards={amount}: read or first issuance failure")
+                required={"admission_admin_shared","admission_admin_issue","admission_public","admission_export"}
+                for index,(old,new) in enumerate(zip(mixed_before,mixed_after)):
+                    if not required.issubset(old) or not required.issubset(new):
+                        capacity_failures.append(f"mixed cards={amount} instance={index+1}: missing admission counters")
+                    elif any(new[key]!=old[key] for key in required):
+                        capacity_failures.append(f"mixed cards={amount} instance={index+1}: admission rejection or reset")
+                if len(mixed_before)!=2 or len(mixed_after)!=2:
+                    capacity_failures.append(f"mixed cards={amount}: expected two instances")
+                print(f"CAPACITY_MIXED cards={amount} passed={len(capacity_failures)==before_failures}",flush=True)
             for name in paths:
                 ok=[event[2] for event in mixed if event[0]==name and event[1]==200]
                 print(f"MIXED_LATENCY cards={amount} section={name} samples={len(ok)} "
@@ -549,8 +631,45 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics):
         print(f"POOL cards={amount} instances={len(diagnostics)} before={baseline_metrics} after={end_metrics}",flush=True)
         plan_dir=os.getenv("CHEZHI_PLAN_DIR")
         if plan_dir and amount==100_000:
-            capture_plans(sql,plan_dir,"audited" if audited else "optimized",audited)
+            def experiment_load(stage):
+                # All stages use the same existing HTTPS load, two warmups,
+                # concurrency and sample counts. Separate from strict gates;
+                # experiment data cannot rescue a failed primary profile.
+                warmed = load(warmups)
+                if any(event[1] != 200 for event in warmed):
+                    print(f"OVERVIEW_INDEX_HTTP_WARMUP stage={stage} "
+                          f"errors={sum(e[1]!=200 for e in warmed)}", flush=True)
+                trial_p95 = {name: [] for name in paths}
+                all_status = {name: Counter() for name in paths}
+                for trial in range(1, trials + 1):
+                    before = benchmark_cpu_sample()
+                    events = load(iterations)
+                    resources = benchmark_cpu_delta(before, benchmark_cpu_sample())
+                    print(f"OVERVIEW_INDEX_HTTP_RESOURCES stage={stage} trial={trial} "
+                          f"counters={json.dumps(resources,sort_keys=True)}", flush=True)
+                    for name in paths:
+                        selected = [event for event in events if event[0] == name]
+                        statuses = Counter(e[1] for e in selected)
+                        all_status[name].update(statuses)
+                        samples = [e[2] for e in selected if e[1] == 200]
+                        p95 = perc(samples, 95) if samples else None
+                        trial_p95[name].append(p95)
+                        print(f"OVERVIEW_INDEX_HTTP stage={stage} trial={trial} section={name} "
+                              f"p95_ms={p95} statuses={dict(statuses)}", flush=True)
+                for name, values in trial_p95.items():
+                    complete = all(v is not None for v in values) and all_status[name] == Counter({200: 16*iterations*trials})
+                    p95 = median(values) if complete else None
+                    print(f"OVERVIEW_INDEX_HTTP_SUMMARY stage={stage} section={name} "
+                          f"median_trial_p95_ms={p95} all_success={complete}", flush=True)
+
+            capture_plans(sql,plan_dir,"audited" if audited else "optimized",audited,
+                          experiment_load if benchmark and not audited else None)
     print(f"PERFORMANCE_500MS_TARGET {'PASS' if slo_pass else 'MISS'} trials={trials} samples_per_page_per_trial={16*iterations}",flush=True)
+    if strict:
+        if not slo_pass:
+            capacity_failures.append("repeated HTTPS P95 exceeded 500ms")
+        print(f"CAPACITY_GATE {'FAIL' if capacity_failures else 'PASS'} failures={capacity_failures}",flush=True)
+        assert not capacity_failures, capacity_failures
     if os.getenv("CHEZHI_REQUIRE_PERF")=="1":
         assert benchmark and slo_pass,"repeated HTTPS P95 did not meet the 500 ms target"
     print("PASS HTTPS dashboard functional checks under both synthetic data sizes",flush=True)

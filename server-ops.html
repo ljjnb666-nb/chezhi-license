@@ -1,0 +1,22 @@
+{{define "opsRows"}}<dl class="ops-rows">
+{{range .}}<div><dt>{{.Name}}</dt><dd><strong{{if .Tone}} class="ops-badge {{.Tone}}"{{end}}>{{.Value}}</strong>{{if .Detail}}<small>{{.Detail}}</small>{{end}}</dd></div>{{end}}
+</dl>{{end}}
+{{define "serverOps"}}
+<style>
+.ops-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}.ops-sample{margin:4px 0 0;color:var(--muted)}.ops-tabs{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 18px;padding:12px 16px;background:var(--surface);border:1px solid var(--line);border-radius:12px}.ops-tabs a{padding:3px 0}.ops-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}.ops-panel{min-width:0;scroll-margin-top:78px;margin:0}.ops-panel h2{margin:0}.ops-wide{grid-column:1/-1}.ops-rows{margin:0;padding:0 16px}.ops-rows>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:12px;padding:12px 0;border-bottom:1px solid var(--line);align-items:start}.ops-rows>div:last-child{border-bottom:0}.ops-rows dt,.ops-rows dd{min-width:0;margin:0;overflow-wrap:anywhere}.ops-rows dd{display:grid;justify-items:start;gap:4px}.ops-rows small,.ops-events small{display:block;color:var(--muted);font-size:12px}.ops-badge{display:inline-flex;align-items:center;border-radius:7px;padding:2px 8px;font-weight:600;background:#f1f1f4;color:#484852}.ops-badge.good{background:#e5f5ec;color:#12613a}.ops-badge.bad{background:#fceae7;color:#9b2014}.ops-badge.warn{background:#fff2da;color:#79510c}.ops-filter{display:flex;gap:12px;padding:14px 16px;flex-wrap:wrap;align-items:end}.ops-filter label{display:grid;gap:5px}.ops-filter select{min-width:132px}.ops-events{list-style:none;margin:0;padding:0 16px}.ops-events li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.4fr);gap:12px;border-top:1px solid var(--line);padding:12px 0}.ops-events time{color:var(--muted)}.ops-hint{margin:8px 16px 14px;color:var(--muted)}
+@media(max-width:760px){.ops-grid{grid-template-columns:minmax(0,1fr)}.ops-events li{grid-template-columns:minmax(0,1fr);gap:2px}.ops-filter select{min-width:110px}}
+</style>
+<div class="page-head ops-summary"><div><h1>服务器管理</h1><p class="ops-sample">最近采样 {{.Sample}} · {{if .Fresh}}当前快照{{else}}快照缺失或已过期{{end}}</p></div><a class="button secondary" href="/?view=server&amp;ops_hours={{.Hours}}{{if .Category}}&amp;ops_event={{.Category}}{{end}}">刷新</a></div>
+<nav class="ops-tabs" aria-label="服务器管理分区"><a href="#ops-device">设备概览</a><a href="#ops-services">服务监控</a><a href="#ops-network">网络与证书</a><a href="#ops-external">外部监控</a><a href="#ops-events">故障诊断</a><a href="#ops-backup">备份</a></nav>
+<div class="ops-grid">
+<section class="panel ops-panel" id="ops-device"><div class="panel-head"><h2>设备概览</h2></div>{{template "opsRows" .Device}}</section>
+<section class="panel ops-panel" id="ops-services"><div class="panel-head"><h2>服务监控</h2></div>{{template "opsRows" .Services}}</section>
+<section class="panel ops-panel" id="ops-network"><div class="panel-head"><h2>网络与证书</h2></div>{{template "opsRows" .Network}}{{template "opsRows" .Certificates}}</section>
+<section class="panel ops-panel" id="ops-external"><div class="panel-head"><h2>外部监控</h2></div>{{template "opsRows" .External}}</section>
+<section class="panel ops-panel ops-wide" id="ops-events"><div class="panel-head"><h2>故障诊断</h2></div>
+<form class="ops-filter" method="get" action="/"><input type="hidden" name="view" value="server"><label>时间范围<select name="ops_hours"><option value="1" {{if eq .Hours "1"}}selected{{end}}>过去 1 小时</option><option value="24" {{if eq .Hours "24"}}selected{{end}}>过去 24 小时</option><option value="168" {{if eq .Hours "168"}}selected{{end}}>过去 7 天</option></select></label><label>事件类型<select name="ops_event"><option value="">全部事件</option>{{range .Categories}}<option value="{{.Name}}" {{if eq $.Category .Name}}selected{{end}}>{{.Value}}</option>{{end}}</select></label><button>筛选</button></form>
+<p class="ops-hint">留存日志起点 {{.History}}</p>
+{{if .Events}}<ul class="ops-events">{{range .Events}}<li><time>{{.Time}}</time><strong>{{.Service}} · {{.Category}}</strong><small>{{.Advice}}</small></li>{{end}}</ul>{{else}}<p class="ops-hint">暂无符合筛选条件的留存事件。</p>{{end}}</section>
+<section class="panel ops-panel ops-wide" id="ops-backup"><div class="panel-head"><h2>备份</h2></div>{{template "opsRows" .Backup}}</section>
+</div>
+{{end}}

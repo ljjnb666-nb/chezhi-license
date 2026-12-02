@@ -114,6 +114,10 @@ func (p *postgresStore) runTransaction(ctx context.Context, opts *sql.TxOptions,
 	if err := f(ctx, tx); err != nil {
 		return err
 	}
+	return commitPostgresTransaction(tx, opts)
+}
+
+func commitPostgresTransaction(tx *sql.Tx, opts *sql.TxOptions) error {
 	if err := tx.Commit(); err != nil {
 		var server *pq.Error
 		if (opts == nil || !opts.ReadOnly) &&
@@ -553,25 +557,34 @@ func writeOwner(ctx context.Context, tx *sql.Tx, c ownerCredential, revision int
 func (p *postgresStore) changeAccount(ctx context.Context, a Audit, write func(context.Context, *sql.Tx, int64) error) (int64, error) {
 	var revision int64
 	err := p.transaction(ctx, nil, func(ctx context.Context, tx *sql.Tx) error {
-		previous, err := lockAccountRevision(ctx, tx, true)
-		if err != nil {
-			return err
+		var err error
+		principal := a.Target
+		if principal == "" {
+			principal = a.Actor
 		}
-		revision = previous + 1
-		if err := write(ctx, tx, revision); err != nil {
-			return err
-		}
-		name := a.Target
-		if name == "" {
-			name = a.Actor
-		}
-		if err := dbExec(ctx, tx, "DELETE FROM chezhi_sessions WHERE principal=$1", name); err != nil {
-			return err
-		}
-		if err := dbExec(ctx, tx, "UPDATE chezhi_config SET accounts_revision=$1 WHERE singleton", revision); err != nil {
-			return err
-		}
-		return appendAudit(ctx, tx, a)
+		revision, err = changeAccountInTransaction(ctx, tx, a, principal, write)
+		return err
 	})
 	return revision, err
+}
+
+func changeAccountInTransaction(ctx context.Context, tx *sql.Tx, a Audit, principal string, write func(context.Context, *sql.Tx, int64) error) (int64, error) {
+	previous, err := lockAccountRevision(ctx, tx, true)
+	if err != nil {
+		return 0, err
+	}
+	revision := previous + 1
+	if err := write(ctx, tx, revision); err != nil {
+		return 0, err
+	}
+	if err := dbExec(ctx, tx, "DELETE FROM chezhi_sessions WHERE principal=$1", principal); err != nil {
+		return 0, err
+	}
+	if err := dbExec(ctx, tx, "UPDATE chezhi_config SET accounts_revision=$1 WHERE singleton", revision); err != nil {
+		return 0, err
+	}
+	if err := appendAudit(ctx, tx, a); err != nil {
+		return 0, err
+	}
+	return revision, nil
 }

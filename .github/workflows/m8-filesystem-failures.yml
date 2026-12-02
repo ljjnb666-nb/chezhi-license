@@ -1,0 +1,32 @@
+name: M8 filesystem deployment failure rehearsal
+
+on:
+  push:
+    branches: [audit/m8-deployment-readiness]
+    paths: ['.github/workflows/m8-filesystem-failures.yml', 'migration/termux/test-m8-filesystem-failures.py']
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-faults:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Real ENOSPC and process termination against private fixture
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = ljjnb666-nb/chezhi-license
+          git fetch --no-tags --depth=1 origin 63c3ab685703166e85212c7eda5eb24393389da6
+          git show 63c3ab685703166e85212c7eda5eb24393389da6:migration/termux/staging.sh | cmp - migration/termux/staging.sh
+          work="$(mktemp -d "$RUNNER_TEMP/m8-fs.XXXXXXXX")"
+          cleanup() {
+            if mountpoint -q "$work"; then sudo umount "$work"; fi
+            rmdir -- "$work"
+          }
+          trap cleanup EXIT
+          sudo mount -t tmpfs -o "size=2m,mode=0700,uid=$(id -u),gid=$(id -g),nosuid,nodev" tmpfs "$work"
+          timeout 90s python3 migration/termux/test-m8-filesystem-failures.py "$work"

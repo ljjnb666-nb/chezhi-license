@@ -1,0 +1,59 @@
+--- a/tunnelctl
++++ b/tunnelctl
+@@ -29,10 +29,25 @@ gateway_ready() {
+     test "$response" = 405
+ }
+ supervised() { ! flock -n "$root/supervisor.lock" true; }
++matching_connector() {
++    local record executable arg is_run=0 same=0
++    for record in /proc/[0-9]*/cmdline; do
++        executable=$(readlink "${record%/cmdline}/exe" 2>/dev/null) || continue
++        [[ "${executable##*/}" == cloudflared ]] || continue
++        is_run=0
++        same=0
++        while IFS= read -r -d '' arg; do
++            [[ "$arg" != run ]] || is_run=1
++            case "$arg" in "$id"|"$config"|"--config=$config") same=1 ;; esac
++        done 2>/dev/null < "$record"
++        if [[ $is_run == 1 && $same == 1 ]]; then return 0; fi
++    done
++    return 1
++}
+ start() {
+     verify
+     if supervised; then sv status "$service"; return; fi
+-    if pgrep -x cloudflared >/dev/null || sv status "$service" >/dev/null 2>&1; then
++    if matching_connector || sv status "$service" >/dev/null 2>&1; then
+         echo 'Existing connector or unexpected supervisor. Refusing duplicate start.' >&2
+         return 1
+     fi
+@@ -52,7 +67,7 @@ stop() {
+     fi
+     sv -w 40 exit "$service"
+     flock -w 45 "$root/supervisor.lock" true
+-    if pgrep -x cloudflared >/dev/null; then echo 'Connector still present' >&2; return 1; fi
++    if matching_connector; then echo 'Connector still present' >&2; return 1; fi
+ }
+ case "${1:-}" in
+     start|stop|restart|rollback)
+@@ -110,11 +125,19 @@ case "${1:-}" in
+         supervised
+         exec 7>"$root/connector.lock"
+         flock -n 7
+-        if pgrep -x cloudflared >/dev/null; then echo 'Duplicate connector detected' >&2; exit 1; fi
++        if matching_connector; then echo 'Duplicate connector detected' >&2; exit 1; fi
+         origin_ready
+         gateway_ready
+         exec cloudflared tunnel --config "$config" --metrics 127.0.0.1:18446 --no-autoupdate run "$id"
+         ;;
++    local-ready)
++        verify
++        origin_ready
++        gateway_ready
++        ;;
++    owns-running)
++        matching_connector
++        ;;
+     status)
+         if supervised; then sv status "$service"; else echo 'Managed connector stopped'; fi
+         curl -fsS --max-time 3 "$metrics/ready" >/dev/null 2>&1 && echo 'Connector readiness PASS' || echo 'Connector readiness unavailable'
