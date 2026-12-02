@@ -68,3 +68,15 @@ func verifyApproval(data []byte, key ed25519.PublicKey, now time.Time) (Approval
 	}
 	return a, nil
 }
+
+// VerifyHistoricalApproval verifies a stored approval at its signed issue time.
+// It is for the audit view only; an expired result cannot authorize publication.
+func VerifyHistoricalApproval(data []byte, key ed25519.PublicKey, now time.Time) (Approval, error) {
+	var envelope signedApproval
+	var decoded Approval
+	if len(data) > ApprovalLimit || json.Unmarshal(data, &envelope) != nil ||
+		json.Unmarshal(envelope.Approval, &decoded) != nil || decoded.Issued.After(now) {
+		return Approval{}, errors.New("invalid historical approval")
+	}
+	return verifyApproval(data, key, decoded.Issued)
+}

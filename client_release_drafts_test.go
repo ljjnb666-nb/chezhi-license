@@ -183,6 +183,41 @@ func TestClientReleaseDraftSaveReviewAndConflict(t *testing.T) {
 	if err != nil || withdrawn.Revision != 3 || !withdrawn.Withdrawal || withdrawn.Approval == "" {
 		t.Fatalf("reviewed withdrawal: %+v %v", withdrawn, err)
 	}
+
+	publicDER, err := x509.MarshalPKIXPublicKey(reviewKey.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "approval-public.pem"), pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: publicDER}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	putReceipt := func(revision uint64, receipt updatefeed.PublishResult) {
+		t.Helper()
+		raw, err := json.Marshal(receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, releaseReceiptName("internal", revision)), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putReceipt(2, updatefeed.PublishResult{Channel: "internal", Revision: 2, Sequence: 17, Digest: reviewed.ManifestDigest})
+	putReceipt(3, updatefeed.PublishResult{Channel: "internal", Revision: 3, Sequence: 18, Digest: reviewed.ManifestDigest, Withdraw: true})
+	history := readClientReleaseHistory(root, "internal", now.Add(2*time.Hour))
+	if history == nil || history.Retained != 3 || len(history.Rows) != 3 ||
+		history.Rows[0].Event != "已审核撤回" || history.Rows[0].Receipt || history.Rows[0].Sequence != 18 ||
+		history.Rows[1].Event != "已审核发布" || !history.Rows[1].Receipt ||
+		history.Rows[2].Event != "保存草稿" {
+		t.Fatalf("unexpected signed history: %+v", history)
+	}
+	var rendered strings.Builder
+	if err := page.Execute(&rendered, View{Section: "client-releases", Principal: Principal{Role: "owner"},
+		ClientReleases: []clientReleaseView{{Channel: "internal", History: history}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rendered.String(), "已登记") || strings.Contains(rendered.String(), reviewed.Approval) {
+		t.Fatal("history did not show the matched receipt or exposed the raw approval")
+	}
 }
 
 func TestPostgresClientReleaseDraftRejectsRevokedSharedSession(t *testing.T) {

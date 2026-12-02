@@ -52,39 +52,49 @@ func draftName(channel string, revision uint64) string {
 	return fmt.Sprintf("%s-draft-%020d.json", channel, revision)
 }
 
-func readReleaseDraft(root, channel string) (releaseDraft, error) {
-	var draft releaseDraft
+func listReleaseDrafts(root, channel string) ([]uint64, error) {
 	dir, err := os.Lstat(root)
 	if err != nil {
-		return draft, err
+		return nil, err
 	}
 	if !dir.IsDir() || dir.Mode().Perm()&0077 != 0 {
-		return draft, errors.New("private release directory required")
+		return nil, errors.New("private release directory required")
 	}
 	files, err := os.ReadDir(root)
 	if err != nil {
-		return draft, err
+		return nil, err
 	}
 	prefix := channel + "-draft-"
-	var revision uint64
+	var revisions []uint64
+	// ReadDir sorts names. The fixed-width suffix preserves revision order.
 	for _, file := range files {
 		name := file.Name()
 		if !strings.HasPrefix(name, prefix) || len(name) != len(prefix)+20+len(".json") {
 			continue
 		}
 		n, err := strconv.ParseUint(name[len(prefix):len(prefix)+20], 10, 64)
-		if err == nil && name == draftName(channel, n) && n > revision {
-			revision = n
+		if err == nil && n > 0 && name == draftName(channel, n) {
+			revisions = append(revisions, n)
 		}
 	}
-	if revision == 0 {
-		return draft, nil
-	}
+	return revisions, nil
+}
+
+func readDraftRevision(root, channel string, revision uint64) (releaseDraft, error) {
+	var draft releaseDraft
 	raw := readReleaseFile(root, draftName(channel, revision), 64<<10)
 	if json.Unmarshal(raw, &draft) != nil || draft.Revision != revision || !validReleaseDraft(draft) {
 		return releaseDraft{}, errors.New("release draft history unavailable")
 	}
 	return draft, nil
+}
+
+func readReleaseDraft(root, channel string) (releaseDraft, error) {
+	revisions, err := listReleaseDrafts(root, channel)
+	if err != nil || len(revisions) == 0 {
+		return releaseDraft{}, err
+	}
+	return readDraftRevision(root, channel, revisions[len(revisions)-1])
 }
 
 // Commit the edit and its audit metadata in one immutable file. Linking

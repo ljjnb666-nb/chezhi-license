@@ -23,6 +23,10 @@
 {{with .Outcomes}}<div class="table-wrap"><table aria-label="已导入的更新结果"><thead><tr><th>操作</th><th>结果或原因</th><th>次数</th></tr></thead><tbody>
 {{range .Rows}}<tr><td>{{.Action}}</td><td>{{.Result}}</td><td>{{.Count}}</td></tr>{{end}}
 </tbody></table></div>{{else}}<div class="panel-body"><p class="muted">暂无可信的已导入统计。</p></div>{{end}}</section>
+<section class="panel"><div class="panel-head"><h3>发布审核历史</h3>{{with .History}}<span class="caption">已保留 {{.Retained}} 个修订 · 最近 20 个</span>{{end}}</div>
+{{with .History}}<div class="table-wrap"><table aria-label="发布审核历史"><thead><tr><th>修订</th><th>版本</th><th>提交</th><th>操作者</th><th>记录时间</th><th>动作</th><th>清单</th><th>分发回执</th></tr></thead><tbody>
+{{range .Rows}}<tr><td>{{.Revision}}</td><td>{{.Version}}</td><td><code>{{.Commit}}</code></td><td>{{.Actor}}</td><td>{{localTime .SavedAt}}</td><td>{{.Event}}</td><td>{{if .Digest}}{{.Sequence}} · <code>{{.Digest}}</code>{{else}}—{{end}}</td><td>{{if .Receipt}}已登记{{else}}—{{end}}</td></tr>{{end}}
+</tbody></table></div>{{if .Skipped}}<p class="muted panel-body">{{.Skipped}} 个修订无法读取。</p>{{end}}{{else}}<div class="panel-body"><p class="muted">暂无修订记录。</p></div>{{end}}</section>
 {{if .Draft}}<h3>版本草稿</h3>
 {{if .Draft.Revision}}<p>修订 {{.Draft.Revision}} · {{.Draft.Actor}} · {{localTime .Draft.SavedAt}}</p>{{end}}
 {{if .Draft.ManifestDigest}}<p>已审核清单 <code>{{.Draft.ManifestDigest}}</code></p>{{end}}
