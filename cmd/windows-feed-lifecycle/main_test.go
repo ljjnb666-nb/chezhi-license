@@ -99,6 +99,36 @@ func TestWatchAndPlanRenewal(t *testing.T) {
 			t.Fatalf("invalid input accepted: %d %v", code, err)
 		}
 	}
+	for _, mode := range []string{"tampered-envelope", "withdrawn"} {
+		t.Run(mode, func(t *testing.T) {
+			var wire []byte
+			if mode == "withdrawn" {
+				withdrawn := active
+				withdrawn.Release = nil
+				withdrawn.Sequence++
+				raw, _ := json.Marshal(withdrawn)
+				wire, _ = json.Marshal(map[string][]byte{"catalog": raw, "signature": ed25519.Sign(private, raw)})
+			} else {
+				wire, err = os.ReadFile(corrupt)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			var requests int
+			transport := &http.Client{CheckRedirect: refuseRedirect, Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+				requests++
+				if !strings.HasSuffix(req.URL.Path, "/catalog-envelope.json") {
+					t.Fatal("untrusted or withdrawn catalog reached package download")
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(wire))}, nil
+			})}
+			code, err := run([]string{"watch", "-channel", "internal", "-keys", keys,
+				"-floor", "22", "-digest", digestHex, "-probe-package"}, io.Discard, transport, now)
+			if code != 1 || err == nil || requests != 1 {
+				t.Fatalf("unexpected probe denial: %d %v (requests: %d)", code, err, requests)
+			}
+		})
+	}
 	var out bytes.Buffer
 	renew := []string{"plan-renewal", "-channel", "internal", "-keys", keys, "-envelope", local, "-digest", digestHex, "-lifetime", "168h"}
 	at := now.Add(73 * time.Hour)

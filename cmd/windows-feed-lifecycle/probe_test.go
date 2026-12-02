@@ -13,8 +13,8 @@ import (
 
 func TestProbeRangeReconstructsTheVerifiedPackage(t *testing.T) {
 	const payload = "isolated test data"
-	for _, badRange := range []bool{false, true} {
-		t.Run(fmt.Sprint(badRange), func(t *testing.T) {
+	for _, mode := range []string{"correct", "bad-range", "truncated", "tampered"} {
+		t.Run(mode, func(t *testing.T) {
 			var calls atomic.Int32
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				start := r.Header.Get("Range")
@@ -27,12 +27,20 @@ func TestProbeRangeReconstructsTheVerifiedPackage(t *testing.T) {
 					t.Errorf("unexpected Range: %q", start)
 				}
 				header := "bytes 9-17/18"
-				if badRange {
+				if mode == "bad-range" {
 					header = "bytes 8-16/18"
 				}
 				w.Header().Set("Content-Range", header)
+				w.Header().Set("Content-Length", "9")
 				w.WriteHeader(http.StatusPartialContent)
-				fmt.Fprint(w, payload[9:])
+				switch mode {
+				case "truncated":
+					fmt.Fprint(w, payload[9:16])
+				case "tampered":
+					fmt.Fprint(w, "X"+payload[10:])
+				default:
+					fmt.Fprint(w, payload[9:])
+				}
 			}))
 			defer server.Close()
 			client := server.Client()
@@ -47,9 +55,9 @@ func TestProbeRangeReconstructsTheVerifiedPackage(t *testing.T) {
 			if calls.Load() != 2 {
 				t.Fatalf("unexpected request count: %d", calls.Load())
 			}
-			if badRange {
+			if mode != "correct" {
 				if err == nil {
-					t.Fatal("invalid range accepted")
+					t.Fatal("invalid package transfer accepted")
 				}
 			} else if err != nil || result.PackageSHA256 != release.PackageSHA256 || result.ResumeOffset != 9 {
 				t.Fatalf("unexpected probe result: %+v %v", result, err)

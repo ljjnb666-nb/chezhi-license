@@ -228,3 +228,7 @@ Local JSON and PostgreSQL modes keep their existing commands. The
 [standalone server runbook](migration/SERVER.md) covers HTTPS and proxy
 configuration, PostgreSQL-backed authentication, container setup, and recovery.
 Native licensing clients use the [v1 API contract](migration/LICENSE-API.md).
+
+## Windows 客户端更新
+
+查看 [M10-B 验收与发布门禁](updatefeed/M10B-ACCEPTANCE.md) 和 [独立分发运维手册](updatefeed/OPERATIONS.md)。
