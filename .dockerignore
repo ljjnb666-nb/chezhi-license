@@ -18,3 +18,5 @@
 !internal/proof/*.go
 !internal/licenseclient/
 !internal/licenseclient/*.go
+!updatefeed/
+!updatefeed/*.go

@@ -46,6 +46,7 @@ func newAdminPage() *template.Template {
 	template.Must(t.New("ops-components").Parse(opsHTML))
 	return t
 }
+
 var activationPage = template.Must(template.New("activate").Funcs(funcs).Parse(activationHTML))
 
 func randomToken() string {
@@ -72,7 +73,8 @@ type View struct {
 	Credential           string
 	OwnerConfigured      bool
 	SnapshotUnavailable  bool
- Ops *opsView
+	Ops                  *opsView
+	ClientReleases       []clientReleaseView
 }
 
 func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -87,7 +89,7 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isV2Path(r.URL.Path) {
-		w.licenseV2(rw,r)
+		w.licenseV2(rw, r)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/v1/") || r.URL.Path == "/api/v1" {
@@ -125,6 +127,10 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/server.webmanifest" || r.URL.Path == "/" && r.URL.Query().Get("view") == "server" {
 		w.serveOps(rw, r, View{Section: "server", Principal: principal(r), Now: w.s.now().UTC()}, hasPrincipal)
+		return
+	}
+	if r.URL.Path == "/" && r.URL.Query().Get("view") == "client-releases" {
+		w.serveClientReleases(rw, r, principal(r), hasPrincipal)
 		return
 	}
 	if r.URL.Path == "/backup" || r.URL.Path == "/export" {
@@ -340,7 +346,9 @@ func run(ctx context.Context, args []string) error {
 			}
 			return probeReadiness(ctx)
 		case "license-key-generate":
-			if len(args) != 2 { return errors.New("usage: license-key-generate <new-protected-file>") }
+			if len(args) != 2 {
+				return errors.New("usage: license-key-generate <new-protected-file>")
+			}
 			return generateSigningKey(args[1])
 		case "db-owner-reset":
 			return ownerResetCommand(ctx, args)

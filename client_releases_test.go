@@ -1,0 +1,120 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"chezhi.local/licenseprototype/updatefeed"
+)
+
+func TestClientReleaseViewOwnerAndMethod(t *testing.T) {
+	for _, tc := range []struct {
+		role, method, query string
+		login               bool
+		want                int
+	}{
+		{"owner", "GET", "view=client-releases", false, 403},
+		{"viewer", "GET", "view=client-releases", true, 403},
+		{"owner", "POST", "view=client-releases", true, 405},
+		{"owner", "GET", "view=client-releases&q=ignored", true, 404},
+		{"owner", "GET", "view=client-releases", true, 200},
+	} {
+		response := httptest.NewRecorder()
+		Web{}.serveClientReleases(response, httptest.NewRequest(tc.method, "/?"+tc.query, nil), Principal{Role: tc.role}, tc.login)
+		if response.Code != tc.want {
+			t.Fatalf("%+v status %d", tc, response.Code)
+		}
+		if tc.want == 200 && response.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("cacheable release page")
+		}
+	}
+}
+
+func TestClientReleaseViewDistinguishesExpiryAndUntrustedData(t *testing.T) {
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	catalog := updatefeed.Catalog{Schema: updatefeed.Schema, Channel: "internal", Sequence: 42, Issued: now.Add(-time.Hour), Expires: now.Add(time.Hour)}
+	raw, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := ed25519.Sign(key, raw)
+	current := managedReleaseView("internal", []ed25519.PublicKey{pub}, raw, sig, now)
+	if current.Sequence != 42 || len(current.Digest) != 64 || !strings.Contains(current.Warning, "24 小时") {
+		t.Fatalf("will expire: %+v", current)
+	}
+	expired := managedReleaseView("internal", []ed25519.PublicKey{pub}, raw, sig, catalog.Expires)
+	if expired.State != "签名清单已过期" || expired.Digest != current.Digest {
+		t.Fatalf("expired: %+v", expired)
+	}
+	sig[0] ^= 1
+	untrusted := managedReleaseView("internal", []ed25519.PublicKey{pub}, raw, sig, catalog.Expires)
+	if untrusted.Sequence != 0 || untrusted.Digest != "" || untrusted.Warning != "" {
+		t.Fatalf("untrusted expiry was displayed: %+v", untrusted)
+	}
+}
+
+func TestClientReleaseEnvelopeTakesPrecedenceOverDetachedFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Termux catalog directory mode checks require POSIX permissions")
+	}
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, body []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), body, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("internal.json", []byte("legacy"))
+	write("internal.sig", []byte("detached"))
+	raw, sig := managedReleaseFiles(root, "internal")
+	if string(raw) != "legacy" || string(sig) != "detached" {
+		t.Fatal("legacy signature pair was not available")
+	}
+	envelope, err := json.Marshal(map[string][]byte{"catalog": []byte("current"), "signature": []byte("atomic")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("internal.envelope.json", envelope)
+	raw, sig = managedReleaseFiles(root, "internal")
+	if !bytes.Equal(raw, []byte("current")) || !bytes.Equal(sig, []byte("atomic")) {
+		t.Fatal("did not display the atomic envelope")
+	}
+	write("internal.envelope.json", []byte("invalid"))
+	if raw, sig := managedReleaseFiles(root, "internal"); raw != nil || sig != nil {
+		t.Fatal("malformed envelope fell back to detached files")
+	}
+}
+
+func TestClientReleaseOutcomesRenderImportedCounts(t *testing.T) {
+	var rendered strings.Builder
+	report := &releaseOutcomeReport{Day: "2026-12-01", Rows: []releaseOutcomeRow{
+		{Action: "应用更新", Result: "已回滚旧版", Count: 2},
+	}}
+	view := View{Section: "client-releases", Principal: Principal{Role: "owner"},
+		ClientReleases: []clientReleaseView{{Channel: "internal", Outcomes: report}, {Channel: "stable"}}}
+	if err := page.Execute(&rendered, view); err != nil {
+		t.Fatal(err)
+	}
+	body := rendered.String()
+	for _, text := range []string{"2026-12-01 UTC · 已导入样本", "<td>已回滚旧版</td><td>2</td>", "暂无可信的已导入统计"} {
+		if !strings.Contains(body, text) {
+			t.Fatalf("missing outcome presentation: %q", text)
+		}
+	}
+}

@@ -255,6 +255,11 @@ jobs:
           go mod download
           go mod verify | tee -a bin/security-verification.txt
           go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./... | tee -a bin/security-verification.txt
+          (
+            cd cmd/windows-feed-publish
+            go mod verify
+            go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+          ) | tee -a bin/security-verification.txt
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

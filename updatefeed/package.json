@@ -1,0 +1,10 @@
+{
+  "name": "chezhi-updatefeed-r2-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test r2-worker.test.mjs r2-worker.integration.test.mjs"
+  },
+  "devDependencies": {
+    "miniflare": "4.20260730.0"
+  }
+}
