@@ -20,6 +20,9 @@ change the password through the admin interface when appropriate. The
 standalone service prints structured lifecycle events and no bootstrap
 password. The local modes retain their existing bootstrap behavior.
 
+For a lost password on an existing signed deployment, follow the
+[offline administrator recovery procedure](OWNER-RECOVERY.md).
+
 Run `db-check --runtime` with the restricted credentials from
 [migration/postgres_runtime_grants.sql](postgres_runtime_grants.sql).
 Apply those grants again when upgrading an existing database to schema
