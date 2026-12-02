@@ -68,3 +68,34 @@ test("workerd serves ranged R2 bytes and replaces a channel envelope without cac
     const stored = await bucket.get(objectKey);
     assert.deepEqual(Buffer.from(await stored.arrayBuffer()), bytes);
 });
+
+test("independent mirror bucket only serves content-addressed package ranges", async t => {
+    const mirrorHost = "update-fixture-mirror.invalid";
+    const worker = new Miniflare({
+        modules: true,
+        scriptPath: fileURLToPath(new URL("./r2-worker.mjs", import.meta.url)),
+        compatibilityDate: "2026-01-01",
+        cf: false,
+        bindings: { PACKAGE_MIRROR_HOST: mirrorHost },
+        r2Buckets: { RELEASES: "standalone-mirror" },
+    });
+    t.after(() => worker.dispose());
+
+    const bucket = await worker.getR2Bucket("RELEASES");
+    const bytes = Buffer.from("independent installer bytes");
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const key = `packages/${digest}.exe`;
+    const origin = `https://${mirrorHost}`;
+    const ranged = { headers: { Range: "bytes=5-" } };
+    assert.equal((await worker.dispatchFetch(`${origin}/${key}`, ranged)).status, 404);
+    await bucket.put(key, bytes, { customMetadata: { sha256: digest } });
+    await bucket.put("catalogs/internal.json", "never served by a mirror");
+
+    const result = await worker.dispatchFetch(`${origin}/${key}`, ranged);
+    assert.equal(result.status, 206);
+    assert.equal(result.headers.get("content-range"), `bytes 5-${bytes.length - 1}/${bytes.length}`);
+    assert.deepEqual(Buffer.from(await result.arrayBuffer()), bytes.subarray(5));
+    assert.equal((await worker.dispatchFetch(`${origin}/internal/catalog-envelope.json`)).status, 404);
+    assert.equal((await worker.dispatchFetch(`https://update.082515.online/${key}`)).status, 404);
+    assert.equal((await worker.dispatchFetch(`${origin}/${key}`, { method: "PUT" })).status, 405);
+});

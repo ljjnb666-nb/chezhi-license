@@ -1,18 +1,28 @@
 const catalogRoute = /^\/(stable|internal)\/catalog-envelope\.json$/;
 const packageRoute = /^\/packages\/([a-f0-9]{64})\.exe$/;
 const maxPackage = 512 * 1024 * 1024;
+const primaryHost = "update.082515.online";
+const dnsLabel = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+function validMirrorHost(host) {
+    return typeof host === "string" && host.length <= 253 && host !== primaryHost && host.includes(".") &&
+        !/^\d+(\.\d+)+$/.test(host) && host.split(".").every(label => dnsLabel.test(label));
+}
 
 function noStore(status, extra = {}) {
     return new Response(null, { status, headers: { "Cache-Control": "no-store", ...extra } });
 }
 
 // Read-only binding. The offline publisher replaces each catalog as one object.
-export async function serve(request, bucket) {
+export async function serve(request, bucket, mirrorHost) {
     const url = new URL(request.url);
-    if (url.protocol !== "https:" || url.hostname !== "update.082515.online" || url.port || url.search) return noStore(404);
+    const mirror = mirrorHost !== undefined;
+    if (mirror && !validMirrorHost(mirrorHost)) return noStore(503);
+    if (url.protocol !== "https:" || url.hostname !== (mirror ? mirrorHost : primaryHost) || url.port || url.search) return noStore(404);
     if (request.method !== "GET" && request.method !== "HEAD") return noStore(405, { Allow: "GET, HEAD" });
     const catalog = catalogRoute.exec(url.pathname);
     if (catalog) {
+        if (mirror) return noStore(404);
         const object = await bucket.get(`catalogs/${catalog[1]}.json`);
         if (!object || object.size <= 0 || object.size > 48 * 1024) return noStore(404);
         return new Response(request.method === "GET" ? object.body : null, { headers: {
@@ -39,4 +49,4 @@ export async function serve(request, bucket) {
     return new Response(obj?.body ?? null, { status: range ? 206 : 200, headers });
 }
 
-export default { fetch(request, env) { return serve(request, env.RELEASES); } };
+export default { fetch(request, env) { return serve(request, env.RELEASES, env.PACKAGE_MIRROR_HOST); } };

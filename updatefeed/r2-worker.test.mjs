@@ -34,3 +34,11 @@ test("catalog envelope is one uncached read, with the distributor independent of
     assert.equal((await serve(request(packagePath, { method: "PUT" }), bucket)).status, 405);
     assert.equal((await serve(request("/stable/catalog-envelope.json?other=x"), bucket)).status, 404);
 });
+
+test("invalid mirror configuration keeps the primary routes closed", async () => {
+    for (const host of ["", "update.082515.online", "https://other.invalid", "127.0.0.1", "other.invalid:443"]) {
+        const response = await serve(request("/stable/catalog-envelope.json"), {}, host);
+        assert.equal(response.status, 503);
+        assert.equal(response.headers.get("cache-control"), "no-store");
+    }
+});
