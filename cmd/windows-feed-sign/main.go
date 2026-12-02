@@ -18,25 +18,17 @@ import (
 )
 
 func run(args []string) error {
+	if len(args) > 0 && args[0] == "recovery" {
+		return signRecovery(args[1:])
+	}
 	if len(args) < 3 || len(args) > 4 {
 		return errors.New("usage: windows-feed-sign catalog.json dedicated-pkcs8.pem new-output-directory [verified-Setup.exe]")
 	}
-	keyData, err := os.ReadFile(args[1])
+	private, err := readSigningKey(args[1])
 	if err != nil {
 		return err
 	}
-	block, tail := pem.Decode(keyData)
-	if block == nil || block.Type != "PRIVATE KEY" || len(tail) != 0 {
-		return errors.New("expected an Ed25519 PKCS#8 key")
-	}
-	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if err != nil {
-		return err
-	}
-	private, ok := key.(ed25519.PrivateKey)
-	if !ok {
-		return errors.New("expected an Ed25519 signing key")
-	}
+	defer clear(private)
 	f, err := os.Open(args[0])
 	if err != nil {
 		return err
@@ -95,6 +87,26 @@ func run(args []string) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(args[2], "catalog-envelope.json"), envelope, 0600)
+}
+
+func readSigningKey(path string) (ed25519.PrivateKey, error) {
+	keyData, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	block, tail := pem.Decode(keyData)
+	if block == nil || block.Type != "PRIVATE KEY" || len(tail) != 0 {
+		return nil, errors.New("expected an Ed25519 PKCS#8 key")
+	}
+	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	private, ok := key.(ed25519.PrivateKey)
+	if !ok {
+		return nil, errors.New("expected an Ed25519 signing key")
+	}
+	return private, nil
 }
 
 func verifySetup(path string, release updatefeed.Release) error {

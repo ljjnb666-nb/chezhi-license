@@ -72,3 +72,61 @@ func TestSigningRequiresArtifactForReleaseAndNoArtifactForWithdrawal(t *testing.
 		t.Fatal(err)
 	}
 }
+
+func TestOfflineRecoveryGrantSigning(t *testing.T) {
+	next, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	write := func(name string, body []byte) string {
+		t.Helper()
+		p := filepath.Join(root, name)
+		if err := os.WriteFile(p, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	pemPath := write("authority.pem", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	grant := updatefeed.RecoveryGrant{Schema: updatefeed.RecoverySchema, Channel: "internal", Epoch: 2,
+		Floor: 45, CatalogKeys: []string{fmt.Sprintf("%x", next)}}
+	body, err := json.Marshal(grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(root, "signed")
+	if err := run([]string{"recovery", write("grant.json", body), pemPath, output}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(output, "recovery.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := os.ReadFile(filepath.Join(output, "recovery.sig"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, _, err := updatefeed.VerifyRecovery(raw, sig, authority, "internal", 45, []ed25519.PublicKey{next}); err != nil ||
+		result.Epoch != grant.Epoch {
+		t.Fatalf("signed recovery grant invalid: %v", err)
+	}
+	if _, _, err := updatefeed.VerifyRecovery(raw, sig, authority, "internal", 44, []ed25519.PublicKey{next}); err == nil {
+		t.Fatal("grant authorized a different floor")
+	}
+	grant.CatalogKeys[0] = fmt.Sprintf("%x", authority)
+	body, err = json.Marshal(grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"recovery", write("shared-key.json", body), pemPath, filepath.Join(root, "invalid")}); err == nil {
+		t.Fatal("recovery authority accepted itself as an update signing key")
+	}
+}
