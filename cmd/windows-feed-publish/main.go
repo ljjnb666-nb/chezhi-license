@@ -40,7 +40,7 @@ func (store r2Store) Get(ctx context.Context, key string) (updatefeed.Object, er
 	if err != nil {
 		return updatefeed.Object{}, err
 	}
-	return updatefeed.Object{Body: got.Body, ETag: aws.ToString(got.ETag), SHA256: got.Metadata["sha256"]}, nil
+	return updatefeed.Object{Body: got.Body, ETag: aws.ToString(got.ETag), SHA256: got.Metadata["sha256"], Metadata: got.Metadata}, nil
 }
 
 func (store r2Store) Put(ctx context.Context, key string, body io.ReadSeeker, options updatefeed.PutOptions) error {
@@ -120,6 +120,9 @@ func run(args []string, out io.Writer) error {
 	approval := f.String("approval", "", "signed review record from the Owner console")
 	reviewKeyFile := f.String("review-key", "", "independently pinned review public key")
 	setup := f.String("setup", "", "Windows Setup file")
+	recoveryKey := f.String("recovery-key", "", "independently pinned recovery authority in hexadecimal")
+	recoveryGrant := f.String("recovery-grant", "", "canonical offline recovery grant")
+	recoverySignature := f.String("recovery-signature", "", "detached raw recovery signature")
 	f.StringVar(&req.Channel, "channel", "", "stable or internal")
 	f.StringVar(&req.Previous, "previous", "", "expected currently deployed catalog SHA256")
 	f.Uint64Var(&req.Floor, "floor", 0, "first trusted publication sequence")
@@ -147,6 +150,21 @@ func run(args []string, out io.Writer) error {
 	req.ReviewKey, err = readReviewKey(*reviewKeyFile)
 	if err != nil {
 		return err
+	}
+	if *recoveryKey != "" || *recoveryGrant != "" || *recoverySignature != "" {
+		authority, err := readPublicKeys(*recoveryKey)
+		if err != nil || len(authority) != 1 {
+			return errors.New("one independent recovery public key required")
+		}
+		raw, err := readInput(*recoveryGrant, updatefeed.MaxRecoveryGrant)
+		if err != nil {
+			return err
+		}
+		signature, err := readInput(*recoverySignature, ed25519.SignatureSize)
+		if err != nil {
+			return err
+		}
+		req.Recovery = &updatefeed.PublicationRecovery{Authority: authority[0], Grant: raw, Signature: signature}
 	}
 	req.Audience = *account + "/" + *bucket
 	req.Approval, err = readInput(*approval, updatefeed.ApprovalLimit)

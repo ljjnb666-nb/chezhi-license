@@ -18,9 +18,10 @@ var ErrObjectMissing = errors.New("release object missing")
 var ErrConcurrentPublish = errors.New("release object changed during publication")
 
 type Object struct {
-	Body   io.ReadCloser
-	ETag   string
-	SHA256 string // content-address metadata, if this is an installer
+	Body     io.ReadCloser
+	ETag     string
+	SHA256   string // content-address metadata, if this is an installer
+	Metadata map[string]string
 }
 
 // PublicationStore writes one object at a time. Put must enforce Condition
@@ -41,6 +42,7 @@ type PutOptions struct {
 }
 
 type PublishRequest struct {
+	Recovery             *PublicationRecovery
 	Channel              string
 	Audience             string
 	Approval             []byte
@@ -87,17 +89,17 @@ func authenticateEnvelope(body []byte, keys []ed25519.PublicKey, channel string,
 	return Accept(x.Catalog, x.Signature, keys, channel, Checkpoint{}, now)
 }
 
-func readPublication(ctx context.Context, store PublicationStore, key string) ([]byte, string, error) {
+func readPublication(ctx context.Context, store PublicationStore, key string) ([]byte, Object, error) {
 	object, err := store.Get(ctx, key)
 	if err != nil {
-		return nil, "", err
+		return nil, Object{}, err
 	}
 	defer object.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(object.Body, maxEnvelopeSize+1))
 	if err != nil || int64(len(data)) > maxEnvelopeSize {
-		return nil, "", errors.New("could not read current publication")
+		return nil, Object{}, errors.New("could not read current publication")
 	}
-	return data, object.ETag, nil
+	return data, object, nil
 }
 
 var strongETag = regexp.MustCompile(`^"[a-zA-Z0-9_-]{1,128}"$`)
@@ -108,7 +110,7 @@ func Publish(ctx context.Context, store PublicationStore, keys []ed25519.PublicK
 	var result PublishResult
 	now := clock()
 	if (req.Channel != "stable" && req.Channel != "internal") || req.Floor == 0 ||
-		(req.Initialize && (req.Previous != "" || len(req.PreviousKeys) != 0)) || (!req.Initialize && !shaRE.MatchString(req.Previous)) ||
+		(req.Initialize && (req.Previous != "" || len(req.PreviousKeys) != 0 || req.Recovery != nil)) || (!req.Initialize && !shaRE.MatchString(req.Previous)) ||
 		(req.Initialize && req.Withdraw) || (req.Withdraw == (req.Setup != nil)) ||
 		(!req.Withdraw && req.VerifySetupPublisher == nil) {
 		return result, errors.New("explicit publication scope, floor and reviewed digests required")
@@ -119,6 +121,10 @@ func Publish(ctx context.Context, store PublicationStore, keys []ed25519.PublicK
 				return result, errors.New("review and release keys must be different")
 			}
 		}
+	}
+	requestedTrust, err := recoveryPublicationTrust(req, keys)
+	if err != nil {
+		return result, err
 	}
 	approval, err := verifyApproval(req.Approval, req.ReviewKey, now)
 	if err != nil {
@@ -140,10 +146,18 @@ func Publish(ctx context.Context, store PublicationStore, keys []ed25519.PublicK
 	}
 	result = PublishResult{req.Channel, selected.Sequence, selected.CatalogSHA256, req.Withdraw, approval.Revision}
 	catalogKey := "catalogs/" + req.Channel + ".json"
-	active, etag, err := readPublication(ctx, store, catalogKey)
+	active, object, err := readPublication(ctx, store, catalogKey)
 	alreadyPublished := false
 	switch {
 	case err == nil:
+		storedTrust, trustErr := readPublicationTrust(object.Metadata)
+		if trustErr != nil {
+			return PublishResult{}, trustErr
+		}
+		recovering, trustErr := permitPublicationTrust(storedTrust, requestedTrust, req.Withdraw)
+		if trustErr != nil {
+			return PublishResult{}, trustErr
+		}
 		old, previous, err := authenticateEnvelope(active, keys, req.Channel, now, true)
 		currentSignedByActiveKey := err == nil
 		if err != nil && len(req.PreviousKeys) > 0 {
@@ -155,9 +169,22 @@ func Publish(ctx context.Context, store PublicationStore, keys []ed25519.PublicK
 		if err != nil {
 			return PublishResult{}, fmt.Errorf("invalid current publication: %w", err)
 		}
-		alreadyPublished = currentSignedByActiveKey && previous == selected
+		if recovering {
+			if currentSignedByActiveKey {
+				return PublishResult{}, errors.New("recovery must retire the previous publication signer")
+			}
+			for _, activeKey := range keys {
+				for _, former := range req.PreviousKeys {
+					if bytes.Equal(activeKey, former) {
+						return PublishResult{}, errors.New("recovery keysets must be disjoint")
+					}
+				}
+			}
+		}
+		alreadyPublished = !recovering && currentSignedByActiveKey && previous == selected
 		if !alreadyPublished {
-			if req.Initialize || !strongETag.MatchString(etag) || previous.CatalogSHA256 != req.Previous || selected.Sequence <= previous.Sequence {
+			if req.Initialize || !strongETag.MatchString(object.ETag) || previous.CatalogSHA256 != req.Previous ||
+				previous == selected || (!recovering && selected.Sequence <= previous.Sequence) {
 				return PublishResult{}, ErrConcurrentPublish
 			}
 			if !req.Withdraw && old.Release != nil && old.Release.Version != catalog.Release.Version {
@@ -172,7 +199,7 @@ func Publish(ctx context.Context, store PublicationStore, keys []ed25519.PublicK
 			}
 		}
 	case errors.Is(err, ErrObjectMissing) && req.Initialize:
-		etag = ""
+		object.ETag = ""
 	default:
 		return PublishResult{}, err
 	}
@@ -189,14 +216,15 @@ func Publish(ctx context.Context, store PublicationStore, keys []ed25519.PublicK
 	}
 	envelopeDigest := sha256.Sum256(req.Envelope)
 	if err := store.Put(ctx, catalogKey, bytes.NewReader(req.Envelope), PutOptions{
-		Match: etag, ContentType: "application/json", Cache: "no-store", Bytes: int64(len(req.Envelope)), SHA256: hex.EncodeToString(envelopeDigest[:]),
-		Metadata: map[string]string{"catalog-sha256": selected.CatalogSHA256, "review-revision": fmt.Sprint(approval.Revision)},
+		Match: object.ETag, ContentType: "application/json", Cache: "no-store", Bytes: int64(len(req.Envelope)), SHA256: hex.EncodeToString(envelopeDigest[:]),
+		Metadata: requestedTrust.metadata(selected.CatalogSHA256, approval.Revision),
 	}); err != nil {
 		// A lost reply can follow a successful commit. Reconcile against
 		// actual signed contents; never retry with a new precondition here.
-		current, _, readErr := readPublication(ctx, store, catalogKey)
+		current, object, readErr := readPublication(ctx, store, catalogKey)
 		_, installed, verifyErr := authenticateEnvelope(current, keys, req.Channel, now, true)
-		if readErr != nil || verifyErr != nil || installed != selected {
+		trust, trustErr := readPublicationTrust(object.Metadata)
+		if readErr != nil || verifyErr != nil || installed != selected || trustErr != nil || trust != requestedTrust {
 			return PublishResult{}, err
 		}
 	}

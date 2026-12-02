@@ -29,6 +29,7 @@ type fixtureObject struct {
 	body         []byte
 	etag, digest string
 	cache        string
+	metadata     map[string]string
 }
 
 func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
@@ -58,6 +59,9 @@ func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
 			}
 			w.Header().Set("ETag", obj.etag)
 			w.Header().Set("x-amz-meta-sha256", obj.digest)
+			for key, value := range obj.metadata {
+				w.Header().Set("x-amz-meta-"+key, value)
+			}
 			_, _ = w.Write(obj.body)
 		case http.MethodPut:
 			if r.Header.Get("If-Match") == "" && r.Header.Get("If-None-Match") != "*" {
@@ -78,7 +82,13 @@ func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
 				return
 			}
 			etag := fmt.Sprintf("\"%x\"", sum)
-			objects[r.URL.Path] = fixtureObject{body, etag, r.Header.Get("x-amz-meta-sha256"), r.Header.Get("Cache-Control")}
+			meta := make(map[string]string)
+			for _, key := range []string{"recovery-authority", "recovery-epoch", "recovery-grant"} {
+				if value := r.Header.Get("x-amz-meta-" + key); value != "" {
+					meta[key] = value
+				}
+			}
+			objects[r.URL.Path] = fixtureObject{body, etag, r.Header.Get("x-amz-meta-sha256"), r.Header.Get("Cache-Control"), meta}
 			w.Header().Set("ETag", etag)
 		default:
 			t.Error("unexpected S3 method")
@@ -257,9 +267,56 @@ func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
 	if result, err := publish(rotation); err != nil || result.Digest != rotationDigest {
 		t.Fatalf("idempotent new-key publication: %+v %v", result, err)
 	}
+	maximum, maximumDigest := makeRequest("", ^uint64(0), rotationDigest, true)
+	if _, err := publish(maximum); err != nil {
+		t.Fatal(err)
+	}
+	resumedKey, resumedSigner, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority, root, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseKey = resumedSigner
+	activeKeys = []ed25519.PublicKey{resumedKey}
+	reset, resetDigest := makeRequest("", 20, maximumDigest, true)
+	reset.PreviousKeys = []ed25519.PublicKey{nextPub}
+	if _, err := publish(reset); !errors.Is(err, updatefeed.ErrConcurrentPublish) {
+		t.Fatalf("recovery bypassed without independent authority: %v", err)
+	}
+	grant := updatefeed.RecoveryGrant{Schema: updatefeed.RecoverySchema, Channel: "internal", Epoch: 2, Floor: 20,
+		CatalogKeys: []string{hex.EncodeToString(resumedKey)}}
+	rawGrant, err := json.Marshal(grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset.Recovery = &updatefeed.PublicationRecovery{Authority: authority, Grant: rawGrant, Signature: ed25519.Sign(nextKey, rawGrant)}
+	if _, err := publish(reset); err == nil {
+		t.Fatal("retired catalog key authorized recovery")
+	}
+	reset.Recovery.Signature = ed25519.Sign(root, rawGrant)
+	if result, err := publish(reset); err != nil || result.Sequence != 20 || result.Digest != resetDigest || !result.Withdraw {
+		t.Fatalf("independent epoch reset: %+v %v", result, err)
+	}
+	if _, err := publish(reset); err != nil {
+		t.Fatalf("retrying the committed recovery: %v", err)
+	}
+	normal, _ := makeRequest("1.2.3", 21, resetDigest, false)
+	if _, err := publish(normal); err == nil {
+		t.Fatal("normal publication removed the recovered epoch")
+	}
+	normal.Recovery = reset.Recovery
+	if _, err := publish(normal); err != nil {
+		t.Fatalf("first release in recovered epoch: %v", err)
+	}
+	if _, err := publish(reset); !errors.Is(err, updatefeed.ErrConcurrentPublish) {
+		t.Fatalf("recovery grant replay accepted: %v", err)
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(objects) != 2 || objects[catalogPath].cache != "no-store" || !bytes.Equal(objects[catalogPath].body, rotation.Envelope) {
+	if len(objects) != 2 || objects[catalogPath].cache != "no-store" || !bytes.Equal(objects[catalogPath].body, normal.Envelope) || objects[catalogPath].metadata["recovery-epoch"] != "2" {
 		t.Fatal("withdrawal did not replace only the non-cacheable catalog object")
 	}
 }
