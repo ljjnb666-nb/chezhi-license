@@ -101,7 +101,7 @@ func TestServePostgresWindowsUpgradeFixture(t *testing.T) {
 	type bindingSnapshot struct {
 		count, revision         uint64
 		card, publicKey, device string
-		activated, expires      time.Time
+		activated, expires      string
 	}
 	readBinding := func(ctx context.Context) (bindingSnapshot, error) {
 		var binding bindingSnapshot
@@ -109,6 +109,12 @@ func TestServePostgresWindowsUpgradeFixture(t *testing.T) {
 			FROM chezhi_secure_bindings b JOIN chezhi_cards c ON c.id=b.card_id
 			WHERE b.public_key <> '' LIMIT 1`).Scan(&binding.count, &binding.revision, &binding.card, &binding.publicKey,
 			&binding.device, &binding.activated, &binding.expires)
+		if err == nil {
+			_, err = parseSQLTime(binding.activated)
+		}
+		if err == nil {
+			_, err = parseSQLTime(binding.expires)
+		}
 		return binding, err
 	}
 	var initial atomic.Pointer[bindingSnapshot]
@@ -174,7 +180,7 @@ func TestServePostgresWindowsUpgradeFixture(t *testing.T) {
 	}
 	if before.count != 1 || after.count != 1 || before.revision == 0 || before.revision != after.revision ||
 		before.card != after.card || before.publicKey != after.publicKey || before.device != after.device ||
-		!before.activated.Equal(after.activated) || !before.expires.Equal(after.expires) ||
+		before.activated != after.activated || before.expires != after.expires ||
 		activations.Load() != 1 || validations.Load() < 2 {
 		t.Fatalf("binding changed after upgrade: count=%d revision=%d→%d activate=%d validate=%d",
 			after.count, before.revision, after.revision, activations.Load(), validations.Load())
