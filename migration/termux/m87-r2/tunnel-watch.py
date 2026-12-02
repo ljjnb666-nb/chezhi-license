@@ -304,6 +304,9 @@ class Recovery:
                 layer["live_http"] = code
                 if layer["state"] == "ready" and (mode != "running" or code != 200):
                     layer["state"] = "degraded_since_sample"
+            data["local"] = self.device.local()
+            if not 0 <= self.clock()-data["boottime"] <= MAX_AGE:
+                raise ValueError("snapshot expired during live probes")
         except (OSError, ValueError, KeyError, TypeError):
             return {"schema": SCHEMA, "monitor": "unknown_or_stale"}
         return data

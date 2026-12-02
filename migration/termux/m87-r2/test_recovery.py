@@ -167,6 +167,18 @@ class RecoveryTests(unittest.TestCase):
         foreign = watch.Recovery(self.root, self.device, "other-boot", lambda: self.counter)
         self.assertEqual(foreign.status()["monitor"], "unknown_or_stale")
 
+    def test_status_rechecks_database_after_a_healthy_sample(self):
+        self.start("license")
+        self.start("admin")
+        snapshot = self.ticks(1, False)
+        self.assertEqual(snapshot["local"]["database"]["status"], "pass")
+        self.device.database_ready = False
+        status = self.monitor.status()
+        self.assertEqual(status["monitor"], "fresh")
+        self.assertEqual(status["local"]["database"]["status"], "fail")
+        self.assertEqual(status["connectors"]["license"]["state"], "ready")
+        self.assertEqual(status["connectors"]["admin"]["state"], "ready")
+
     def test_corrupt_ledger_and_monitor_lock(self):
         self.monitor.ledger_path.write_text(json.dumps({"boot": "isolated", "connectors": {"license": {}}}))
         with self.assertRaises(ValueError):
