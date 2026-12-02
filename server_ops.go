@@ -285,21 +285,7 @@ func opsPresentation(s opsSnapshot, now time.Time, hours, kind string) *opsView 
 	}
 	v.Certificates = append(v.Certificates, opsCert("授权源站证书", s.Certificates["source"], now), opsCert("管理网关证书", s.Certificates["admin_gateway"], now))
 	for _, entry := range []struct{ key, name string }{{"license_contract", "公网授权输入契约"}, {"admin_access_edge", "Cloudflare Access 边缘"}, {"admin_backend", "认证后的管理后台"}} {
-		probe := s.External[entry.key]
-		total := probe.Up + probe.Down + probe.Unknown
-		detail := "暂无当前统计"
-		if probe.SampledAt.IsZero() || probe.SampledAt.After(now.Add(5*time.Second)) || now.Sub(probe.SampledAt) > 15*time.Minute {
-			probe = opsExternal{}
-		}
-		if probe.Expected > 0 && probe.Expected <= 288 && probe.Up >= 0 && probe.Down >= 0 && probe.Unknown >= 0 && total <= probe.Expected && !probe.WindowStart.IsZero() {
-			observed := probe.Up + probe.Down
-			availability := "未知"
-			if observed > 0 {
-				availability = fmt.Sprintf("%.2f%%", 100*float64(probe.Up)/float64(observed))
-			}
-			detail = fmt.Sprintf("可用率 %s · 采样覆盖 %d/%d · 有明确结果 %d/%d · 未知 %d · 漏采 %d", availability, total, probe.Expected, observed, probe.Expected, probe.Unknown, probe.Expected-total)
-		}
-		v.External = append(v.External, opsStateRow(entry.name, probe.Status, detail))
+		v.External = append(v.External, opsExternalRow(entry.name, s.External[entry.key], now))
 	}
 	v.Backup = []opsRow{
 		{Name: "最近自动备份", Value: opsDate(s.Backup.At), Detail: opsNumber(s.Backup.Bytes, 0, 1<<50, func(n int64) string { return fmt.Sprintf("%.2f MiB", float64(n)/(1<<20)) })},
@@ -332,6 +318,34 @@ func opsPresentation(s opsSnapshot, now time.Time, hours, kind string) *opsView 
 		}
 	}
 	return v
+}
+
+func opsExternalRow(name string, probe opsExternal, now time.Time) opsRow {
+	unknown := opsStateRow(name, "", "暂无当前统计")
+	if probe.SampledAt.IsZero() || probe.SampledAt.After(now.Add(5*time.Second)) ||
+		now.Sub(probe.SampledAt) > 15*time.Minute || probe.WindowStart.IsZero() ||
+		probe.WindowStart.After(probe.SampledAt) || probe.SampledAt.Sub(probe.WindowStart) >= 24*time.Hour {
+		return unknown
+	}
+	if probe.Expected < 1 || probe.Expected > 288 ||
+		probe.Up < 0 || probe.Up > probe.Expected ||
+		probe.Down < 0 || probe.Down > probe.Expected ||
+		probe.Unknown < 0 || probe.Unknown > probe.Expected {
+		return unknown
+	}
+	observed := probe.Up + probe.Down
+	total := observed + probe.Unknown
+	latestCount := map[string]int{"up": probe.Up, "down": probe.Down, "unknown": probe.Unknown}
+	if total > probe.Expected || latestCount[probe.Status] == 0 {
+		return unknown
+	}
+	availability := "未知"
+	if observed > 0 {
+		availability = fmt.Sprintf("%.2f%%", 100*float64(probe.Up)/float64(observed))
+	}
+	detail := fmt.Sprintf("可用率 %s · 采样覆盖 %d/%d · 有明确结果 %d/%d · 未知 %d · 漏采 %d",
+		availability, total, probe.Expected, observed, probe.Expected, probe.Unknown, probe.Expected-total)
+	return opsStateRow(name, probe.Status, detail)
 }
 
 func opsCert(label string, t, now time.Time) opsRow {

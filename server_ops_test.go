@@ -89,3 +89,35 @@ func TestOpsProjectionFreshnessAndCoverage(t *testing.T) {
 		t.Fatal("stale data leaked")
 	}
 }
+
+func TestOpsExternalRejectsInconsistentStatistics(t *testing.T) {
+	now := time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC)
+	valid := opsExternal{Status: "up", Up: 1, Expected: 12, SampledAt: now, WindowStart: now.Add(-time.Hour)}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*opsExternal)
+	}{
+		{"missing window", func(p *opsExternal) { p.WindowStart = time.Time{} }},
+		{"future window", func(p *opsExternal) { p.WindowStart = now.Add(time.Second) }},
+		{"old window", func(p *opsExternal) { p.WindowStart = now.Add(-24 * time.Hour) }},
+		{"zero expected", func(p *opsExternal) { p.Expected, p.Up = 0, 0 }},
+		{"overflowing counts", func(p *opsExternal) { p.Up, p.Down = int(^uint(0)>>1), int(^uint(0)>>1) }},
+		{"overbooked slots", func(p *opsExternal) { p.Up, p.Down = 12, 1 }},
+		{"impossible latest result", func(p *opsExternal) { p.Up, p.Down = 0, 1 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probe := valid
+			tc.mutate(&probe)
+			row := opsExternalRow("公网授权", probe, now)
+			if row.Value != "未知" || row.Detail != "暂无当前统计" {
+				t.Fatalf("invalid statistics were published: %+v", row)
+			}
+		})
+	}
+	unknown := valid
+	unknown.Status, unknown.Up, unknown.Unknown = "unknown", 0, 1
+	if row := opsExternalRow("公网授权", unknown, now); row.Value != "未知" ||
+		!strings.Contains(row.Detail, "可用率 未知 · 采样覆盖 1/12") {
+		t.Fatalf("unknown sample lost its coverage: %+v", row)
+	}
+}
