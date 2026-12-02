@@ -19,6 +19,10 @@
 <h2>{{.Channel}}</h2><p>{{.State}}</p>{{if .Warning}}<p class="error" role="status">{{.Warning}}</p>{{end}}
 {{if .Sequence}}<p>清单序号 {{.Sequence}} · 有效期 {{.Expires}}</p><p>清单 SHA256 <code>{{.Digest}}</code></p>{{end}}
 {{with .Release}}<p>版本 {{.Version}} · {{.Policy}} · {{.Bytes}} 字节</p><p>覆盖 {{if .RolloutPercent}}{{.RolloutPercent}}%{{else}}100%{{end}}{{if .MinimumVersion}} · 最低支持版本 {{.MinimumVersion}}{{end}}</p><p>提交 <code>{{.Commit}}</code></p><p>安装包 SHA256 <code>{{.PackageSHA256}}</code></p><pre>{{.Notes}}</pre>{{end}}
+<section class="panel"><div class="panel-head"><h3>更新结果</h3>{{with .Outcomes}}<span class="caption">{{.Day}} UTC · 已导入样本</span>{{end}}</div>
+{{with .Outcomes}}<div class="table-wrap"><table aria-label="已导入的更新结果"><thead><tr><th>操作</th><th>结果或原因</th><th>次数</th></tr></thead><tbody>
+{{range .Rows}}<tr><td>{{.Action}}</td><td>{{.Result}}</td><td>{{.Count}}</td></tr>{{end}}
+</tbody></table></div>{{else}}<div class="panel-body"><p class="muted">暂无可信的已导入统计。</p></div>{{end}}</section>
 {{if .Draft}}<h3>版本草稿</h3>
 {{if .Draft.Revision}}<p>修订 {{.Draft.Revision}} · {{.Draft.Actor}} · {{localTime .Draft.SavedAt}}</p>{{end}}
 {{if .Draft.ManifestDigest}}<p>已审核清单 <code>{{.Draft.ManifestDigest}}</code></p>{{end}}

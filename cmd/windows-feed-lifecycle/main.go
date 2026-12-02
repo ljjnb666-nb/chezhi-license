@@ -58,8 +58,14 @@ func fetchCatalog(client *http.Client, channel string) ([]byte, error) {
 }
 
 func run(args []string, out io.Writer, client *http.Client, now time.Time) (int, error) {
+	if len(args) > 0 && args[0] == "summarize-outcomes" {
+		if err := summarizeOutcomes(args[1:], out); err != nil {
+			return 1, err
+		}
+		return 0, nil
+	}
 	if len(args) == 0 || (args[0] != "watch" && args[0] != "plan-renewal") {
-		return 1, errors.New("use watch or plan-renewal")
+		return 1, errors.New("use watch, plan-renewal, or summarize-outcomes")
 	}
 	mode := args[0]
 	flags := flag.NewFlagSet(mode, flag.ContinueOnError)

@@ -79,3 +79,14 @@ windows-feed-sign recovery grant.json dedicated-recovery-pkcs8.pem new-output-di
 ```
 
 第一次切换和每次提高代次仅允许发布撤回。新旧发布密钥集合须分离。发布器按原 ETag 条件替换并在同一对象写入恢复代次、恢复根指纹及授权摘要。之后在该代次发布新版本时继续携带相同公开授权，按新代次当前序号递增。丢回复重试同时核验对象签名和恢复元数据。旧版发布器退出发布工作流后方可执行恢复，且仍须独立更新客户端的可信安装介质及监控配置。
+
+### 导入客户端更新结果
+
+Windows 更新器的 `stats` 只从当前渠道的本机聚合文件读取数据。由测试参与者主动导出，再由维护人员收集。同一机器的同一 UTC 日期只收一份最终累计快照。
+
+```text
+CheZhi.Update.exe stats
+windows-feed-lifecycle summarize-outcomes tester-a.json tester-b.json
+```
+
+按渠道和 UTC 日期分别合并。将合并结果以 0600 权限原子写入服务账号私有更新目录的 `internal.outcomes.json` 或 `stable.outcomes.json`。后台的更新结果只读表展示日期、操作、结果和次数。数据来自已导入样本，无法推算全量更新成功率或设备数。原始错误、账号、设备标识和精确时间不会进入快照。终止时尚未返回的操作、采集失败及未分享的设备都不会补记。未知、无效或未来日期的样本保持无数据。

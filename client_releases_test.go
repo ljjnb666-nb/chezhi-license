@@ -100,3 +100,21 @@ func TestClientReleaseEnvelopeTakesPrecedenceOverDetachedFiles(t *testing.T) {
 		t.Fatal("malformed envelope fell back to detached files")
 	}
 }
+
+func TestClientReleaseOutcomesRenderImportedCounts(t *testing.T) {
+	var rendered strings.Builder
+	report := &releaseOutcomeReport{Day: "2026-12-01", Rows: []releaseOutcomeRow{
+		{Action: "应用更新", Result: "已回滚旧版", Count: 2},
+	}}
+	view := View{Section: "client-releases", Principal: Principal{Role: "owner"},
+		ClientReleases: []clientReleaseView{{Channel: "internal", Outcomes: report}, {Channel: "stable"}}}
+	if err := page.Execute(&rendered, view); err != nil {
+		t.Fatal(err)
+	}
+	body := rendered.String()
+	for _, text := range []string{"2026-12-01 UTC · 已导入样本", "<td>已回滚旧版</td><td>2</td>", "暂无可信的已导入统计"} {
+		if !strings.Contains(body, text) {
+			t.Fatalf("missing outcome presentation: %q", text)
+		}
+	}
+}

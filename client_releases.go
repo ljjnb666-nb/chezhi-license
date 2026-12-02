@@ -22,6 +22,7 @@ type clientReleaseView struct {
 	Active   bool
 	Release  *updatefeed.Release
 	Draft    *releaseDraft
+	Outcomes *releaseOutcomeReport
 }
 
 func clientReleaseRoot() string {
@@ -61,6 +62,7 @@ func clientReleaseEntries(root string, now time.Time) []clientReleaseView {
 	for _, channel := range []string{"stable", "internal"} {
 		raw, sig := managedReleaseFiles(root, channel)
 		row := managedReleaseView(channel, keys, raw, sig, now)
+		row.Outcomes = readReleaseOutcomes(root, channel, now)
 		if draft, err := readReleaseDraft(root, channel); err == nil {
 			row.Draft = &draft
 		}
