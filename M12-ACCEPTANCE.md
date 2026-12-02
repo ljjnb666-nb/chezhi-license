@@ -50,8 +50,12 @@
 - 候选提交 342aa6cb4287a84a37b4a3b93995862210bd2b10 的 [服务端 CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/46930161734) 13/13 和 [R2 CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/46930163135) 2/2 通过。
 - 同一提交在既有、断外网的 Linux 容器中重建 Go 服务与两个网关，实跑本地 PostgreSQL 安装、接管、备份、隔离恢复、幂等升级、就绪拒绝自动回滚及人工程序回滚。故障测试 15/15 通过，真实 ENOSPC 仅在 1 MiB 临时文件系统注入。此证据适用于隔离环境。
 
+- 提交 9fd3016e4cab6a4d08e837a7f67e881f43859a90 的[主 CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/46932092853) 12/13，概览容量不达标。[R2 CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/46932102651) 2/2 通过。[客户端 CI](https://github.com/ljjnb666-nb/campus-network-auth/actions/runs/46932097472) 在 112c908182faf34e5d6e98743cda4bbd4040ecdb 上 5/5 通过。
+- 同一服务端提交在 PostgreSQL 18.7 隔离实例中复验通过 4/4：发布草稿要求所有者、CSRF、合法 Origin 及当前密码，保存和审批冲突处理，已撤销会话禁止继续写入，管理员恢复及原授权流程回归。首次复验缺少测试所需的权限 SQL 文件，挂载只读迁移目录后完成。
+
 ## M12.1 初步审计记录
 
 | 分级 | 问题 | 当前处理 |
 | --- | --- | --- |
 | P1 | R2 只读状态命令在数据库等本地依赖采样后失效时，可能仍依据新鲜但已过时的缓存报告全绿。 | 在状态查询时重新探测本地依赖，并在探测后复核快照时效。回归覆盖数据库在两次读取之间失效，同时连接器仍正常。 |
+| P1 | 10 万卡概览未达到 500 ms 容量门禁。两次 HTTPS 三轮 P95 中位数为 619.8 ms 和 632.0 ms，其余页面达标。 | 待整改。单请求 SQL 计划约 61 ms，卡密按订单归组和连接均有成本，尚缺少并发下的时延分解和根因验证。保留失败和原负载阈值。既有增量统计继续限隔离实验。 |
