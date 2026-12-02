@@ -14,7 +14,7 @@
 
 ## 发布和撤回
 
-将页面上的签名审核记录导出为本地 JSON。发布安装包时，从独立 Windows 工作站调用 `windows-feed-publish`，发布器会核对 Authenticode 和清单固定的发布者指纹。凭据仅在该进程使用的环境变量 `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY` 和可选 `AWS_SESSION_TOKEN` 中提供。仅配置已批准的私有 bucket。发布器使用固定 Cloudflare R2 HTTPS 端点。
+将页面上的签名审核记录导出为本地 JSON。发布安装包时，从独立 Windows 工作站调用 `windows-feed-publish`，发布器会核对 Authenticode 和清单固定的发布者指纹。凭据仅在该进程使用的环境变量 `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY` 和可选 `AWS_SESSION_TOKEN` 中提供。仅配置已批准的私有 bucket。发布器使用固定 Cloudflare R2 HTTPS 端点。Windows 发布工具在 `cmd/windows-feed-publish` 独立构建，使用 Go 1.24 或更高版本，并继续单独执行安全扫描。
 
 ```text
 windows-feed-publish -account ACCOUNT -bucket BUCKET -channel internal -floor 20 -keys catalog-public-keys.hex -review-key approval-public.pem -approval review.json -envelope catalog-envelope.json -setup Verified-Setup.exe -previous PREVIOUS_CATALOG_SHA256

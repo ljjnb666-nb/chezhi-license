@@ -26,6 +26,7 @@ jobs:
           npm test --prefix updatefeed
       - run: go test -race ./...
       - run: go vet ./...
+      - run: cd cmd/windows-feed-publish && go test -race ./... && go vet ./...
       - run: cd migration/termux/admin-gateway && go test -race ./... && go vet ./...
   windows-publisher:
     runs-on: windows-2025
@@ -39,10 +40,11 @@ jobs:
           cache: false
       - name: Verify Authenticode and conditional publication
         shell: pwsh
+        working-directory: cmd/windows-feed-publish
         run: |
           $gcc = Get-Command gcc.exe -ErrorAction SilentlyContinue
           $env:CC = if ($gcc) { $gcc.Source } else { 'C:\mingw64\bin\gcc.exe' }
           if ((& $env:CC -dumpmachine) -notmatch '^x86_64-.*mingw') { throw 'x64 MinGW toolchain required' }
           $env:CGO_ENABLED = '1'
-          go test -race -v ./cmd/windows-feed-publish
+          go test -race -v ./...
           exit $LASTEXITCODE
