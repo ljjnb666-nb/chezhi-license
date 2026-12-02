@@ -1,0 +1,139 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"time"
+
+	"chezhi.local/licenseprototype/updatefeed"
+)
+
+const catalogOrigin = "https://update.082515.online"
+const envelopeLimit = 48 << 10
+
+func readFile(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("expected a regular file")
+	}
+	return readBounded(f, limit)
+}
+
+func readBounded(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New("input exceeds size limit")
+	}
+	return data, nil
+}
+
+func fetchCatalog(client *http.Client, channel string) ([]byte, error) {
+	req, err := http.NewRequest(http.MethodGet, catalogOrigin+"/"+channel+"/catalog-envelope.json", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Cache-Control", "no-cache")
+	response, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("catalog HTTP status %d", response.StatusCode)
+	}
+	return readBounded(response.Body, envelopeLimit)
+}
+
+func run(args []string, out io.Writer, client *http.Client, now time.Time) (int, error) {
+	if len(args) == 0 || (args[0] != "watch" && args[0] != "plan-renewal") {
+		return 1, errors.New("use watch or plan-renewal")
+	}
+	mode := args[0]
+	flags := flag.NewFlagSet(mode, flag.ContinueOnError)
+	channel := flags.String("channel", "", "stable or internal")
+	keyFile := flags.String("keys", "", "independently pinned hex Ed25519 public keys")
+	envelope := flags.String("envelope", "", "signed catalog file; watch defaults to the fixed HTTPS distribution site")
+	digest := flags.String("digest", "", "expected deployed catalog SHA256")
+	var floor uint64
+	var duration time.Duration
+	if mode == "watch" {
+		flags.Uint64Var(&floor, "floor", 0, "minimum acceptable sequence")
+		flags.DurationVar(&duration, "warn-before", 48*time.Hour, "expiration warning threshold")
+	} else {
+		flags.DurationVar(&duration, "lifetime", 0, "renewal lifetime, no more than 168h")
+	}
+	if err := flags.Parse(args[1:]); err != nil {
+		return 1, err
+	}
+	if flags.NArg() > 0 || (*channel != "stable" && *channel != "internal") || *keyFile == "" ||
+		(mode == "watch" && floor == 0) || (mode == "plan-renewal" && (*envelope == "" || *digest == "")) {
+		return 1, errors.New("channel, pinned keys and a watch floor or local signed renewal source are required")
+	}
+	keyData, err := readFile(*keyFile, 1024)
+	if err != nil {
+		return 1, err
+	}
+	keys, err := updatefeed.ParsePublicKeys(keyData)
+	if err != nil {
+		return 1, err
+	}
+	var body []byte
+	if *envelope == "" {
+		body, err = fetchCatalog(client, *channel)
+	} else {
+		body, err = readFile(*envelope, envelopeLimit)
+	}
+	if err != nil {
+		return 1, err
+	}
+	encoder := json.NewEncoder(out)
+	if mode == "plan-renewal" {
+		next, err := updatefeed.PlanRenewal(body, keys, *channel, *digest, now, duration)
+		if err != nil {
+			return 1, err
+		}
+		if err := encoder.Encode(next); err != nil {
+			return 1, err
+		}
+		return 0, nil
+	}
+	state, err := updatefeed.WatchCatalog(body, keys, *channel, floor, *digest, now, duration)
+	if err != nil {
+		return 1, err
+	}
+	if err := encoder.Encode(state); err != nil {
+		return 1, err
+	}
+	switch state.Status {
+	case updatefeed.CatalogExpiring:
+		return 2, nil
+	case updatefeed.CatalogExpired:
+		return 3, nil
+	default:
+		return 0, nil
+	}
+}
+
+func main() {
+	client := &http.Client{Timeout: 12 * time.Second, CheckRedirect: refuseRedirect}
+	code, err := run(os.Args[1:], os.Stdout, client, time.Now().UTC())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	os.Exit(code)
+}
+
+func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

@@ -206,9 +206,31 @@ func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
 	if result, err := publish(remove); err != nil || result.Digest != withdrawDigest || !result.Withdraw {
 		t.Fatalf("withdrawal: %+v %v", result, err)
 	}
+	now = now.Add(2 * time.Hour)
+	planned, err := updatefeed.PlanRenewal(remove.Envelope, []ed25519.PublicKey{releasePub}, "internal", withdrawDigest, now, time.Hour)
+	if err != nil || planned.Sequence != 23 || planned.Release != nil {
+		t.Fatalf("expired withdrawal renewal: %+v %v", planned, err)
+	}
+	renew, renewDigest := makeRequest("", planned.Sequence, withdrawDigest, true)
+	plannedRaw, err := json.Marshal(planned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plannedDigest := sha256.Sum256(plannedRaw)
+	if hex.EncodeToString(plannedDigest[:]) != renewDigest {
+		t.Fatal("reviewed withdrawal differs from the prepared renewal")
+	}
+	invalidReview := renew
+	invalidReview.Approval = remove.Approval
+	if _, err := publish(invalidReview); err == nil {
+		t.Fatal("prior review authorized the renewed envelope")
+	}
+	if result, err := publish(renew); err != nil || result.Digest != renewDigest || !result.Withdraw {
+		t.Fatalf("withdrawal renewal: %+v %v", result, err)
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(objects) != 2 || objects[catalogPath].cache != "no-store" || !bytes.Equal(objects[catalogPath].body, remove.Envelope) {
+	if len(objects) != 2 || objects[catalogPath].cache != "no-store" || !bytes.Equal(objects[catalogPath].body, renew.Envelope) {
 		t.Fatal("withdrawal did not replace only the non-cacheable catalog object")
 	}
 }

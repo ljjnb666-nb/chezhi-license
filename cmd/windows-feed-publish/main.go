@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"os"
 	"regexp"
-	"strings"
 	"time"
 
 	"chezhi.local/licenseprototype/updatefeed"
@@ -90,19 +89,7 @@ func readPublicKeys(name string) ([]ed25519.PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	lines := strings.Fields(string(data))
-	if len(lines) == 0 || len(lines) > 2 || (len(lines) == 2 && strings.EqualFold(lines[0], lines[1])) {
-		return nil, errors.New("one or two distinct Ed25519 public keys required")
-	}
-	keys := make([]ed25519.PublicKey, 0, len(lines))
-	for _, value := range lines {
-		key, err := hex.DecodeString(value)
-		if err != nil || len(key) != ed25519.PublicKeySize {
-			return nil, errors.New("invalid Ed25519 public key")
-		}
-		keys = append(keys, key)
-	}
-	return keys, nil
+	return updatefeed.ParsePublicKeys(data)
 }
 
 func readReviewKey(name string) (ed25519.PublicKey, error) {

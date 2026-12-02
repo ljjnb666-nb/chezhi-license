@@ -27,3 +27,19 @@ windows-feed-publish -account ACCOUNT -bucket BUCKET -channel internal -floor 20
 ## 分发运行时隔离验证
 
 在 Node.js 24 下安装锁定的测试依赖并运行 `npm test --prefix updatefeed`。测试在本机 workerd 实例中使用一次性 Miniflare R2 桶，读取实际对象、按 Range 拼接并复核 SHA256、验证签名清单即时替换和撤回、渠道隔离以及只读入口。此测试无需任何 Cloudflare 凭据或手机连接。实际 R2 部署、更新域名路由、边缘缓存和中国大陆实网仍需各自验收。
+
+## 清单到期检查与离线续签
+
+在独立监控主机上定时执行只读检查。公钥文件取自独立核验的发布信任配置。每次正式发布后更新监控下限，或同时固定预期清单 SHA256 以发现已签名但未经本次发布批准的清单。
+
+```text
+windows-feed-lifecycle watch -channel internal -keys catalog-public-keys.hex -floor 20 -warn-before 48h
+```
+
+默认通过固定 HTTPS 更新域名读取唯一渠道清单，拒绝重定向。隔离演练可用 `-envelope` 指向本地样本。检查输出包含序号、摘要、到期时间与撤回状态。退出码 0 表示有效且未达到告警窗口，2 表示即将到期，3 表示已过期，1 表示无法可信判断，例如网络失败、签名错误或序号低于下限。定时任务按退出码触发对应告警。告警恢复以重新验签通过并退出 0 为依据。公网定时任务需在获批的发布环境启用。
+
+```text
+windows-feed-lifecycle plan-renewal -channel internal -keys catalog-public-keys.hex -envelope deployed-envelope.json -digest DEPLOYED_CATALOG_SHA256 -lifetime 168h > renewal.json
+```
+
+续签计划可以读取已过期但能验签的已发布副本。它核对独立记录的清单摘要，只递增序号并延长有效期，保留原版本、安装包摘要、发布策略及撤回状态。先用独立发布私钥离线签名，再取得新审核记录，按原发布流程带原摘要条件提交。已撤回渠道仍保持撤回。计划命令不读取私钥、不发布。实际续签还需安装包和审核链按原门禁验收。
