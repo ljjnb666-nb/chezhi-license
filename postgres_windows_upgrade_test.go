@@ -98,6 +98,20 @@ func TestServePostgresWindowsUpgradeFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	type bindingSnapshot struct {
+		count, revision         uint64
+		card, publicKey, device string
+		activated, expires      time.Time
+	}
+	readBinding := func(ctx context.Context) (bindingSnapshot, error) {
+		var binding bindingSnapshot
+		err := s.pg.db.QueryRowContext(ctx, `SELECT count(*) OVER (), b.revision, b.card_id, b.public_key, c.device, c.activated, c.expires
+			FROM chezhi_secure_bindings b JOIN chezhi_cards c ON c.id=b.card_id
+			WHERE b.public_key <> '' LIMIT 1`).Scan(&binding.count, &binding.revision, &binding.card, &binding.publicKey,
+			&binding.device, &binding.activated, &binding.expires)
+		return binding, err
+	}
+	var initial atomic.Pointer[bindingSnapshot]
 	var activations, validations atomic.Uint64
 	config := &serverConfig{secure: true, signer: &serverSigner{policy: *policy, private: private}, licenseRate: 240, publicRate: 480}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -112,6 +126,9 @@ func TestServePostgresWindowsUpgradeFixture(t *testing.T) {
 			switch req.URL.Path {
 			case "/api/v2/licenses/activate":
 				activations.Add(1)
+				if snapshot, err := readBinding(req.Context()); err == nil {
+					initial.CompareAndSwap(nil, &snapshot)
+				}
 			case "/api/v2/licenses/validate":
 				validations.Add(1)
 			}
@@ -150,12 +167,18 @@ func TestServePostgresWindowsUpgradeFixture(t *testing.T) {
 		}
 	}
 	server.Close()
-	var count, revision uint64
-	if err := s.pg.db.QueryRowContext(ctx, "SELECT count(*),coalesce(max(revision),0) FROM chezhi_secure_bindings WHERE public_key <> ''").Scan(&count, &revision); err != nil {
-		t.Fatal(err)
+	before := initial.Load()
+	after, err := readBinding(ctx)
+	if err != nil || before == nil {
+		t.Fatal("could not read both confirmed binding snapshots", err)
 	}
-	if count != 1 || revision != 1 || activations.Load() != 1 || validations.Load() < 2 {
-		t.Fatalf("unexpected binding evidence: count=%d revision=%d activate=%d validate=%d", count, revision, activations.Load(), validations.Load())
+	if before.count != 1 || after.count != 1 || before.revision == 0 || before.revision != after.revision ||
+		before.card != after.card || before.publicKey != after.publicKey || before.device != after.device ||
+		!before.activated.Equal(after.activated) || !before.expires.Equal(after.expires) ||
+		activations.Load() != 1 || validations.Load() < 2 {
+		t.Fatalf("binding changed after upgrade: count=%d revision=%d→%d activate=%d validate=%d",
+			after.count, before.revision, after.revision, activations.Load(), validations.Load())
 	}
-	t.Logf("FIXTURE_REAL_POSTGRES_SINGLE_BINDING_PASS count=%d revision=%d activate=%d validate=%d", count, revision, activations.Load(), validations.Load())
+	t.Logf("FIXTURE_REAL_POSTGRES_SINGLE_BINDING_PASS count=%d revision=%d→%d activate=%d validate=%d",
+		after.count, before.revision, after.revision, activations.Load(), validations.Load())
 }
