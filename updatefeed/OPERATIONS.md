@@ -28,6 +28,14 @@ windows-feed-publish -account ACCOUNT -bucket BUCKET -channel internal -floor 20
 
 在 Node.js 24 下安装锁定的测试依赖并运行 `npm test --prefix updatefeed`。测试在本机 workerd 实例中使用一次性 Miniflare R2 桶，读取实际对象、按 Range 拼接并复核 SHA256、验证签名清单即时替换和撤回、渠道隔离以及只读入口。此测试无需任何 Cloudflare 凭据或手机连接。实际 R2 部署、更新域名路由、边缘缓存和中国大陆实网仍需各自验收。
 
+### 实网只读包验证
+
+使用经独立核对的内部频道清单摘要、公钥和序号下限，从待验收的网络运行一次。该命令在签名与摘要核验后读取包的开头，再发 Range 请求复原完整包并复核 SHA256。输出包摘要、字节数、续传偏移和耗时。不保存包、不运行安装器。记录实际采样网络和时间，隔离 HTTPS 结果单独记载。
+
+```text
+windows-feed-lifecycle watch -channel internal -keys catalog-public-keys.hex -floor 20 -digest APPROVED_CATALOG_SHA256 -probe-package
+```
+
 ## 清单到期检查与离线续签
 
 在独立监控主机上定时执行只读检查。公钥文件取自独立核验的发布信任配置。每次正式发布后更新监控下限，或同时固定预期清单 SHA256 以发现已签名但未经本次发布批准的清单。

@@ -73,9 +73,11 @@ func run(args []string, out io.Writer, client *http.Client, now time.Time) (int,
 	keyFile := flags.String("keys", "", "independently pinned hex Ed25519 public keys")
 	envelope := flags.String("envelope", "", "signed catalog file; watch defaults to the fixed HTTPS distribution site")
 	digest := flags.String("digest", "", "expected deployed catalog SHA256")
+	var probePackage bool
 	var floor uint64
 	var duration time.Duration
 	if mode == "watch" {
+		flags.BoolVar(&probePackage, "probe-package", false, "verify one full download with an intentional Range resume")
 		flags.Uint64Var(&floor, "floor", 0, "minimum acceptable sequence")
 		flags.DurationVar(&duration, "warn-before", 48*time.Hour, "expiration warning threshold")
 	} else {
@@ -87,6 +89,9 @@ func run(args []string, out io.Writer, client *http.Client, now time.Time) (int,
 	if flags.NArg() > 0 || (*channel != "stable" && *channel != "internal") || *keyFile == "" ||
 		(mode == "watch" && floor == 0) || (mode == "plan-renewal" && (*envelope == "" || *digest == "")) {
 		return 1, errors.New("channel, pinned keys and a watch floor or local signed renewal source are required")
+	}
+	if probePackage && (*envelope != "" || *digest == "") {
+		return 1, errors.New("package probe requires a live HTTPS catalog and a pinned digest")
 	}
 	keyData, err := readFile(*keyFile, 1024)
 	if err != nil {
@@ -119,6 +124,19 @@ func run(args []string, out io.Writer, client *http.Client, now time.Time) (int,
 	state, err := updatefeed.WatchCatalog(body, keys, *channel, floor, *digest, now, duration)
 	if err != nil {
 		return 1, err
+	}
+	if probePackage {
+		release, err := updatefeed.ProbeRelease(body, keys, *channel, floor, *digest, now)
+		if err != nil {
+			return 1, err
+		}
+		probeClient := *client
+		probeClient.Timeout = 5 * time.Minute
+		result, err := probeDownload(&probeClient, release)
+		if err != nil {
+			return 1, err
+		}
+		return 0, encoder.Encode(result)
 	}
 	if err := encoder.Encode(state); err != nil {
 		return 1, err

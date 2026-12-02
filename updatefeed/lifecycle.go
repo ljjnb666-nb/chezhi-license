@@ -63,6 +63,21 @@ func WatchCatalog(body []byte, keys []ed25519.PublicKey, channel string, floor u
 	return CatalogWatch{status, channel, checkpoint.Sequence, checkpoint.CatalogSHA256, catalog.Expires, catalog.Release == nil}, nil
 }
 
+// ProbeRelease requires the exact, current publication before a full network probe.
+func ProbeRelease(body []byte, keys []ed25519.PublicKey, channel string, floor uint64, digest string, now time.Time) (Release, error) {
+	if floor == 0 || !shaRE.MatchString(digest) {
+		return Release{}, errors.New("a sequence floor and pinned publication digest are required")
+	}
+	catalog, checkpoint, err := authenticateEnvelope(body, keys, channel, now, false)
+	if err != nil {
+		return Release{}, err
+	}
+	if checkpoint.Sequence < floor || checkpoint.CatalogSHA256 != digest || catalog.Release == nil {
+		return Release{}, errors.New("publication changed or was withdrawn")
+	}
+	return *catalog.Release, nil
+}
+
 // PlanRenewal derives the next catalog from an explicitly identified signed
 // publication, preserving release and withdrawal policy exactly.
 func PlanRenewal(body []byte, keys []ed25519.PublicKey, channel, previousDigest string, now time.Time, lifetime time.Duration) (Catalog, error) {
