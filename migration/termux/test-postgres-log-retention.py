@@ -65,6 +65,7 @@ class RetentionTests(unittest.TestCase):
             os.utime(files[-1], (now-1,now-1))
             with files[-1].open("r+b") as stream:
                 stream.truncate(retention.BUDGET+1)
+            os.utime(files[-1], (now-1,now-1))
             result = retention.inventory(root, now)
             self.assertTrue(result["collector_over_budget"])
             self.assertTrue(result["total_log_over_budget"])
