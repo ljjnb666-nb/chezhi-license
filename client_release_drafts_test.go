@@ -147,13 +147,21 @@ func TestClientReleaseDraftSaveReviewAndConflict(t *testing.T) {
 	if err := appendReleaseDraft(root, "internal", reviewed); !errors.Is(err, errDraftConflict) {
 		t.Fatalf("existing review could be replaced: %v", err)
 	}
+	nextPub, nextKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicFile := hex.EncodeToString(pub) + "\n" + hex.EncodeToString(nextPub) + "\n"
+	if err := os.WriteFile(filepath.Join(root, "catalog-public-key.hex"), []byte(publicFile), 0600); err != nil {
+		t.Fatal(err)
+	}
 	catalog.Sequence++
 	catalog.Release = nil
 	raw, err = json.Marshal(catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig = ed25519.Sign(key, raw)
+	sig = ed25519.Sign(nextKey, raw)
 	envelope, err = json.Marshal(map[string][]byte{"catalog": raw, "signature": sig})
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +169,7 @@ func TestClientReleaseDraftSaveReviewAndConflict(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "internal.envelope.json"), envelope, 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, pinned, err = updatefeed.Accept(raw, sig, []ed25519.PublicKey{pub}, "internal", updatefeed.Checkpoint{}, now)
+	_, pinned, err = updatefeed.Accept(raw, sig, []ed25519.PublicKey{nextPub}, "internal", updatefeed.Checkpoint{}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

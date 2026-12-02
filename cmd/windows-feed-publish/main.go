@@ -115,7 +115,8 @@ func run(args []string, out io.Writer) error {
 	account := f.String("account", "", "approved Cloudflare account ID")
 	bucket := f.String("bucket", "", "existing private R2 bucket")
 	envelope := f.String("envelope", "", "signed catalog envelope file")
-	keyFile := f.String("keys", "", "hex Ed25519 public keys")
+	keyFile := f.String("keys", "", "active hex Ed25519 public keys")
+	previousKeyFile := f.String("previous-keys", "", "historical public keys for the pinned prior catalog")
 	approval := f.String("approval", "", "signed review record from the Owner console")
 	reviewKeyFile := f.String("review-key", "", "independently pinned review public key")
 	setup := f.String("setup", "", "Windows Setup file")
@@ -133,6 +134,15 @@ func run(args []string, out io.Writer) error {
 	keys, err := readPublicKeys(*keyFile)
 	if err != nil {
 		return err
+	}
+	if *previousKeyFile != "" {
+		if req.Initialize || req.Previous == "" {
+			return errors.New("historical keys require the expected digest of an existing publication")
+		}
+		req.PreviousKeys, err = readPublicKeys(*previousKeyFile)
+		if err != nil {
+			return err
+		}
 	}
 	req.ReviewKey, err = readReviewKey(*reviewKeyFile)
 	if err != nil {

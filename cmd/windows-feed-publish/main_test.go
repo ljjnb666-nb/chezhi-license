@@ -139,8 +139,9 @@ func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
 				return nil
 			}}, digest
 	}
+	activeKeys := []ed25519.PublicKey{releasePub}
 	publish := func(req updatefeed.PublishRequest) (updatefeed.PublishResult, error) {
-		return updatefeed.Publish(context.Background(), store, []ed25519.PublicKey{releasePub}, req, clock)
+		return updatefeed.Publish(context.Background(), store, activeKeys, req, clock)
 	}
 	first, digest := makeRequest("1.2.0", 20, "", false)
 	bad := first
@@ -228,9 +229,37 @@ func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
 	if result, err := publish(renew); err != nil || result.Digest != renewDigest || !result.Withdraw {
 		t.Fatalf("withdrawal renewal: %+v %v", result, err)
 	}
+	retired, _ := makeRequest("", 24, renewDigest, true)
+	nextPub, nextKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseKey = nextKey
+	activeKeys = []ed25519.PublicKey{nextPub}
+	rotation, rotationDigest := makeRequest("", 24, renewDigest, true)
+	if _, err := publish(rotation); err == nil {
+		t.Fatal("rotation accepted an unknown prior signature")
+	}
+	rotation.PreviousKeys = []ed25519.PublicKey{releasePub}
+	badPrevious := rotation
+	badPrevious.Previous = strings.Repeat("d", 64)
+	if _, err := publish(badPrevious); !errors.Is(err, updatefeed.ErrConcurrentPublish) {
+		t.Fatalf("historical key authorized an unpinned prior catalog: %v", err)
+	}
+	retired.PreviousKeys = rotation.PreviousKeys
+	if _, err := publish(retired); err == nil {
+		t.Fatal("retired key authorized an incoming catalog")
+	}
+	if result, err := publish(rotation); err != nil || result.Digest != rotationDigest || !result.Withdraw {
+		t.Fatalf("retired-key transition: %+v %v", result, err)
+	}
+	rotation.PreviousKeys = nil
+	if result, err := publish(rotation); err != nil || result.Digest != rotationDigest {
+		t.Fatalf("idempotent new-key publication: %+v %v", result, err)
+	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(objects) != 2 || objects[catalogPath].cache != "no-store" || !bytes.Equal(objects[catalogPath].body, renew.Envelope) {
+	if len(objects) != 2 || objects[catalogPath].cache != "no-store" || !bytes.Equal(objects[catalogPath].body, rotation.Envelope) {
 		t.Fatal("withdrawal did not replace only the non-cacheable catalog object")
 	}
 }

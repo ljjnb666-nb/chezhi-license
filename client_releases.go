@@ -2,7 +2,6 @@ package main
 
 import (
 	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -58,10 +57,10 @@ func (w Web) serveClientReleases(rw http.ResponseWriter, r *http.Request, who Pr
 
 func clientReleaseEntries(root string, now time.Time) []clientReleaseView {
 	var result []clientReleaseView
-	key, _ := hex.DecodeString(string(readReleaseFile(root, "catalog-public-key.hex", 64)))
+	keys, _ := updatefeed.ParsePublicKeys(readReleaseFile(root, "catalog-public-key.hex", 1024))
 	for _, channel := range []string{"stable", "internal"} {
 		raw, sig := managedReleaseFiles(root, channel)
-		row := managedReleaseView(channel, key, raw, sig, now)
+		row := managedReleaseView(channel, keys, raw, sig, now)
 		if draft, err := readReleaseDraft(root, channel); err == nil {
 			row.Draft = &draft
 		}
@@ -86,9 +85,9 @@ func managedReleaseFiles(root, channel string) ([]byte, []byte) {
 	return envelope.Catalog, envelope.Signature
 }
 
-func managedReleaseView(channel string, key ed25519.PublicKey, raw, sig []byte, now time.Time) clientReleaseView {
+func managedReleaseView(channel string, keys []ed25519.PublicKey, raw, sig []byte, now time.Time) clientReleaseView {
 	row := clientReleaseView{Channel: channel, State: "无有效签名清单"}
-	catalog, checkpoint, err := updatefeed.Accept(raw, sig, []ed25519.PublicKey{key}, channel, updatefeed.Checkpoint{}, now)
+	catalog, checkpoint, err := updatefeed.Accept(raw, sig, keys, channel, updatefeed.Checkpoint{}, now)
 	if err != nil {
 		// Expired input may only be attributed to the owner after validating
 		// the entire signed catalog at a time when it was in effect.
@@ -96,7 +95,7 @@ func managedReleaseView(channel string, key ed25519.PublicKey, raw, sig []byte, 
 		if len(raw) > updatefeed.MaxFeed || json.Unmarshal(raw, &observed) != nil || now.Before(observed.Expires) {
 			return row
 		}
-		catalog, checkpoint, err = updatefeed.Accept(raw, sig, []ed25519.PublicKey{key}, channel, updatefeed.Checkpoint{}, observed.Issued)
+		catalog, checkpoint, err = updatefeed.Accept(raw, sig, keys, channel, updatefeed.Checkpoint{}, observed.Issued)
 		if err != nil {
 			return row
 		}

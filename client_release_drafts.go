@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"crypto/x509"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -115,8 +114,8 @@ func appendReleaseDraft(root, channel string, draft releaseDraft) error {
 
 func reviewReleaseDraft(root, channel string, draft *releaseDraft, expected string, withdrawal bool, now time.Time) error {
 	raw, sig := managedReleaseFiles(root, channel)
-	key, _ := hex.DecodeString(string(readReleaseFile(root, "catalog-public-key.hex", 64)))
-	catalog, checkpoint, err := updatefeed.Accept(raw, sig, []ed25519.PublicKey{key}, channel, updatefeed.Checkpoint{}, now)
+	keys, _ := updatefeed.ParsePublicKeys(readReleaseFile(root, "catalog-public-key.hex", 1024))
+	catalog, checkpoint, err := updatefeed.Accept(raw, sig, keys, channel, updatefeed.Checkpoint{}, now)
 	if err != nil || withdrawal != (catalog.Release == nil) || checkpoint.CatalogSHA256 != expected || draft.Revision == 0 {
 		return errDraftManifest
 	}
@@ -137,8 +136,11 @@ func reviewReleaseDraft(root, channel string, draft *releaseDraft, expected stri
 		return errReviewConfig
 	}
 	defer clear(reviewKey)
-	if subtle.ConstantTimeCompare(reviewKey.Public().(ed25519.PublicKey), key) == 1 {
-		return errReviewConfig
+	reviewPublicKey := reviewKey.Public().(ed25519.PublicKey)
+	for _, key := range keys {
+		if subtle.ConstantTimeCompare(reviewPublicKey, key) == 1 {
+			return errReviewConfig
+		}
 	}
 	expires := now.Add(24 * time.Hour)
 	if catalog.Expires.Before(expires) {

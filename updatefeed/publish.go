@@ -45,7 +45,8 @@ type PublishRequest struct {
 	Audience             string
 	Approval             []byte
 	ReviewKey            ed25519.PublicKey
-	Previous             string // Expected SHA256 of the current catalog.
+	Previous             string              // Expected SHA256 of the current catalog.
+	PreviousKeys         []ed25519.PublicKey // Optional historical keys for the explicitly identified previous catalog only.
 	Floor                uint64
 	Initialize           bool
 	Withdraw             bool
@@ -107,14 +108,16 @@ func Publish(ctx context.Context, store PublicationStore, keys []ed25519.PublicK
 	var result PublishResult
 	now := clock()
 	if (req.Channel != "stable" && req.Channel != "internal") || req.Floor == 0 ||
-		(req.Initialize && req.Previous != "") || (!req.Initialize && !shaRE.MatchString(req.Previous)) ||
+		(req.Initialize && (req.Previous != "" || len(req.PreviousKeys) != 0)) || (!req.Initialize && !shaRE.MatchString(req.Previous)) ||
 		(req.Initialize && req.Withdraw) || (req.Withdraw == (req.Setup != nil)) ||
 		(!req.Withdraw && req.VerifySetupPublisher == nil) {
 		return result, errors.New("explicit publication scope, floor and reviewed digests required")
 	}
-	for _, key := range keys {
-		if bytes.Equal(key, req.ReviewKey) {
-			return result, errors.New("review and release keys must be different")
+	for _, keyring := range [][]ed25519.PublicKey{keys, req.PreviousKeys} {
+		for _, key := range keyring {
+			if bytes.Equal(key, req.ReviewKey) {
+				return result, errors.New("review and release keys must be different")
+			}
 		}
 	}
 	approval, err := verifyApproval(req.Approval, req.ReviewKey, now)
@@ -142,10 +145,17 @@ func Publish(ctx context.Context, store PublicationStore, keys []ed25519.PublicK
 	switch {
 	case err == nil:
 		old, previous, err := authenticateEnvelope(active, keys, req.Channel, now, true)
+		currentSignedByActiveKey := err == nil
+		if err != nil && len(req.PreviousKeys) > 0 {
+			old, previous, err = authenticateEnvelope(active, req.PreviousKeys, req.Channel, now, true)
+			if err == nil && previous.CatalogSHA256 != req.Previous {
+				return PublishResult{}, ErrConcurrentPublish
+			}
+		}
 		if err != nil {
 			return PublishResult{}, fmt.Errorf("invalid current publication: %w", err)
 		}
-		alreadyPublished = previous == selected
+		alreadyPublished = currentSignedByActiveKey && previous == selected
 		if !alreadyPublished {
 			if req.Initialize || !strongETag.MatchString(etag) || previous.CatalogSHA256 != req.Previous || selected.Sequence <= previous.Sequence {
 				return PublishResult{}, ErrConcurrentPublish

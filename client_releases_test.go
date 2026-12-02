@@ -51,16 +51,16 @@ func TestClientReleaseViewDistinguishesExpiryAndUntrustedData(t *testing.T) {
 		t.Fatal(err)
 	}
 	sig := ed25519.Sign(key, raw)
-	current := managedReleaseView("internal", pub, raw, sig, now)
+	current := managedReleaseView("internal", []ed25519.PublicKey{pub}, raw, sig, now)
 	if current.Sequence != 42 || len(current.Digest) != 64 || !strings.Contains(current.Warning, "24 小时") {
 		t.Fatalf("will expire: %+v", current)
 	}
-	expired := managedReleaseView("internal", pub, raw, sig, catalog.Expires)
+	expired := managedReleaseView("internal", []ed25519.PublicKey{pub}, raw, sig, catalog.Expires)
 	if expired.State != "签名清单已过期" || expired.Digest != current.Digest {
 		t.Fatalf("expired: %+v", expired)
 	}
 	sig[0] ^= 1
-	untrusted := managedReleaseView("internal", pub, raw, sig, catalog.Expires)
+	untrusted := managedReleaseView("internal", []ed25519.PublicKey{pub}, raw, sig, catalog.Expires)
 	if untrusted.Sequence != 0 || untrusted.Digest != "" || untrusted.Warning != "" {
 		t.Fatalf("untrusted expiry was displayed: %+v", untrusted)
 	}
