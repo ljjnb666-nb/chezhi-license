@@ -292,16 +292,25 @@ class Device:
                             "--cacert", self.admin / "tls/ca.pem", "--resolve", "admin.082515.online:18447:127.0.0.1",
                             "-H", "Host: admin.082515.online", "https://admin.082515.online:18447/login", ok=False).stdout == b"403"
 
+    def managed_public(self):
+        return self.admin.exists() or (self.home / ".cloudflared/chezhi-m84/managed-v1").exists()
+
+    def require_connectors(self):
+        if not self.connector(18446) or not self.connector(18448):
+            raise Hold("public_network_not_stable")
+
     def preupgrade(self):
         self.compatible_database()
-        # A local-only installation needs no WAN. Managed public connectors must both stabilize.
-        public = self.admin.exists() or (self.home / ".cloudflared/chezhi-m84/managed-v1").exists()
-        if public:
+        if self.managed_public():
             for check in range(4):
-                if not self.connector(18446) or not self.connector(18448):
-                    raise Hold("public_network_not_stable")
+                self.require_connectors()
                 if check < 3:
                     time.sleep(10)
+
+    def check_before_stop(self):
+        self.compatible_database()
+        if self.managed_public():
+            self.require_connectors()
 
     def backup_and_restore(self, target):
         self.compatible_database()

@@ -77,7 +77,12 @@ class Fixture:
         if self.failure == "network":
             raise Hold("public_network_not_stable")
 
+    def check_before_stop(self):
+        self.preupgrade()
+
     def backup_and_restore(self, target):
+        if self.failure == "network_during_backup":
+            self.failure = "network"
         return {"tables": 16}
 
     def save_previous(self, target, old):
@@ -152,6 +157,18 @@ class EngineTests(unittest.TestCase):
                 self.assertEqual(self.engine.load()["state"], "failed")
         self.device.failure = None
         self.assertEqual(self.run_op("upgrade")["sequence"], 10)
+
+    def test_network_loss_during_backup_leaves_service_running(self):
+        self.run_op("adopt")
+        self.device.failure = "network_during_backup"
+        with self.assertRaisesRegex(Hold, "public_network_not_stable"):
+            self.run_op("upgrade")
+        tx = self.engine.load()
+        self.assertEqual(tx["state"], "failed")
+        self.assertNotIn("swap_intent", tx)
+        self.assertFalse((self.path / "stopped").exists())
+        self.assertEqual(self.engine.installed()["sequence"], 9)
+        self.assertIn("backup", [event["state"] for event in tx["history"]])
 
     def test_rejected_health_rolls_back(self):
         self.run_op("adopt")

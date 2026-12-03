@@ -143,6 +143,8 @@ class Engine:
         self.device.preupgrade()
         self.device.backup_and_restore(target)
         self.device.save_previous(target, old)
+        # The backup and restore rehearsal can outlast the initial network check.
+        self.device.check_before_stop()
         updated = dict(version, ceiling=max(old["ceiling"], version["sequence"]),
                        rollback={"id": tx["id"], "version": bare(old)})
         self.event(tx, "installing", swap_intent=True, previous=old, candidate=updated)
