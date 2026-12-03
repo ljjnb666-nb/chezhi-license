@@ -500,15 +500,20 @@ class Device:
 
     def restore_boot(self, target):
         expected = self.layout(target)["boot"]
-        for path in self.boot_paths():
-            if path.name in expected:
-                data = read_file(target / "previous" / path.name, 8192)
-                if sha(data) != expected[path.name]:
-                    raise Hold("boot_backup_mismatch")
-                if not path.exists() and not path.is_symlink():
-                    atomic(path, data, 0o700)
-                elif read_file(path, 8192) != data:
-                    raise Hold("unexpected_boot_entry")
+        guard = lease(self.admin / "operation.lock") if self.admin.exists() else contextlib.nullcontext()
+        with guard:
+            existing = set(self.checked_boot_paths(expected))
+            missing = {}
+            # Verify every saved hook before publishing any restored hook.
+            for path in self.boot_paths():
+                if path.name in expected:
+                    data = read_file(target / "previous" / path.name, 8192)
+                    if sha(data) != expected[path.name]:
+                        raise Hold("boot_backup_mismatch")
+                    if path not in existing:
+                        missing[path] = data
+            for path, data in missing.items():
+                atomic(path, data, 0o700)
 
 
 def process_start(pid):

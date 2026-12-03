@@ -108,28 +108,57 @@ class Fixture:
 
 
 class BootGuardTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        home = Path(temp.name)
+        self.device = Device(home, home)
+        self.device.boot.mkdir(mode=0o700, parents=True)
+        self.device.admin.mkdir(mode=0o700)
+        self.target = home / "transaction"
+        self.saved = self.target / "previous"
+        self.saved.mkdir(mode=0o700, parents=True)
+        self.hooks = self.device.boot_paths()
+        self.lock = self.device.admin / "operation.lock"
+        expected = {hook.name: sha(hook.name.encode()) for hook in self.hooks}
+        for hook in self.hooks:
+            atomic(self.saved / hook.name, hook.name.encode(), 0o700)
+        atomic(self.saved / "layout.json", json.dumps({"boot": expected}).encode())
+        with lease(self.lock, create=True):
+            pass
+
     def test_conflicting_boot_entry_or_admin_lock_preserves_all_hooks(self):
-        with tempfile.TemporaryDirectory() as folder:
-            home = Path(folder)
-            device = Device(home, home)
-            device.boot.mkdir(mode=0o700, parents=True)
-            device.admin.mkdir(mode=0o700)
-            target = home / "transaction"
-            (target / "previous").mkdir(mode=0o700, parents=True)
-            hooks = device.boot_paths()
-            expected = {hook.name: sha(hook.name.encode()) for hook in hooks}
-            for hook in hooks:
-                atomic(hook, hook.name.encode())
-            atomic(target / "previous/layout.json", json.dumps({"boot": expected}).encode())
-            lock = device.admin / "operation.lock"
-            with lease(lock, create=True):
-                with self.assertRaisesRegex(Hold, "maintenance_busy"):
-                    device.stop_for_swap(target)
-                self.assertEqual([hook.read_text() for hook in hooks], [hook.name for hook in hooks])
-            atomic(hooks[1], b"changed-by-operator")
-            with self.assertRaisesRegex(Hold, "unexpected_boot_entry"):
-                device.stop_for_swap(target)
-            self.assertEqual([hook.read_text() for hook in hooks], [hooks[0].name, "changed-by-operator"])
+        for hook in self.hooks:
+            atomic(hook, hook.name.encode())
+        with lease(self.lock):
+            with self.assertRaisesRegex(Hold, "maintenance_busy"):
+                self.device.stop_for_swap(self.target)
+            self.assertEqual([hook.read_text() for hook in self.hooks], [hook.name for hook in self.hooks])
+        atomic(self.hooks[1], b"changed-by-operator")
+        with self.assertRaisesRegex(Hold, "unexpected_boot_entry"):
+            self.device.stop_for_swap(self.target)
+        self.assertEqual([hook.read_text() for hook in self.hooks], [self.hooks[0].name, "changed-by-operator"])
+
+    def test_boot_restore_validates_entire_set_before_writing(self):
+        first, second = self.hooks
+        with lease(self.lock):
+            with self.assertRaisesRegex(Hold, "maintenance_busy"):
+                self.device.restore_boot(self.target)
+            self.assertFalse(any(hook.exists() for hook in self.hooks))
+        atomic(second, b"changed-by-operator")
+        with self.assertRaisesRegex(Hold, "unexpected_boot_entry"):
+            self.device.restore_boot(self.target)
+        self.assertFalse(first.exists())
+        self.assertEqual(second.read_bytes(), b"changed-by-operator")
+        second.unlink()
+        atomic(self.saved / second.name, b"damaged")
+        with self.assertRaisesRegex(Hold, "boot_backup_mismatch"):
+            self.device.restore_boot(self.target)
+        self.assertFalse(any(hook.exists() for hook in self.hooks))
+        atomic(self.saved / second.name, second.name.encode(), 0o700)
+        self.device.restore_boot(self.target)
+        self.device.restore_boot(self.target)
+        self.assertEqual([hook.read_text() for hook in self.hooks], [hook.name for hook in self.hooks])
 
 
 class EngineTests(unittest.TestCase):
