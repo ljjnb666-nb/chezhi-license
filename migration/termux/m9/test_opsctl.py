@@ -16,7 +16,7 @@ class ControlsTests(unittest.TestCase):
             run = Mock()
             run.return_value.returncode = 0
             self.assertEqual(opsctl.execute(root, Path("/termux"), "backup-now", run), 0)
-            self.assertEqual(run.call_args.args[0], (root / ".chezhi-license-staging/managed-v1/code/supervisor.sh", "backup-now"))
+            self.assertEqual(run.call_args.args[0], (Path("/termux/bin/bash"), root / ".chezhi-license-staging/managed-v1/code/supervisor.sh", "backup-now"))
             self.assertEqual(opsctl.execute(root, Path("/termux"), "backup-now; sh", run), 2)
             entries = [json.loads(line) for line in (work / "operations-audit.jsonl").read_text().splitlines()]
             self.assertEqual([entry["result"] for entry in entries], ["requested", "completed"])
