@@ -73,3 +73,31 @@ never during replacement or subsequent loading.
 Do not deploy or publish until integrated dual-repository CI, independent
 review and actual authorized device/network tests pass. QR self-service is
 out of scope for the initial manual file release. Zero new paid services.
+
+## Isolated owner UI implementation
+
+The current draft adds a dedicated owner-only page at the exact query
+`/?view=offline-activation`. It is deliberately disabled unless the
+service is secure, the signing policy is configured, the environment is
+explicitly set to `CHEZHI_OFFLINE_ACTIVATION=development`, and the database
+identity matches a test-mode deployment. It is not allowlisted in the
+production management gateway and is not linked in the production menu.
+
+The isolated test installs `migration/offline-activation/ledger.sql`
+only into its disposable database. The operator enters a selected card ID
+and lowercase hex of the signed binary device request, not the raw card
+secret. The preview displays the order, card state, epoch and full device
+fingerprint without activating the card. A five-minute server-authenticated
+ticket binds the preview to the owner session, exact card ID, epoch and
+request digest. The subsequent POST requires the current owner password,
+CSRF, exact Origin, confirmation and the existing shared reauthentication
+rate budget. The download is a binary `.czlicense` attachment, no-store,
+returned only after successful transaction commit. A lost response is not
+a license rebind: reconcile the immutable issuance record and use a new
+signed request for the same device and card if appropriate.
+
+Remaining production gates include a reviewed schema migration, ledger
+privileges/retention and restore validation, production management route
+allowlisting and navigation, and compatible Windows ABI/client integration.
+Do not set the development flag on the live phone. The current UI is
+an isolated vertical slice, not a release-ready business workflow.
