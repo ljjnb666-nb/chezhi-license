@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"math/big"
 	"time"
 )
@@ -18,6 +19,9 @@ const OfflineRequestTTL = 24 * time.Hour
 const OfflineGrantTTL = 7 * 24 * time.Hour
 const offlineRequestDomain = "CHEZHI/OFFLINE-REQUEST/V1\x00"
 const offlineGrantDomain = "CHEZHI/OFFLINE-BOOTSTRAP/V1\x00"
+
+var ErrOfflineGrantExpired = errors.New("offline grant has expired")
+var ErrOfflineGrantClock = errors.New("current time precedes the signed offline grant")
 
 // OfflineRequest contains no card secret. The device signs the canonical
 // transcript with its existing enrolled P-256 key.
@@ -212,12 +216,18 @@ func VerifyOfflineGrant(g OfflineGrant, expected Scope, expectedLicense LicenseI
 		nonce == (Digest{}) || device == (Digest{}) || g.Scope != expected ||
 		(expectedLicense != (LicenseID{}) && g.License != expectedLicense) ||
 		g.Device != device || g.Nonce != nonce || g.Revision < minRevision ||
-		g.KeyID != sha256.Sum256(trusted) || now.Unix() < g.IssuedAt || now.Unix() >= g.ExpiresAt {
+		g.KeyID != sha256.Sum256(trusted) {
 		return ErrInvalid
 	}
 	b, err := g.Transcript()
 	if err != nil || !ed25519.Verify(trusted, b, signature) {
 		return ErrInvalid
+	}
+	if now.Unix() < g.IssuedAt {
+		return ErrOfflineGrantClock
+	}
+	if now.Unix() >= g.ExpiresAt {
+		return ErrOfflineGrantExpired
 	}
 	return nil
 }

@@ -72,8 +72,11 @@ func TestOfflineGrantRoundTripAndBoundaries(t *testing.T) {
 	}
 	if err := verify(parsed, signed, now); err != nil { t.Fatal(err) }
 	if err := verify(g, sig, now.Add(OfflineGrantTTL-time.Second)); err != nil { t.Fatal(err) }
-	if verify(g, sig, now.Add(OfflineGrantTTL)) == nil { t.Fatal("expired grant") }
-	if verify(g, sig, now.Add(-time.Second)) == nil { t.Fatal("future grant") }
+	if verify(g, sig, now.Add(OfflineGrantTTL)) != ErrOfflineGrantExpired { t.Fatal("expired grant status") }
+	if verify(g, sig, now.Add(-time.Second)) != ErrOfflineGrantClock { t.Fatal("future grant status") }
+	invalidSignature := append([]byte(nil), sig...)
+	invalidSignature[0] ^= 1
+	if verify(g, invalidSignature, now.Add(OfflineGrantTTL)) != ErrInvalid { t.Fatal("untrusted expiry was reported as signed") }
 	if _, _, err := ParseOfflineGrant(append(raw, 0), g.Scope); err == nil { t.Fatal("trailing data") }
 	if _, _, err := ParseOfflineGrant(raw[:len(raw)-1], g.Scope); err == nil { t.Fatal("truncated data") }
 

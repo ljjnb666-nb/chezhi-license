@@ -231,7 +231,7 @@ namespace Chezhi.Licensing
         private static LicenseStatus OfflineFailure(int status,byte[] output)
         {
             foreach(byte b in output)if(b!=0)return LicenseStatus.UntrustedResponse;
-            return status>=1&&status<=7?(LicenseStatus)status:LicenseStatus.InternalFailure;
+            return status>=1&&status<=9?(LicenseStatus)status:LicenseStatus.InternalFailure;
         }
     }
 }

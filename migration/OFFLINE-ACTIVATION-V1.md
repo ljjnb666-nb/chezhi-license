@@ -155,6 +155,18 @@ never put it in offline request files or logs.
 
 The Windows fixture tests matching and mismatching IDs, malformed hash
 length, missing checkpoints and revision rollback. Older SDKs do not
-expose this optional symbol; callers must not fall back to a weaker
-grant-only check when the new symbol is absent. Desktop admission and
-durable denial handling remain disabled pending integration and review.
+expose this optional symbol. A client that needs card correlation must
+require the symbol. Both offline grant checks return status 8 for a
+verified expired grant and 9 when the verified issue time is in the
+future. A failed signature, binding or trust check retains status 5.
+The online exports retain their existing status values and neither
+offline time status returns claims.
+
+The client CI invokes `TestPostgresWindowsDesktopOfflineLifecycle` using
+an isolated PostgreSQL database, a loopback HTTPS V2 handler and the
+compiled desktop fixture. It runs the desktop request, import and
+admission, online recheck, unbind, persistent denial and higher-revision
+reissue through the same card and device across separate Windows
+processes. The test uses the real issuance transaction and ledger.
+Production signing and Termux deployment still require their release
+gates.

@@ -49,7 +49,25 @@ func TestWindowsOfflineInteropFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, data := range map[string][]byte{"grant.bin":wire,"trust.bin":pub} {
+	encode := func(claims proof.OfflineGrant) []byte {
+		t.Helper()
+		signature, err := proof.SignOfflineGrant(claims, priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := proof.EncodeOfflineGrant(claims, signature)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return signed
+	}
+	expired := g
+	expired.IssuedAt = now.Add(-time.Hour).Unix()
+	expired.ExpiresAt = now.Add(-time.Minute).Unix()
+	future := g
+	future.IssuedAt = now.Add(30 * time.Minute).Unix()
+	for name, data := range map[string][]byte{"grant.bin":wire,"trust.bin":pub,
+		"expired.bin":encode(expired),"future.bin":encode(future)} {
 		f, err := os.OpenFile(filepath.Join(dir,name),os.O_WRONLY|os.O_CREATE|os.O_EXCL,0600)
 		if err != nil {
 			t.Fatal(err)

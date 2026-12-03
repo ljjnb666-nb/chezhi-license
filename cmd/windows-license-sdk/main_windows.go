@@ -194,7 +194,16 @@ func checkOfflineGrant(deployment *C.uint8_t,trusted *C.uint8_t,
 	} else {
 		grant,err=sdk.CheckOfflineGrant(config,wire,license,nonce,uint64(minRevision),provider,now)
 	}
-	if err!=nil {return C.int32_t(sdk.UntrustedResponse)}
+	if err!=nil {
+		switch {
+		case errors.Is(err, proof.ErrOfflineGrantExpired):
+			return C.int32_t(sdk.OfflineGrantExpired)
+		case errors.Is(err, proof.ErrOfflineGrantClock):
+			return C.int32_t(sdk.OfflineGrantClock)
+		default:
+			return C.int32_t(sdk.UntrustedResponse)
+		}
+	}
 	copy(out[:12],grant.License[:])
 	sdk.Result{Revision:grant.Revision,IssuedAt:grant.IssuedAt,ExpiresAt:grant.ExpiresAt,LicenseExpiresAt:grant.LicenseExpiresAt}.Encode(out[12:])
 	return C.int32_t(sdk.OK)

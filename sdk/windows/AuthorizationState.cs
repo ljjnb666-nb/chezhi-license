@@ -8,7 +8,8 @@ namespace Chezhi.Licensing
 {
     internal enum LicenseOperation { Activate=1, Validate=2, Renew=3 }
     internal enum LicenseStatus { Ok=0, InvalidInput=1, Unavailable=2, Denied=3,
-        RetryLater=4, UntrustedResponse=5, InternalFailure=6, Cancelled=7 }
+        RetryLater=4, UntrustedResponse=5, InternalFailure=6, Cancelled=7,
+        OfflineGrantExpired=8, OfflineGrantClock=9 }
     internal enum AuthorizationPhase
     {
         NeedsVerification, Checking, Authorized, NetworkUnavailable, RetryLater,

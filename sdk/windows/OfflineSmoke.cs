@@ -63,6 +63,10 @@ internal static class OfflineSmoke
                     meta!=null&&meta.Revision==2&&license.Length==12&&license[0]==1,"first import");
                 byte[] saved=(byte[])license.Clone();
                 Require(sdk.CheckOfflineGrant(raw,saved,expectedNonce,2,key,out license,out meta)==LicenseStatus.Ok&&Equal(license,saved),"stored identity");
+                Require(sdk.CheckOfflineGrant(Read(dir,"expired.bin"),saved,expectedNonce,2,key,out license,out meta)==
+                    LicenseStatus.OfflineGrantExpired&&license==null&&meta==null,"expired grant status");
+                Require(sdk.CheckOfflineGrant(Read(dir,"future.bin"),saved,expectedNonce,2,key,out license,out meta)==
+                    LicenseStatus.OfflineGrantClock&&license==null&&meta==null,"future signed grant status");
                 byte[] cardHash=new byte[32];Buffer.BlockCopy(saved,0,cardHash,0,saved.Length);cardHash[31]=1;
                 Require(sdk.CheckOfflineGrantForRevalidation(raw,saved,expectedNonce,2,key,cardHash,out license,out meta)==LicenseStatus.Ok&&Equal(license,saved)&&meta.Revision==2,"revalidation identity");
                 byte[] wrongCard=(byte[])cardHash.Clone();wrongCard[0]^=1;
