@@ -308,6 +308,17 @@ class Device:
                 if check < 3:
                     time.sleep(10)
 
+    def check_candidate_schema(self, staged, version):
+        # Program-only upgrades and rollbacks must never apply a migration
+        # implicitly. Run the authenticated candidate's read-only check
+        # while the old service is still available.
+        self.validate_payload(staged, version)
+        result = self.command(staged / "chezhi-server", "db-check", "--migrator",
+                              ok=False, timeout=135,
+                              env=self.env | {"CHEZHI_DATABASE_URL_FILE": str(self.source / "migration-url")})
+        if result.returncode:
+            raise Hold("candidate_schema_incompatible_requires_maintenance")
+
     def check_before_stop(self, target):
         self.compatible_database()
         if self.managed_public():
@@ -557,12 +568,14 @@ def dump_contents(data):
     tables, sequences, table = {}, {}, None
     for line in data.split(b"\n"):
         if table is None:
-            match = re.fullmatch(rb"COPY (public|chezhi_perf_projection)\.([a-z_0-9]+) \(.+\) FROM stdin;", line)
+            match = re.fullmatch(rb"COPY (public|chezhi_perf_projection|chezhi_offline_activation)\.([a-z_0-9]+) \(.+\) FROM stdin;", line)
             if match:
                 table = match[2] if match[1] == b"public" else match[1] + b"." + match[2]
                 if table in tables:
                     raise Hold("duplicate_copy_archive_table")
                 tables[table] = []
+            elif line.startswith(b"COPY "):
+                raise Hold("unrecognized_copy_archive_table")
             elif line.startswith(b"SELECT pg_catalog.setval("):
                 state = re.fullmatch(rb"SELECT pg_catalog\.setval\(('(?:[^']|'')+'), (-?[0-9]+), (true|false)\);", line)
                 if not state or state[1] in sequences:

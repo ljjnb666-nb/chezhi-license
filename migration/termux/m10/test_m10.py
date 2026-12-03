@@ -78,6 +78,10 @@ class Fixture:
         if self.failure == "network":
             raise Hold("public_network_not_stable")
 
+    def check_candidate_schema(self, staged, version):
+        if self.failure == "schema":
+            raise Hold("candidate_schema_incompatible_requires_maintenance")
+
     def check_before_stop(self, target):
         self.preupgrade()
 
@@ -289,7 +293,7 @@ class EngineTests(unittest.TestCase):
 
     def test_no_stop_if_download_network_disk_database_bad(self):
         self.run_op("adopt")
-        for failure in ("download", "network", "space", "postgres"):
+        for failure in ("download", "network", "space", "postgres", "schema"):
             with self.subTest(failure=failure):
                 self.device.failure = failure
                 with self.assertRaises(Hold):
@@ -530,6 +534,16 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(set(original), {b"chezhi_cards", b"chezhi_perf_projection.status"})
         self.assertNotEqual(dump_contents(raw + projection), dump_contents(raw))
         self.assertNotEqual(dump_contents(raw + projection), dump_contents(raw + projection.replace(b"\t1\n", b"\t2\n")))
+
+    def test_restore_comparison_includes_offline_ledger(self):
+        raw = b"COPY public.chezhi_cards (position) FROM stdin;\n1\n\\.\n"
+        ledger = b"COPY chezhi_offline_activation.issuance (nonce, revision) FROM stdin;\nfixture\t2\n\\.\n"
+        original, _ = dump_contents(raw + ledger)
+        self.assertEqual(set(original), {b"chezhi_cards", b"chezhi_offline_activation.issuance"})
+        self.assertNotEqual(dump_contents(raw + ledger), dump_contents(raw))
+        self.assertNotEqual(dump_contents(raw + ledger), dump_contents(raw + ledger.replace(b"\t2\n", b"\t3\n")))
+        with self.assertRaisesRegex(Hold, "unrecognized_copy_archive_table"):
+            dump_contents(ledger.replace(b"chezhi_offline_activation", b"unknown_schema"))
 
 
 class FilesystemTests(unittest.TestCase):
