@@ -97,7 +97,7 @@ RUNTIME = """
 CREATE ROLE m12_projection_fixture_runtime NOLOGIN;
 GRANT SELECT, UPDATE ON public.chezhi_cards TO m12_projection_fixture_runtime;
 GRANT USAGE ON SCHEMA chezhi_perf_projection TO m12_projection_fixture_runtime;
-GRANT SELECT ON ALL TABLES IN SCHEMA chezhi_perf_projection TO m12_projection_fixture_runtime;
+GRANT SELECT ON chezhi_perf_projection.quantities, chezhi_perf_projection.status TO m12_projection_fixture_runtime;
 DO $fixture$
 BEGIN
     IF has_table_privilege('m12_projection_fixture_runtime','chezhi_perf_projection.status','UPDATE')
@@ -110,6 +110,20 @@ BEGIN;
 SET LOCAL ROLE m12_projection_fixture_runtime;
 UPDATE public.chezhi_cards SET revoked=NOT revoked WHERE ref='boundary';
 RESET ROLE;
+"""
+
+DRIFT = """
+UPDATE chezhi_perf_projection.quantities
+SET n=n+CASE WHEN ref='scale-1' THEN 1 ELSE -1 END
+WHERE ref IN ('scale-1','scale-2');
+UPDATE chezhi_perf_projection.status SET n=n+1
+WHERE (shard,kind,expiry)=(SELECT shard,kind,expiry FROM chezhi_perf_projection.status
+    WHERE n>0 ORDER BY shard,kind,expiry LIMIT 1);
+DO $fixture$ BEGIN
+    IF chezhi_perf_projection.matches_source() THEN
+        RAISE EXCEPTION 'projection drift was not detected';
+    END IF;
+END $fixture$;
 """
 
 
@@ -125,8 +139,9 @@ def main():
         SCALE, *order_checks("distributed", (1, 5, 20, 21, 40, 500, 999999)),
         BOUNDARIES, *overview_checks(),
         RUNTIME, *overview_checks(), "ROLLBACK;",
+        DRIFT, (HERE / "rebuild.sql").read_text(), *overview_checks(),
         CONCENTRATED, *order_checks("concentrated", (1, 5, 500, 501, 999999)),
-        "SELECT 'M12_PROJECTION_PARITY_PASS expiry=12 order_pages=14 restricted_runtime=pass';",
+        "SELECT 'M12_PROJECTION_PARITY_PASS expiry=18 order_pages=14 restricted_runtime=pass drift_rebuilt=pass';",
     ]
     subprocess.run(["psql", "-XqAt", "-w", "-v", "ON_ERROR_STOP=1"],
                    input="\n".join(statements).encode("utf-8"), check=True)

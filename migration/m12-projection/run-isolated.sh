@@ -14,3 +14,4 @@ export PGHOST="$scope"
 export PGDATABASE=chezhi_server_m12_projection
 createdb "$PGDATABASE"
 python3 /repo/migration/m12-projection/check_fixture.py
+python3 /repo/migration/m12-projection/check_compatibility.py

@@ -47,7 +47,8 @@ jobs:
             --mount "type=bind,source=$PWD,target=/repo,readonly" m10-fixture \
             -m unittest discover -s /repo/migration/termux/m10 -v
           docker run --rm --network none --entrypoint /bin/bash \
-            --mount "type=bind,source=$PWD,target=/repo,readonly" m10-fixture \
+            --mount "type=bind,source=$PWD,target=/repo,readonly" \
+            --mount "type=bind,source=$dest,target=/m10-fixture,readonly" m10-fixture \
             /repo/migration/m12-projection/run-isolated.sh
 
   regression-and-android:
