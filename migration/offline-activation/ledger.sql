@@ -1,6 +1,6 @@
--- Development fixture only: not part of the v9 automatic migrations.
--- Production installation, runtime grants, catalog/backup verification and
--- rollback must be reviewed before enabling any offline issuance route.
+-- V10: offline issuance ledger, installed atomically by db-init.
+-- Existing manually staged objects cause migration failure, not silent adoption.
+-- This migration does not enable production HTTP issuance.
 CREATE SCHEMA chezhi_offline_activation;
 REVOKE ALL ON SCHEMA chezhi_offline_activation FROM PUBLIC;
 CREATE TABLE chezhi_offline_activation.issuance (

@@ -33,6 +33,9 @@ var postgresCatalogV8 string
 //go:embed postgres_catalog_v9.json
 var postgresCatalogV9 string
 
+//go:embed postgres_catalog_v10.json
+var postgresCatalogV10 string
+
 func verifyPostgresCatalog(ctx context.Context, tx *sql.Tx) error {
 	var manifest string
 	if err := tx.QueryRowContext(ctx, postgresCatalogSQL).Scan(&manifest); err != nil {
@@ -57,6 +60,9 @@ func verifyPostgresCatalog(ctx context.Context, tx *sql.Tx) error {
 	var signingHistory map[string]string
 	if json.Unmarshal([]byte(postgresCatalogV9), &signingHistory) != nil { return errors.New("invalid V9 catalog manifest") }
 	for key, definition := range signingHistory { expected[key] = definition }
+	var offlineLedger map[string]string
+	if json.Unmarshal([]byte(postgresCatalogV10), &offlineLedger) != nil { return errors.New("invalid V10 catalog manifest") }
+	for key, definition := range offlineLedger { expected[key] = definition }
 	var mismatches []string
 	for key, definition := range expected {
 		if actual[key] != definition {
@@ -185,6 +191,10 @@ func verifyMigratorRole(ctx context.Context, tx *sql.Tx) error {
         WHERE n.nspname='public' AND t.typname='chezhi_instant' AND pg_has_role(current_user,t.typowner,'USAGE'))`).Scan(&ok); err != nil {
 		return errDatabase
 	}
+	if ok {
+		if err := tx.QueryRowContext(ctx, `SELECT pg_has_role(current_user,n.nspowner,'USAGE') AND pg_has_role(current_user,c.relowner,'USAGE')
+		FROM pg_namespace n JOIN pg_class c ON c.relnamespace=n.oid WHERE n.nspname='chezhi_offline_activation' AND c.relname='issuance'`).Scan(&ok); err != nil { return errDatabase }
+	}
 	if !ok {
 		return errors.New("PostgreSQL migration role lacks schema ownership or creation rights")
 	}
@@ -247,6 +257,14 @@ func verifyRuntimeRole(ctx context.Context, tx *sql.Tx) error {
             WHERE NOT has_sequence_privilege(s.name,'USAGE') OR has_sequence_privilege(s.name,'SELECT,UPDATE')
         )`).Scan(&privileges); err != nil {
 		return errDatabase
+	}
+	if privileges {
+		if err := tx.QueryRowContext(ctx, `SELECT has_schema_privilege(n.oid,'USAGE') AND NOT has_schema_privilege(n.oid,'CREATE,USAGE WITH GRANT OPTION')
+		AND NOT pg_has_role(current_user,n.nspowner,'USAGE') AND NOT pg_has_role(current_user,c.relowner,'USAGE')
+		AND has_table_privilege(c.oid,'SELECT') AND has_table_privilege(c.oid,'INSERT')
+		AND NOT has_table_privilege(c.oid,'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION')
+		AND NOT has_any_column_privilege(c.oid,'UPDATE,REFERENCES,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION')
+		FROM pg_namespace n JOIN pg_class c ON c.relnamespace=n.oid WHERE n.nspname='chezhi_offline_activation' AND c.relname='issuance'`).Scan(&privileges); err != nil { return errDatabase }
 	}
 	if !privileges {
 		return errors.New("PostgreSQL runtime privileges do not match the documented grants")

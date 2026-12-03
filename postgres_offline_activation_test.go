@@ -12,7 +12,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -36,9 +35,6 @@ func TestPostgresOfflineActivationTransaction(t *testing.T) {
 	policy, err := readSigningPolicy(ctx, s.pg.db)
 	if err != nil || policy == nil { t.Fatal("policy", err) }
 	signer := &serverSigner{policy:*policy, private:private}
-	ledger, err := os.ReadFile("migration/offline-activation/ledger.sql")
-	if err != nil { t.Fatal(err) }
-	pgExec(t, s, string(ledger))
 	peer, err := openPostgres(ctx, dsn)
 	if err != nil { t.Fatal(err) }
 	defer peer.db.Close()

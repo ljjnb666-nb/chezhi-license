@@ -203,10 +203,9 @@ def main():
 
         grants = (root / "migration/postgres_runtime_grants.sql").read_text(encoding="utf-8")
         # Stage the optional offline ledger in its own disposable database.
-        # This does not alter v9 catalog checks or enable the production route.
+        # db-init now installs the V10 ledger; HTTP production issuance remains disabled.
         cli(offline_stage, "db-init")
         ledger_dir = root / "migration/offline-activation"
-        sql(offline_stage, stdin=(ledger_dir / "ledger.sql").read_text(encoding="utf-8"))
         offline_grants = (ledger_dir / "runtime_grants.sql").read_text(encoding="utf-8")
         sql(offline_stage, stdin=offline_grants)
         sql(offline_stage, stdin=offline_grants)

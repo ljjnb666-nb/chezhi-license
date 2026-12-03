@@ -48,11 +48,6 @@ func TestPostgresWindowsDesktopOfflineLifecycle(t *testing.T) {
 	if err != nil || policy == nil {
 		t.Fatal("signing policy", err)
 	}
-	ledger, err := os.ReadFile("migration/offline-activation/ledger.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pgExec(t, store, string(ledger))
 	signer := &serverSigner{policy: *policy, private: private}
 	gateway := newAdminGateway(Web{store, "", "fixture-root", "fixture.invalid"})
 	if gateway.loadErr != nil {

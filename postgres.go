@@ -40,7 +40,10 @@ var postgresV8 string
 //go:embed postgres_v9.sql
 var postgresV9 string
 
-var postgresMigrations = []string{postgresV1, postgresV2, postgresV3, postgresV4, postgresV5, postgresV6, postgresV7, postgresV8, postgresV9}
+//go:embed migration/offline-activation/ledger.sql
+var postgresV10 string
+
+var postgresMigrations = []string{postgresV1, postgresV2, postgresV3, postgresV4, postgresV5, postgresV6, postgresV7, postgresV8, postgresV9, postgresV10}
 
 var errCommitUnknown = errors.New("database commit result unknown")
 

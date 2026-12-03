@@ -3,6 +3,7 @@ WITH app_tables AS (
     WHERE n.nspname='public' AND c.relname IN
         ('chezhi_schema','chezhi_config','chezhi_orders','chezhi_cards','chezhi_audit',
          'chezhi_plans','chezhi_members','chezhi_owner','chezhi_import','chezhi_sessions','chezhi_rate_limits','chezhi_deployment','chezhi_challenges','chezhi_secure_bindings','chezhi_signing_policy','chezhi_signing_history')
+    OR (n.nspname='chezhi_offline_activation' AND c.relname='issuance')
 ), manifest AS (
     SELECT 'table/' || t.relname AS key,
         jsonb_build_array(t.relkind, t.relpersistence, t.relrowsecurity)::text AS definition

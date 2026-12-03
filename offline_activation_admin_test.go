@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -53,9 +52,6 @@ func TestPostgresOfflineActivationAdminDownload(t *testing.T){
 	if err:=store.pg.setSigningPolicy(ctx,dbname,"none",hex.EncodeToString(pub));err!=nil{t.Fatal(err)}
 	policy,err:=readSigningPolicy(ctx,store.pg.db)
 	if err!=nil || policy==nil{t.Fatal("policy",err)}
-	ledger,err:=os.ReadFile("migration/offline-activation/ledger.sql")
-	if err!=nil{t.Fatal(err)}
-	pgExec(t,store,string(ledger))
 	keys,err:=store.issue(7,2,100,"test","offline-admin-fixture")
 	if err!=nil || len(keys)!=2{t.Fatal("cards",err)}
 	cardID:=license.HashKey(keys[0])[:24]
