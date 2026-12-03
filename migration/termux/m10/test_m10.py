@@ -244,6 +244,28 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(resumed.load()["state"], "complete")
         self.assertEqual((self.path / "program").read_text(), "10")
 
+    def test_interrupted_verified_rollback_finalizes_without_another_stop(self):
+        self.run_op("adopt")
+        self.device.failure = "accept"
+        write_event = self.engine.event
+
+        def fail_terminal_event(tx, state, *args, **fields):
+            if state == "rolled_back":
+                raise OSError(errno.ENOSPC, "fixture terminal write failure")
+            return write_event(tx, state, *args, **fields)
+
+        with patch.object(self.engine, "event", side_effect=fail_terminal_event):
+            with self.assertRaises(OSError):
+                self.run_op("upgrade")
+        self.assertEqual(self.engine.load()["state"], "rollback_verified")
+        self.assertEqual((self.path / "program").read_text(), "9")
+        resumed = Engine(self.path / "state", self.device, self.events.append)
+        with patch.object(self.device, "stop_for_swap") as stop:
+            self.assertEqual(resumed.run("resume", confirmed=True)["disposition"], "rolled_back")
+            stop.assert_not_called()
+        self.assertEqual(resumed.load()["state"], "rolled_back")
+        self.assertEqual(resumed.installed()["sequence"], 9)
+
     def test_rejected_health_rolls_back(self):
         self.run_op("adopt")
         self.device.failure = "accept"

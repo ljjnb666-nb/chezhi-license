@@ -178,10 +178,14 @@ class Engine:
             self.device.start_after_swap(target)
             self.device.accept_after_swap(target, tx["previous"], recovering=True)
             self.device.restore_boot(target)
-            self.record(tx["previous"])
         except (Hold, OSError, ValueError, RuntimeError) as e:
             self.event(tx, "manual", safe_code(e))
             raise
+        self.event(tx, "rollback_verified", reason)
+        return self.finish_rollback(tx, reason)
+
+    def finish_rollback(self, tx, reason):
+        self.record(tx["previous"])
         self.event(tx, "rolled_back", reason)
         return {"disposition": "rolled_back"}
 
@@ -195,6 +199,9 @@ class Engine:
                 self.device.validate_current(tx["candidate"])
                 self.event(tx, "complete", "resumed_committed_switch")
                 return tx["candidate"]
+            if tx["state"] == "rollback_verified":
+                self.device.validate_current(tx["previous"])
+                return self.finish_rollback(tx, "resumed_verified_rollback")
             return self.recover(tx, "interrupted_switch")
         if tx.get("install_intent"):
             try:

@@ -43,7 +43,7 @@ Cloudflare 操作优先识别既有资源。运行 `cloud-plan` 前由操作者�
 
 ## 本地 App 契约
 
-`chezhi.deploy.v1` 为按行输出的 JSON。每条进度包含固定 `operation`、事务 `id`、UTC `at`、`state`，可带固定 `code`。末条用 `result` 返回类型化结果。状态为 detecting、waiting_authorization、downloading、verifying、backup、installing、configuring、starting、accepting、complete、failed、rolling_back、rolled_back、manual。退出码 0 表示操作完成、2 表示执行失败或待条件、3 表示已回退。签名、并发和授权门禁不得以 UI 隐藏按钮替代。
+`chezhi.deploy.v1` 为按行输出的 JSON。每条进度包含固定 `operation`、事务 `id`、UTC `at`、`state`，可带固定 `code`。末条用 `result` 返回类型化结果。状态为 detecting、waiting_authorization、downloading、verifying、backup、installing、configuring、starting、accepting、complete、failed、rolling_back、rollback_verified、rolled_back、manual。rollback_verified 表示旧程序已通过核验且开机入口已恢复，继续恢复时只校验当前程序并补写安装记录和终态。退出码 0 表示操作完成、2 表示执行失败或待条件、3 表示已回退。签名、并发和授权门禁不得以 UI 隐藏按钮替代。
 
 本轮没有新增监听器。未来 Kotlin 客户端应走限定 Android 签名和 UID 的本地绑定服务，由调用方校验服务签名、服务端校验调用方签名，并将一次性用户批准绑定到操作枚举与版本号。只读状态与变更使用不同能力。避免为 App 提供 Shell 字符串、路径、URL、凭据或环境变量。初始化密码仍由本机交互入口处理，避免通过 UI 桥接传输记录。
 
