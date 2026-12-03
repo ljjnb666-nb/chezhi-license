@@ -353,7 +353,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(resumed.load()["state"], "rolled_back")
         self.assertEqual(resumed.installed()["sequence"], 9)
 
-    def test_swap_holds_management_lock_through_boot_restoration(self):
+    def test_swap_holds_one_management_lock_through_automatic_rollback(self):
         self.run_op("adopt")
         active_lock = self.path / "swap.lock"
         phases = ("stop_for_swap", "replace", "start_after_swap", "accept_after_swap", "restore_boot")
@@ -369,13 +369,36 @@ class EngineTests(unittest.TestCase):
             return check
 
         with ExitStack() as stack:
+            swap = stack.enter_context(patch.object(self.device, "swap_lock", wraps=self.device.swap_lock))
             for phase in phases:
                 stack.enter_context(patch.object(self.device, phase, side_effect=verify_locked(getattr(self.device, phase))))
             self.run_op("upgrade")
+            swap.assert_called_once_with()
+            swap.reset_mock()
             self.device.next = 11
             self.device.failure = "accept"
             self.assertEqual(self.run_op("upgrade")["disposition"], "rolled_back")
+            swap.assert_called_once_with()
         self.assertEqual(count, list(phases) + list(phases[:-1]) + list(phases))
+
+    def test_swap_intent_write_failure_never_stops_old_service(self):
+        self.run_op("adopt")
+        save = atomic
+
+        def fail_intent(path, data, *args, **kwargs):
+            if path == self.engine.path:
+                state = json.loads(data)
+                if state["state"] == "installing" and state.get("swap_intent"):
+                    raise OSError(errno.ENOSPC, "fixture write failure before swap")
+            return save(path, data, *args, **kwargs)
+
+        with patch("engine.atomic", side_effect=fail_intent), patch.object(self.device, "stop_for_swap") as stop:
+            with self.assertRaises(OSError):
+                self.run_op("upgrade")
+            stop.assert_not_called()
+        self.assertEqual(self.engine.load()["state"], "backup")
+        self.assertEqual(self.engine.installed()["sequence"], 9)
+        self.assertEqual(self.run_op("resume")["disposition"], "retry_with_new_transaction")
 
     def test_rejected_health_rolls_back(self):
         self.run_op("adopt")
