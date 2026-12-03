@@ -1,0 +1,75 @@
+# M12.2 Offline activation — draft, not enabled
+
+The first release should support manual file transfer instead of requiring
+the PC to have another internet connection. This work is independent of the
+Termux cold-start repair. No production route, DB migration, SDK export or
+desktop admission change is enabled by these protocol primitives.
+
+## Protocol v1
+
+The existing online V2 protocol remains unchanged (five-minute online
+credential). Offline bootstrap is a different signed purpose, not an
+online success and not a general offline license.
+
+The device generates a P-256 signed request with a random nonce, independently
+configured deployment/product and request timestamp. No card, password or
+private key is included. The request is valid for at most 24 hours against
+issuer time. Its binary wire format is the domain
+`CHEZHI/OFFLINE-REQUEST/V1\0`, deployment digest (32 bytes), product byte
+length and ASCII product, SEC1 public point (65 bytes), nonce (32 bytes),
+issued UTC seconds (8 bytes, big-endian), P1363 low-S signature (64 bytes).
+The signature is over SHA-256 of the transcript preceding it.
+
+The operator will import the request in the authenticated owner workflow
+and select the corresponding purchased card. The authoritative database must
+validate card eligibility and device proof, enforce a single-use request
+nonce transactionally, bind only to the approved device, and audit the
+issuance. Commit uncertainty must not return a provisional success.
+A retry policy must preserve the original binding and activation timestamp.
+The signing key is the existing independently provisioned licensing key;
+the domain is distinct from online credentials and release signing.
+
+The grant is the domain `CHEZHI/OFFLINE-BOOTSTRAP/V1\0`, same scope,
+license ID (12 bytes), device fingerprint, signing key ID and request
+nonce (32 bytes each), revision, issued time, grant expiry and actual card
+expiry (8 bytes each, big-endian), Ed25519 signature (64 bytes). Lifetime
+at most seven days and never beyond finite card expiry. The signed purpose
+is bootstrap only. A perpetual card is not a perpetual grant.
+
+The client must keep its pending nonce before export, require a match on
+import, verify trusted scope and public key, match its device fingerprint,
+and prove fresh possession of its existing device private key. Subsequent
+loads require the stored license identity, nonce and revision checkpoint.
+Zero expected license ID is allowed only during the first explicit import,
+never during replacement or subsequent loading.
+
+## Integration still required
+
+- Owner-only issuance transaction, nonce persistence and bounded cleanup;
+  CSRF, reauthentication, audit and conflict behavior. Never offer an API
+  that signs caller-provided grant claims directly.
+- Separate transport for authorized online refresh. Preserve exact V2
+  response parsing and old-client compatibility; do not silently add
+  fields to the existing exact-object response.
+- Native ABI extension, reviewed bounded buffers, CNG callback and DPAPI
+  storage. No authorization from a saved raw card or public key alone.
+- Desktop state machine: signed bootstrap permits only a time-bounded,
+  authorized connection attempt; once network becomes available, immediately
+  revalidate. Explicit denial or signature failure invalidates bootstrap;
+  transient outage does not refresh or extend it. Cleanup and official
+  client restoration must remain available.
+- Persisted denial/expiry/revision and clock checkpoints, crash and
+  multi-process behavior. DPAPI does not protect against restoring an
+  entire old user profile; local-admin rollback cannot be fully prevented
+  without a trusted external clock/state. Document residual risk.
+- An offline import does not supply a raw card. The desktop and service
+  must define a secure post-connect revalidation credential or explicitly
+  ask the user for the purchased card locally before connecting, protected
+  by the existing store; never put card secrets in the request file.
+- Test actual Windows offline startup, restart, authorized network
+  connection, immediate revalidation, denial, expiry, outage, rollback,
+  device copying, credential replacement and upgrade.
+
+Do not deploy or publish until integrated dual-repository CI, independent
+review and actual authorized device/network tests pass. QR self-service is
+out of scope for the initial manual file release. Zero new paid services.
