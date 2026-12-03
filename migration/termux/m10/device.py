@@ -375,10 +375,13 @@ class Device:
                 before, after = scope / "expected.sql", scope / "actual.sql"
                 self.command("pg_restore", "--data-only", "--no-owner", "--no-acl", "-f", before, dump, timeout=120)
                 self.command("pg_dump", *conn, "-d", "m10_verify", "--data-only", "--no-owner", "--no-acl", "-f", after, timeout=120)
-                expected = copies(read_file(before, MAX_ARCHIVE))
-                if len(expected) < 12 or expected != copies(read_file(after, MAX_ARCHIVE)):
+                expected = dump_contents(read_file(before, MAX_ARCHIVE))
+                actual = dump_contents(read_file(after, MAX_ARCHIVE))
+                required = {b"'public.chezhi_cards_position_seq'", b"'public.chezhi_audit_position_seq'"}
+                tables, sequences = expected
+                if len(tables) < 12 or expected != actual or not required.issubset(sequences):
                     raise Hold("isolated_restore_data_mismatch")
-                return len(expected)
+                return len(tables)
             finally:
                 if (pg / "postmaster.pid").exists():
                     self.command("pg_ctl", "-D", pg, "-m", "fast", "-w", "stop", timeout=45)
@@ -549,22 +552,29 @@ def process_start(pid):
     return f"{name}:{start}"
 
 
-def copies(data):
-    result, key = {}, None
+def dump_contents(data):
+    tables, sequences, table = {}, {}, None
     for line in data.split(b"\n"):
-        if key is None:
+        if table is None:
             match = re.fullmatch(rb"COPY public\.([a-z_0-9]+) \(.+\) FROM stdin;", line)
             if match:
-                key = match[1]
-                result[key] = []
+                table = match[1]
+                if table in tables:
+                    raise Hold("duplicate_copy_archive_table")
+                tables[table] = []
+            elif line.startswith(b"SELECT pg_catalog.setval("):
+                state = re.fullmatch(rb"SELECT pg_catalog\.setval\(('(?:[^']|'')+'), (-?[0-9]+), (true|false)\);", line)
+                if not state or state[1] in sequences:
+                    raise Hold("invalid_archive_sequence")
+                sequences[state[1]] = (int(state[2]), state[3] == b"true")
         elif line == rb"\.":
-            result[key].sort()
-            key = None
+            tables[table].sort()
+            table = None
         else:
-            result[key].append(line)
-    if key is not None:
+            tables[table].append(line)
+    if table is not None:
         raise Hold("incomplete_copy_archive")
-    return result
+    return tables, sequences
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

@@ -16,7 +16,7 @@ import zipfile
 
 from cloud import Cloud, HOSTS, SERVICES
 from deploy import fetch
-from device import Device, copies
+from device import Device, dump_contents
 from engine import Engine
 from monitor import normalize
 from protocol import BINARIES, Hold, atomic, lease, sha, verified_release
@@ -489,8 +489,16 @@ class MonitorTests(unittest.TestCase):
         with self.assertRaisesRegex(Hold, "unproven"):
             normalize(value, now)
 
-    def test_copy_archive_row_order(self):
-        self.assertEqual(copies(b"COPY public.example (x) FROM stdin;\nb\na\n\\.\n"), {b"example": [b"a", b"b"]})
+    def test_copy_archive_row_order_and_sequence_state(self):
+        table = b"COPY public.example (x) FROM stdin;\nb\na\n\\.\n"
+        seq = b"SELECT pg_catalog.setval('public.example_seq', 27, true);\n"
+        original = dump_contents(table + seq)
+        self.assertEqual(original, ({b"example": [b"a", b"b"]}, {b"'public.example_seq'": (27, True)}))
+        self.assertNotEqual(original, dump_contents(table + seq.replace(b"27", b"26")))
+        self.assertNotEqual(original, dump_contents(table + seq.replace(b"true", b"false")))
+        self.assertNotEqual(original, dump_contents(table))
+        with self.assertRaisesRegex(Hold, "invalid_archive_sequence"):
+            dump_contents(table + seq + seq)
 
 
 class FilesystemTests(unittest.TestCase):
