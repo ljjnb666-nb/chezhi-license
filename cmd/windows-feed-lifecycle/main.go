@@ -40,8 +40,12 @@ func readBounded(r io.Reader, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-func fetchCatalog(client *http.Client, channel string) ([]byte, error) {
-	req, err := http.NewRequest(http.MethodGet, catalogOrigin+"/"+channel+"/catalog-envelope.json", nil)
+func fetchCatalog(client *http.Client, schema, channel string) ([]byte, error) {
+	path := "/" + channel + "/catalog-envelope.json"
+	if schema == updatefeed.SelfSignedSchema {
+		path = "/self-signed" + path
+	}
+	req, err := http.NewRequest(http.MethodGet, catalogOrigin+path, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -71,6 +75,8 @@ func run(args []string, out io.Writer, client *http.Client, now time.Time) (int,
 	flags := flag.NewFlagSet(mode, flag.ContinueOnError)
 	channel := flags.String("channel", "", "stable or internal")
 	keyFile := flags.String("keys", "", "independently pinned hex Ed25519 public keys")
+	setupKeyFile := flags.String("setup-keys", "", "independent Ed25519 Setup public keys for self-signed package probing")
+	selfSigned := flags.Bool("self-signed", false, "select the independent Ed25519 Setup scope")
 	envelope := flags.String("envelope", "", "signed catalog file; watch defaults to the fixed HTTPS distribution site")
 	digest := flags.String("digest", "", "expected deployed catalog SHA256")
 	var probePackage bool
@@ -101,9 +107,16 @@ func run(args []string, out io.Writer, client *http.Client, now time.Time) (int,
 	if err != nil {
 		return 1, err
 	}
+	schema := updatefeed.Schema
+	if *selfSigned {
+		schema = updatefeed.SelfSignedSchema
+	}
+	if *setupKeyFile != "" && (!*selfSigned || !probePackage) {
+		return 1, errors.New("Setup key input is limited to self-signed package probing")
+	}
 	var body []byte
 	if *envelope == "" {
-		body, err = fetchCatalog(client, *channel)
+		body, err = fetchCatalog(client, schema, *channel)
 	} else {
 		body, err = readFile(*envelope, envelopeLimit)
 	}
@@ -112,7 +125,7 @@ func run(args []string, out io.Writer, client *http.Client, now time.Time) (int,
 	}
 	encoder := json.NewEncoder(out)
 	if mode == "plan-renewal" {
-		next, err := updatefeed.PlanRenewal(body, keys, *channel, *digest, now, duration)
+		next, err := updatefeed.PlanRenewalForSchema(body, keys, schema, *channel, *digest, now, duration)
 		if err != nil {
 			return 1, err
 		}
@@ -121,14 +134,27 @@ func run(args []string, out io.Writer, client *http.Client, now time.Time) (int,
 		}
 		return 0, nil
 	}
-	state, err := updatefeed.WatchCatalog(body, keys, *channel, floor, *digest, now, duration)
+	state, err := updatefeed.WatchCatalogForSchema(body, keys, schema, *channel, floor, *digest, now, duration)
 	if err != nil {
 		return 1, err
 	}
 	if probePackage {
-		release, err := updatefeed.ProbeRelease(body, keys, *channel, floor, *digest, now)
+		release, err := updatefeed.ProbeReleaseForSchema(body, keys, schema, *channel, floor, *digest, now)
 		if err != nil {
 			return 1, err
+		}
+		if *selfSigned {
+			data, err := readFile(*setupKeyFile, 1024)
+			if err != nil {
+				return 1, err
+			}
+			setupKeys, err := updatefeed.ParsePublicKeys(data)
+			if err != nil {
+				return 1, err
+			}
+			if err := updatefeed.VerifyPackageClaim(*channel, release, setupKeys); err != nil {
+				return 1, err
+			}
 		}
 		probeClient := *client
 		probeClient.Timeout = 5 * time.Minute

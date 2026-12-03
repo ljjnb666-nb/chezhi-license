@@ -124,8 +124,8 @@ func appendReleaseDraft(root, channel string, draft releaseDraft) error {
 
 func reviewReleaseDraft(root, channel string, draft *releaseDraft, expected string, withdrawal bool, now time.Time) error {
 	raw, sig := managedReleaseFiles(root, channel)
-	keys, _ := updatefeed.ParsePublicKeys(readReleaseFile(root, "catalog-public-key.hex", 1024))
-	catalog, checkpoint, err := updatefeed.Accept(raw, sig, keys, channel, updatefeed.Checkpoint{}, now)
+	trust := loadReleaseCatalogTrust(root)
+	catalog, checkpoint, err := trust.accept(raw, sig, channel, now)
 	if err != nil || withdrawal != (catalog.Release == nil) || checkpoint.CatalogSHA256 != expected || draft.Revision == 0 {
 		return errDraftManifest
 	}
@@ -147,9 +147,11 @@ func reviewReleaseDraft(root, channel string, draft *releaseDraft, expected stri
 	}
 	defer clear(reviewKey)
 	reviewPublicKey := reviewKey.Public().(ed25519.PublicKey)
-	for _, key := range keys {
-		if subtle.ConstantTimeCompare(reviewPublicKey, key) == 1 {
-			return errReviewConfig
+	for _, keyring := range [][]ed25519.PublicKey{trust.keys, trust.packages} {
+		for _, key := range keyring {
+			if subtle.ConstantTimeCompare(reviewPublicKey, key) == 1 {
+				return errReviewConfig
+			}
 		}
 	}
 	expires := now.Add(24 * time.Hour)
@@ -175,6 +177,10 @@ func (g *adminGateway) handleReleaseDraft(rw http.ResponseWriter, r *http.Reques
 	}
 	if r.Method != http.MethodPost || r.URL.Path != "/" || r.URL.RawQuery != "view=client-releases" {
 		http.Error(rw, "请求方式无效", http.StatusMethodNotAllowed)
+		return
+	}
+	if root == "" {
+		http.Error(rw, "发布配置不可用", http.StatusServiceUnavailable)
 		return
 	}
 	r.Body = http.MaxBytesReader(rw, r.Body, 32768)

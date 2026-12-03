@@ -33,6 +33,12 @@ type fixtureObject struct {
 }
 
 func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
+	for _, schema := range []string{updatefeed.Schema, updatefeed.SelfSignedSchema} {
+		t.Run(schema, func(t *testing.T) { testReviewedReleaseAndWithdrawal(t, schema) })
+	}
+}
+
+func testReviewedReleaseAndWithdrawal(t *testing.T, schema string) {
 	var mu sync.Mutex
 	objects := map[string]fixtureObject{}
 	errorResponse := func(w http.ResponseWriter, status int, code string) {
@@ -41,7 +47,11 @@ func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
 		_, _ = fmt.Fprintf(w, "<Error><Code>%s</Code></Error>", code)
 	}
 	var calls int
-	const catalogPath = "/isolated-releases/catalogs/internal.json"
+	catalogKey := "catalogs/internal.json"
+	if schema == updatefeed.SelfSignedSchema {
+		catalogKey = "self-signed/" + catalogKey
+	}
+	catalogPath := "/isolated-releases/" + catalogKey
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=isolated-fixture/") {
 			errorResponse(w, 403, "AccessDenied")
@@ -115,14 +125,26 @@ func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
 	audience := strings.Repeat("a", 32) + "/isolated-releases"
 	setup := []byte("only an isolated signed-catalog fixture payload")
 	setupHash := sha256.Sum256(setup)
+	setupKey, setupSigner, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	makeRequest := func(version string, sequence uint64, previous string, withdraw bool) (updatefeed.PublishRequest, string) {
 		t.Helper()
-		catalog := updatefeed.Catalog{Schema: updatefeed.Schema, Channel: "internal", Sequence: sequence, Issued: now,
+		catalog := updatefeed.Catalog{Schema: schema, Channel: "internal", Sequence: sequence, Issued: now,
 			Expires: now.Add(time.Hour)}
 		var payload io.ReadSeeker
 		if !withdraw {
 			catalog.Release = &updatefeed.Release{Version: version, Commit: strings.Repeat("c", 40), Policy: "normal", Bytes: int64(len(setup)),
 				PackageSHA256: hex.EncodeToString(setupHash[:]), PublisherSHA256: strings.Repeat("b", 64)}
+			if schema == updatefeed.SelfSignedSchema {
+				catalog.Release.PublisherSHA256 = ""
+				signature, err := updatefeed.SignPackageClaim("internal", *catalog.Release, setupSigner)
+				if err != nil {
+					t.Fatal(err)
+				}
+				catalog.Release.PackageSignature = signature
+			}
 			payload = bytes.NewReader(setup)
 		}
 		raw, err := json.Marshal(catalog)
@@ -140,14 +162,19 @@ func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return updatefeed.PublishRequest{Channel: "internal", Audience: audience, Approval: proof, ReviewKey: reviewPub, Previous: previous,
+		request := updatefeed.PublishRequest{Schema: schema, Channel: "internal", Audience: audience, Approval: proof, ReviewKey: reviewPub, Previous: previous,
 			Floor: 20, Initialize: previous == "", Withdraw: withdraw, Envelope: envelope, Setup: payload,
 			VerifySetupPublisher: func(pin string) error {
 				if pin != strings.Repeat("b", 64) {
 					return errors.New("unexpected fixture publisher")
 				}
 				return nil
-			}}, digest
+			}}
+		if schema == updatefeed.SelfSignedSchema {
+			request.VerifySetupPublisher = nil
+			request.PackageKeys = []ed25519.PublicKey{setupKey}
+		}
+		return request, digest
 	}
 	activeKeys := []ed25519.PublicKey{releasePub}
 	publish := func(req updatefeed.PublishRequest) (updatefeed.PublishResult, error) {
@@ -168,6 +195,17 @@ func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
 	bad.Approval = nil
 	if _, err := publish(bad); err == nil {
 		t.Fatal("unsigned approval accepted")
+	}
+	if schema == updatefeed.SelfSignedSchema {
+		bad = first
+		bad.PackageKeys = []ed25519.PublicKey{releasePub}
+		if _, err := publish(bad); err == nil {
+			t.Fatal("catalog key accepted as Setup key")
+		}
+		bad.PackageKeys = []ed25519.PublicKey{reviewPub}
+		if _, err := publish(bad); err == nil {
+			t.Fatal("review key accepted as Setup key")
+		}
 	}
 	mu.Lock()
 	before := calls
@@ -199,7 +237,7 @@ func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
 	if !((one == nil && errors.Is(two, updatefeed.ErrConcurrentPublish)) || (two == nil && errors.Is(one, updatefeed.ErrConcurrentPublish))) {
 		t.Fatalf("concurrent publication outcomes: %v, %v", one, two)
 	}
-	current, err := store.Get(context.Background(), "catalogs/internal.json")
+	current, err := store.Get(context.Background(), catalogKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +256,7 @@ func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
 		t.Fatalf("withdrawal: %+v %v", result, err)
 	}
 	now = now.Add(2 * time.Hour)
-	planned, err := updatefeed.PlanRenewal(remove.Envelope, []ed25519.PublicKey{releasePub}, "internal", withdrawDigest, now, time.Hour)
+	planned, err := updatefeed.PlanRenewalForSchema(remove.Envelope, []ed25519.PublicKey{releasePub}, schema, "internal", withdrawDigest, now, time.Hour)
 	if err != nil || planned.Sequence != 23 || planned.Release != nil {
 		t.Fatalf("expired withdrawal renewal: %+v %v", planned, err)
 	}
@@ -288,6 +326,10 @@ func TestReviewedReleaseAndWithdrawalThroughS3Conditions(t *testing.T) {
 	}
 	grant := updatefeed.RecoveryGrant{Schema: updatefeed.RecoverySchema, Channel: "internal", Epoch: 2, Floor: 20,
 		CatalogKeys: []string{hex.EncodeToString(resumedKey)}}
+	if schema == updatefeed.SelfSignedSchema {
+		grant.Schema = updatefeed.SelfSignedRecoverySchema
+		grant.PackageKeys = []string{hex.EncodeToString(setupKey)}
+	}
 	rawGrant, err := json.Marshal(grant)
 	if err != nil {
 		t.Fatal(err)

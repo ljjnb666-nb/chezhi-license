@@ -43,6 +43,8 @@ type PutOptions struct {
 
 type PublishRequest struct {
 	Recovery             *PublicationRecovery
+	Schema               string // Empty selects the original Authenticode scope.
+	PackageKeys          []ed25519.PublicKey
 	Channel              string
 	Audience             string
 	Approval             []byte
@@ -72,7 +74,7 @@ type envelopeWire struct {
 	Signature []byte `json:"signature"`
 }
 
-func authenticateEnvelope(body []byte, keys []ed25519.PublicKey, channel string, now time.Time, historical bool) (Catalog, Checkpoint, error) {
+func authenticateEnvelopeForSchema(body []byte, keys []ed25519.PublicKey, schema, channel string, now time.Time, historical bool) (Catalog, Checkpoint, error) {
 	var x envelopeWire
 	if len(body) < 1 || len(body) > maxEnvelopeSize || json.Unmarshal(body, &x) != nil {
 		return Catalog{}, Checkpoint{}, errors.New("invalid release envelope")
@@ -86,7 +88,7 @@ func authenticateEnvelope(body []byte, keys []ed25519.PublicKey, channel string,
 		// after clients stop accepting its expired validity window.
 		now = stamp.Issued
 	}
-	return Accept(x.Catalog, x.Signature, keys, channel, Checkpoint{}, now)
+	return AcceptForSchema(x.Catalog, x.Signature, keys, schema, channel, Checkpoint{}, now)
 }
 
 func readPublication(ctx context.Context, store PublicationStore, key string) ([]byte, Object, error) {
@@ -109,10 +111,39 @@ var strongETag = regexp.MustCompile(`^"[a-zA-Z0-9_-]{1,128}"$`)
 func Publish(ctx context.Context, store PublicationStore, keys []ed25519.PublicKey, req PublishRequest, clock func() time.Time) (PublishResult, error) {
 	var result PublishResult
 	now := clock()
+	if req.Schema == "" {
+		req.Schema = Schema
+	}
+	catalogPrefix := "catalogs/"
+	switch req.Schema {
+	case Schema:
+		if len(req.PackageKeys) != 0 || (!req.Withdraw && req.VerifySetupPublisher == nil) {
+			return result, errors.New("explicit Authenticode publisher verification required")
+		}
+	case SelfSignedSchema:
+		if req.VerifySetupPublisher != nil || len(req.PackageKeys) == 0 || len(req.PackageKeys) > 2 {
+			return result, errors.New("independent Ed25519 Setup trust required")
+		}
+		for i, key := range req.PackageKeys {
+			if len(key) != ed25519.PublicKeySize || bytes.Equal(key, req.ReviewKey) ||
+				(i > 0 && bytes.Equal(key, req.PackageKeys[i-1])) {
+				return result, errors.New("invalid Ed25519 Setup key scope")
+			}
+			for _, keyring := range [][]ed25519.PublicKey{keys, req.PreviousKeys} {
+				for _, catalogKey := range keyring {
+					if bytes.Equal(key, catalogKey) {
+						return result, errors.New("Setup signing and catalog keys must be different")
+					}
+				}
+			}
+		}
+		catalogPrefix = "self-signed/catalogs/"
+	default:
+		return result, errors.New("invalid publication trust scope")
+	}
 	if (req.Channel != "stable" && req.Channel != "internal") || req.Floor == 0 ||
 		(req.Initialize && (req.Previous != "" || len(req.PreviousKeys) != 0 || req.Recovery != nil)) || (!req.Initialize && !shaRE.MatchString(req.Previous)) ||
-		(req.Initialize && req.Withdraw) || (req.Withdraw == (req.Setup != nil)) ||
-		(!req.Withdraw && req.VerifySetupPublisher == nil) {
+		(req.Initialize && req.Withdraw) || (req.Withdraw == (req.Setup != nil)) {
 		return result, errors.New("explicit publication scope, floor and reviewed digests required")
 	}
 	for _, keyring := range [][]ed25519.PublicKey{keys, req.PreviousKeys} {
@@ -130,7 +161,7 @@ func Publish(ctx context.Context, store PublicationStore, keys []ed25519.PublicK
 	if err != nil {
 		return result, err
 	}
-	catalog, selected, err := authenticateEnvelope(req.Envelope, keys, req.Channel, now, false)
+	catalog, selected, err := authenticateEnvelopeForSchema(req.Envelope, keys, req.Schema, req.Channel, now, false)
 	if err != nil {
 		return result, err
 	}
@@ -140,12 +171,17 @@ func Publish(ctx context.Context, store PublicationStore, keys []ed25519.PublicK
 		return result, errors.New("publication differs from reviewed scope")
 	}
 	if catalog.Release != nil {
-		if err := req.VerifySetupPublisher(catalog.Release.PublisherSHA256); err != nil {
+		if req.Schema == SelfSignedSchema {
+			err = VerifyPackageClaim(req.Channel, *catalog.Release, req.PackageKeys)
+		} else {
+			err = req.VerifySetupPublisher(catalog.Release.PublisherSHA256)
+		}
+		if err != nil {
 			return result, err
 		}
 	}
 	result = PublishResult{req.Channel, selected.Sequence, selected.CatalogSHA256, req.Withdraw, approval.Revision}
-	catalogKey := "catalogs/" + req.Channel + ".json"
+	catalogKey := catalogPrefix + req.Channel + ".json"
 	active, object, err := readPublication(ctx, store, catalogKey)
 	alreadyPublished := false
 	switch {
@@ -158,10 +194,10 @@ func Publish(ctx context.Context, store PublicationStore, keys []ed25519.PublicK
 		if trustErr != nil {
 			return PublishResult{}, trustErr
 		}
-		old, previous, err := authenticateEnvelope(active, keys, req.Channel, now, true)
+		old, previous, err := authenticateEnvelopeForSchema(active, keys, req.Schema, req.Channel, now, true)
 		currentSignedByActiveKey := err == nil
 		if err != nil && len(req.PreviousKeys) > 0 {
-			old, previous, err = authenticateEnvelope(active, req.PreviousKeys, req.Channel, now, true)
+			old, previous, err = authenticateEnvelopeForSchema(active, req.PreviousKeys, req.Schema, req.Channel, now, true)
 			if err == nil && previous.CatalogSHA256 != req.Previous {
 				return PublishResult{}, ErrConcurrentPublish
 			}
@@ -222,7 +258,7 @@ func Publish(ctx context.Context, store PublicationStore, keys []ed25519.PublicK
 		// A lost reply can follow a successful commit. Reconcile against
 		// actual signed contents; never retry with a new precondition here.
 		current, object, readErr := readPublication(ctx, store, catalogKey)
-		_, installed, verifyErr := authenticateEnvelope(current, keys, req.Channel, now, true)
+		_, installed, verifyErr := authenticateEnvelopeForSchema(current, keys, req.Schema, req.Channel, now, true)
 		trust, trustErr := readPublicationTrust(object.Metadata)
 		if readErr != nil || verifyErr != nil || installed != selected || trustErr != nil || trust != requestedTrust {
 			return PublishResult{}, err

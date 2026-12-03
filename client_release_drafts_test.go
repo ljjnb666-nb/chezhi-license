@@ -59,7 +59,17 @@ func TestClientReleaseDraftSaveReviewAndConflict(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Termux draft storage uses POSIX permission bits")
 	}
+	for _, schema := range []string{updatefeed.Schema, updatefeed.SelfSignedSchema} {
+		t.Run(schema, func(t *testing.T) { testClientReleaseDraftSaveReviewAndConflict(t, schema) })
+	}
+}
+
+func testClientReleaseDraftSaveReviewAndConflict(t *testing.T, schema string) {
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CHEZHI_WINDOWS_UPDATE_SCOPE", "")
+	if schema == updatefeed.SelfSignedSchema {
+		t.Setenv("CHEZHI_WINDOWS_UPDATE_SCOPE", schema)
+	}
 	root := clientReleaseRoot()
 	if err := os.Mkdir(root, 0700); err != nil {
 		t.Fatal(err)
@@ -95,9 +105,23 @@ func TestClientReleaseDraftSaveReviewAndConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	catalog := updatefeed.Catalog{Schema: updatefeed.Schema, Channel: "internal", Sequence: 17, Issued: now, Expires: now.Add(time.Hour),
+	catalog := updatefeed.Catalog{Schema: schema, Channel: "internal", Sequence: 17, Issued: now, Expires: now.Add(time.Hour),
 		Release: &updatefeed.Release{Version: draft.Version, Commit: draft.Commit, Notes: draft.Notes, Policy: draft.Policy,
 			RolloutPercent: draft.RolloutPercent, Bytes: 12, PackageSHA256: strings.Repeat("c", 64), PublisherSHA256: strings.Repeat("d", 64)}}
+	if schema == updatefeed.SelfSignedSchema {
+		setupPublic, setupKey, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		catalog.Release.PublisherSHA256 = ""
+		catalog.Release.PackageSignature, err = updatefeed.SignPackageClaim("internal", *catalog.Release, setupKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "setup-public-key.hex"), []byte(hex.EncodeToString(setupPublic)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	raw, err := json.Marshal(catalog)
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +150,7 @@ func TestClientReleaseDraftSaveReviewAndConflict(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, pinned, err := updatefeed.Accept(raw, sig, []ed25519.PublicKey{pub}, "internal", updatefeed.Checkpoint{}, now)
+	_, pinned, err := updatefeed.AcceptForSchema(raw, sig, []ed25519.PublicKey{pub}, schema, "internal", updatefeed.Checkpoint{}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +193,7 @@ func TestClientReleaseDraftSaveReviewAndConflict(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "internal.envelope.json"), envelope, 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, pinned, err = updatefeed.Accept(raw, sig, []ed25519.PublicKey{nextPub}, "internal", updatefeed.Checkpoint{}, now)
+	_, pinned, err = updatefeed.AcceptForSchema(raw, sig, []ed25519.PublicKey{nextPub}, schema, "internal", updatefeed.Checkpoint{}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,10 +19,18 @@ import (
 
 func run(args []string) error {
 	if len(args) > 0 && args[0] == "recovery" {
-		return signRecovery(args[1:])
+		return signRecovery(args[1:], updatefeed.Schema)
 	}
-	if len(args) < 3 || len(args) > 4 {
-		return errors.New("usage: windows-feed-sign catalog.json dedicated-pkcs8.pem new-output-directory [verified-Setup.exe]")
+	if len(args) > 0 && args[0] == "recovery-self-signed" {
+		return signRecovery(args[1:], updatefeed.SelfSignedSchema)
+	}
+	schema, releaseArgs := updatefeed.Schema, 4
+	if len(args) > 0 && args[0] == "self-signed" {
+		schema, releaseArgs = updatefeed.SelfSignedSchema, 5
+		args = args[1:]
+	}
+	if len(args) != 3 && len(args) != releaseArgs {
+		return errors.New("usage: windows-feed-sign [self-signed] catalog.json catalog-key.pem new-output-directory [verified-Setup.exe [setup-key.pem]]")
 	}
 	private, err := readSigningKey(args[1])
 	if err != nil {
@@ -50,16 +58,33 @@ func run(args []string) error {
 	if err := dec.Decode(new(any)); err != io.EOF {
 		return errors.New("extra input after catalog")
 	}
+	if catalog.Schema != schema {
+		return errors.New("catalog schema does not match the signing command")
+	}
 	if catalog.Release == nil {
 		if len(args) != 3 {
 			return errors.New("withdrawal catalogs cannot include an installer")
 		}
 	} else {
-		if len(args) != 4 {
+		if len(args) != releaseArgs {
 			return errors.New("a release catalog requires the exact verified Setup")
 		}
 		if err := verifySetup(args[3], *catalog.Release); err != nil {
 			return err
+		}
+		if schema == updatefeed.SelfSignedSchema {
+			setupKey, err := readSigningKey(args[4])
+			if err != nil {
+				return err
+			}
+			defer clear(setupKey)
+			if bytes.Equal(private.Public().(ed25519.PublicKey), setupKey.Public().(ed25519.PublicKey)) {
+				return errors.New("catalog and Setup must use separate signing keys")
+			}
+			catalog.Release.PackageSignature, err = updatefeed.SignPackageClaim(catalog.Channel, *catalog.Release, setupKey)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	data, err := json.Marshal(catalog)
@@ -67,7 +92,7 @@ func run(args []string) error {
 		return err
 	}
 	sig := ed25519.Sign(private, data)
-	if _, _, err := updatefeed.Accept(data, sig, []ed25519.PublicKey{private.Public().(ed25519.PublicKey)}, catalog.Channel, updatefeed.Checkpoint{}, time.Now()); err != nil {
+	if _, _, err := updatefeed.AcceptForSchema(data, sig, []ed25519.PublicKey{private.Public().(ed25519.PublicKey)}, schema, catalog.Channel, updatefeed.Checkpoint{}, time.Now()); err != nil {
 		return err
 	}
 	if err := os.Mkdir(args[2], 0700); err != nil {

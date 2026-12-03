@@ -42,3 +42,18 @@ test("invalid mirror configuration keeps the primary routes closed", async () =>
         assert.equal(response.headers.get("cache-control"), "no-store");
     }
 });
+
+test("the self-signed catalog and the commercial catalog use disjoint keys", async () => {
+    const reads = [];
+    const bucket = { get: async key => {
+        reads.push(key);
+        return { size: 3, body: "one" };
+    } };
+    const path = "/self-signed/internal/catalog-envelope.json";
+    assert.equal((await serve(request(path), bucket)).status, 200);
+    assert.equal((await serve(request("/internal/catalog-envelope.json"), bucket)).status, 200);
+    assert.deepEqual(reads, ["self-signed/catalogs/internal.json", "catalogs/internal.json"]);
+    assert.equal((await serve(request("/self-signed/staging/catalog-envelope.json"), bucket)).status, 404);
+    assert.equal((await serve(new Request("https://mirror.082515.online" + path), bucket, "mirror.082515.online")).status, 404);
+    assert.equal(reads.length, 2);
+});

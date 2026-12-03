@@ -1,16 +1,21 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"chezhi.local/licenseprototype/updatefeed"
 )
+
+const selfSignedReleaseDir = ".chezhi-client-updates-self-signed"
 
 type clientReleaseView struct {
 	Channel  string
@@ -28,9 +33,46 @@ type clientReleaseView struct {
 
 func clientReleaseRoot() string {
 	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
-		return filepath.Join(home, ".chezhi-client-updates")
+		switch os.Getenv("CHEZHI_WINDOWS_UPDATE_SCOPE") {
+		case "":
+			return filepath.Join(home, ".chezhi-client-updates")
+		case updatefeed.SelfSignedSchema:
+			return filepath.Join(home, selfSignedReleaseDir)
+		}
 	}
 	return ""
+}
+
+type releaseCatalogTrust struct {
+	schema         string
+	keys, packages []ed25519.PublicKey
+}
+
+func loadReleaseCatalogTrust(root string) releaseCatalogTrust {
+	keys, _ := updatefeed.ParsePublicKeys(readReleaseFile(root, "catalog-public-key.hex", 1024))
+	trust := releaseCatalogTrust{schema: updatefeed.Schema, keys: keys}
+	if filepath.Base(root) == selfSignedReleaseDir {
+		trust.schema = updatefeed.SelfSignedSchema
+		trust.packages, _ = updatefeed.ParsePublicKeys(readReleaseFile(root, "setup-public-key.hex", 1024))
+		for _, key := range trust.packages {
+			if slices.ContainsFunc(keys, func(catalog ed25519.PublicKey) bool { return bytes.Equal(catalog, key) }) {
+				trust.packages = nil
+				break
+			}
+		}
+	}
+	return trust
+}
+
+func (trust releaseCatalogTrust) accept(raw, sig []byte, channel string, now time.Time) (updatefeed.Catalog, updatefeed.Checkpoint, error) {
+	if trust.schema == updatefeed.SelfSignedSchema && len(trust.packages) == 0 {
+		return updatefeed.Catalog{}, updatefeed.Checkpoint{}, errors.New("independent Setup keys are missing")
+	}
+	catalog, checkpoint, err := updatefeed.AcceptForSchema(raw, sig, trust.keys, trust.schema, channel, updatefeed.Checkpoint{}, now)
+	if err == nil && trust.schema == updatefeed.SelfSignedSchema && catalog.Release != nil {
+		err = updatefeed.VerifyPackageClaim(channel, *catalog.Release, trust.packages)
+	}
+	return catalog, checkpoint, err
 }
 
 func (w Web) serveClientReleases(rw http.ResponseWriter, r *http.Request, who Principal, authenticated bool) {
@@ -59,10 +101,10 @@ func (w Web) serveClientReleases(rw http.ResponseWriter, r *http.Request, who Pr
 
 func clientReleaseEntries(root string, now time.Time) []clientReleaseView {
 	var result []clientReleaseView
-	keys, _ := updatefeed.ParsePublicKeys(readReleaseFile(root, "catalog-public-key.hex", 1024))
+	trust := loadReleaseCatalogTrust(root)
 	for _, channel := range []string{"stable", "internal"} {
 		raw, sig := managedReleaseFiles(root, channel)
-		row := managedReleaseView(channel, keys, raw, sig, now)
+		row := managedReleaseWithTrust(channel, trust, raw, sig, now)
 		row.Outcomes = readReleaseOutcomes(root, channel, now)
 		row.History = readClientReleaseHistory(root, channel, now)
 		if draft, err := readReleaseDraft(root, channel); err == nil {
@@ -90,8 +132,12 @@ func managedReleaseFiles(root, channel string) ([]byte, []byte) {
 }
 
 func managedReleaseView(channel string, keys []ed25519.PublicKey, raw, sig []byte, now time.Time) clientReleaseView {
+	return managedReleaseWithTrust(channel, releaseCatalogTrust{schema: updatefeed.Schema, keys: keys}, raw, sig, now)
+}
+
+func managedReleaseWithTrust(channel string, trust releaseCatalogTrust, raw, sig []byte, now time.Time) clientReleaseView {
 	row := clientReleaseView{Channel: channel, State: "无有效签名清单"}
-	catalog, checkpoint, err := updatefeed.Accept(raw, sig, keys, channel, updatefeed.Checkpoint{}, now)
+	catalog, checkpoint, err := trust.accept(raw, sig, channel, now)
 	if err != nil {
 		// Expired input may only be attributed to the owner after validating
 		// the entire signed catalog at a time when it was in effect.
@@ -99,7 +145,7 @@ func managedReleaseView(channel string, keys []ed25519.PublicKey, raw, sig []byt
 		if len(raw) > updatefeed.MaxFeed || json.Unmarshal(raw, &observed) != nil || now.Before(observed.Expires) {
 			return row
 		}
-		catalog, checkpoint, err = updatefeed.Accept(raw, sig, keys, channel, updatefeed.Checkpoint{}, observed.Issued)
+		catalog, checkpoint, err = trust.accept(raw, sig, channel, observed.Issued)
 		if err != nil {
 			return row
 		}
