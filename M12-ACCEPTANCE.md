@@ -53,6 +53,22 @@
 - 提交 9fd3016e4cab6a4d08e837a7f67e881f43859a90 的[主 CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/46932092853) 12/13，概览容量不达标。[R2 CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/46932102651) 2/2 通过。[客户端 CI](https://github.com/ljjnb666-nb/campus-network-auth/actions/runs/46932097472) 在 112c908182faf34e5d6e98743cda4bbd4040ecdb 上 5/5 通过。
 - 同一服务端提交在 PostgreSQL 18.7 隔离实例中复验通过 4/4：发布草稿要求所有者、CSRF、合法 Origin 及当前密码，保存和审批冲突处理，已撤销会话禁止继续写入，管理员恢复及原授权流程回归。首次复验缺少测试所需的权限 SQL 文件，挂载只读迁移目录后完成。
 
+### 服务端候选的证据范围
+
+下表 CI 均对应服务端代码提交 05b05cfe7aa8fad952c9bf52f80b19971a63db9d。实机项目保留原审批要求。
+
+| 审计项目 | 当前隔离或 CI 证据 | 实机及独立验收 |
+| --- | --- | --- |
+| 卡密、订单、续期、吊销与设备绑定 | [主 CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/46935661634) 13/13，覆盖 PostgreSQL 与 HTTP、双进程并发、V2 网关隔离。 | 商业闭环、正式候选设备与生产路径待验收。 |
+| 授权签名、管理员权限与密码恢复 | 主 CI 及上述 PostgreSQL 18.7 专项复验。 | 生产密钥管理、角色操作和恢复预案待独立核对。 |
+| 数据库事务、备份与恢复 | 主 CI 的 PostgreSQL 持久化和 Termux 18 兼容性，以及 M10 的隔离恢复。 | 实际生产归档的保护、独立恢复与数据保留待验收。 |
+| Tunnel、Access、网关和公网隔离 | [R2 CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/46935661642) 2/2，含真实 runit 隔离恢复与外部探针。公网入口策略以现场证据为准。 | 目标设备冷启动、断网恢复和两个实际域名的安全策略待验收。 |
+| M9 面板 | [M9 CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/46935661638) 3/3，含浏览器、采集、外部数据、安全和构建。 | 保留网页监控与告警，PWA 属于范围调整。 |
+| M10 部署引擎 | [M10 CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/46935661679) 3/3，含状态机、可信输入、本地部署回放、Android 构建。 | 荣耀手机无损接管和生产升级回滚待批准后验收。 |
+| M10-B 发布审批、回滚、密钥恢复 | 服务端发布权限和撤销会话复验。客户端签名安装、归档回放、更新协议按客户端审计记录独立跟踪。 | 正式签名自动安装暂停启用，初期未签名候选保留正常 Windows 安全策略实测门禁。 |
+| 容量、资源及恢复 | [严格 CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/46934022136) 13/13，概览两组 P95 为 450.8 ms 和 468.5 ms。受限 CPU 超标仍列入 P1。 | 手机资源采样、针对性故障与实际峰值容量待验收。 |
+| 依赖许可与供应链 | 主 CI 依赖和工具链作业通过。 | 双仓库最终分发组成、转授权和制品来源待独立核验。 |
+
 ## M12.1 初步审计记录
 
 | 分级 | 问题 | 当前处理 |
