@@ -72,6 +72,7 @@ type View struct {
 	Principal            Principal
 	Credential           string
 	OwnerConfigured      bool
+	OfflineIssuance      bool
 	SnapshotUnavailable  bool
 	Ops                  *opsView
 	ClientReleases       []clientReleaseView
@@ -143,6 +144,9 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	v := View{OwnerConfigured: principal(r).OwnerConfigured, CSRF: w.csrf, Now: w.s.now().UTC(), Section: adminSection(r.URL.Query()), Principal: principal(r)}
+	if settings,ok:=r.Context().Value(serverRequestKey{}).(serverRequest);ok && v.Principal.Role=="owner" && settings.secure {
+		v.OfflineIssuance=offlineActivationAvailable(settings.config,w.s.pg)
+	}
 	if !viewAllowed(v.Principal.Role, v.Section) {
 		http.Error(rw, "权限不足", 403)
 		return

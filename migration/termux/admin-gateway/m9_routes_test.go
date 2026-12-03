@@ -71,3 +71,29 @@ func TestClientReleasePostRequiresExactRouteAccessAndOrigin(t *testing.T) {
 		t.Fatalf("proxied %d client-release writes", calls)
 	}
 }
+
+
+func TestOfflineIssuanceRouteRequiresExactQueryAndAccess(t *testing.T) {
+	calls:=0
+	g:=&gate{verify:func(_ context.Context, token string)bool{return token=="fixture-valid"},
+		proxy:http.HandlerFunc(func(http.ResponseWriter,*http.Request){calls++}),budget:make(chan struct{},1)}
+	for _,tc:=range []struct{method,path,token,origin string;want int}{
+		{"GET","/?view=offline-activation","fixture-valid","",200},
+		{"POST","/?view=offline-activation","fixture-valid","https://"+edgeHost,200},
+		{"GET","/?view=offline-activation","","",403},
+		{"POST","/?view=offline-activation","fixture-valid","https://foreign.invalid",403},
+		{"POST","/?view=offline-activation&view=cards","fixture-valid","https://"+edgeHost,404},
+		{"GET","/?view=offline-activation&q=x","fixture-valid","",404},
+		{"POST","/?view=%6fffline-activation","fixture-valid","https://"+edgeHost,404},
+	}{
+		r:=httptest.NewRequest(tc.method,tc.path,nil)
+		r.Host,r.TLS=edgeHost,&tls.ConnectionState{}
+		r.Header.Set("Cf-Access-Jwt-Assertion",tc.token)
+		r.Header.Set("Origin",tc.origin)
+		r.Header.Set("Content-Type","application/x-www-form-urlencoded")
+		w:=httptest.NewRecorder()
+		g.ServeHTTP(w,r)
+		if w.Code!=tc.want{t.Errorf("%s %s: %d want %d",tc.method,tc.path,w.Code,tc.want)}
+	}
+	if calls!=2{t.Fatalf("proxied %d requests",calls)}
+}

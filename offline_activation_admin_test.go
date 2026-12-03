@@ -86,12 +86,16 @@ func TestPostgresOfflineActivationAdminDownload(t *testing.T){
 		g.ServeHTTP(w,r)
 		return w
 	}
-	t.Setenv("CHEZHI_OFFLINE_ACTIVATION","")
+	config.offlineActivation=""
 	if w:=call("GET",nil,true,origin);w.Code!=404{t.Fatalf("default-off: %d",w.Code)}
-	t.Setenv("CHEZHI_OFFLINE_ACTIVATION","development")
+	config.offlineActivation="development"
+	config.demo=true
 	if w:=call("GET",nil,true,origin);w.Code!=503{t.Fatalf("non-test database: %d",w.Code)}
 	if err:=store.pg.offlineSecurity(ctx,dbname,"test");err!=nil{t.Fatal(err)}
 	openSession()
+	config.offlineActivation="production"
+	if w:=call("GET",nil,true,origin);w.Code!=503{t.Fatalf("production flag on test deployment: %d",w.Code)}
+	config.offlineActivation="development"
 	if w:=call("GET",nil,false,origin);w.Code!=401{t.Fatalf("anonymous access: %d",w.Code)}
 	if w:=call("GET",nil,true,origin);w.Code!=200 || !strings.Contains(w.Body.String(),"离线授权签发"){t.Fatalf("owner page: %d",w.Code)}
 	if w:=call("POST",form,true,"https://foreign.invalid");w.Code!=403{t.Fatalf("foreign origin: %d",w.Code)}
@@ -124,4 +128,16 @@ func TestPostgresOfflineActivationAdminDownload(t *testing.T){
 	if err:=store.pg.db.QueryRow("SELECT count(*) FROM chezhi_offline_activation.issuance").Scan(&count);err!=nil || count!=1{t.Fatal("issuance count",count,err)}
 	if err:=store.pg.revokeSharedSession(ctx,token,"admin",false);err!=nil{t.Fatal(err)}
 	if w:=call("POST",form,true,origin);w.Code!=401{t.Fatalf("revoked session: %d",w.Code)}
+}
+
+func TestOfflineActivationModeFence(t *testing.T) {
+	for _, tc := range []struct{ setting, mode string; secure, want bool }{
+		{"","server",true,true}, {"","test",false,true},
+		{"development","test",true,true}, {"production","server",true,true},
+		{"development","server",true,false}, {"production","test",true,false},
+		{"production","server",false,false}, {"development","test",false,false},
+		{"production","local",true,false}, {"unknown","server",true,false},
+	} {
+		if validOfflineActivationMode(tc.setting,tc.mode,tc.secure)!=tc.want {t.Fatalf("mode fence: %+v",tc)}
+	}
 }

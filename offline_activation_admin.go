@@ -11,16 +11,25 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
-	"os"
 	"strconv"
 	"time"
 
 	"chezhi.local/licenseprototype/internal/proof"
 )
 
-// Development-only UI. Do not remove the test database fence until schema
-// installation, recovery, runtime privileges and the Windows path are ready.
+// Issuance is disabled by default. Explicit development and production
+// modes are fenced to distinct database deployments and HTTPS.
 const offlineViewQuery = "view=offline-activation"
+
+func validOfflineActivationMode(setting, mode string, secure bool) bool {
+	return setting == "" || secure && (setting == "development" && mode == "test" || setting == "production" && mode == "server")
+}
+
+func offlineActivationAvailable(c *serverConfig, p *postgresStore) bool {
+	return c != nil && p != nil && c.secure && c.signer != nil &&
+		(c.offlineActivation == "development" && c.demo ||
+			c.offlineActivation == "production" && !c.demo && p.deployment != nil && p.deployment.binding.mode == "server")
+}
 
 type offlinePreview struct {
 	Card, Order, Fingerprint, Request, Ticket, Status string
@@ -37,7 +46,7 @@ label{display:block;margin:14px 0 6px}input:not([type=checkbox]),textarea{box-si
 textarea{height:110px;overflow-wrap:anywhere}button{background:#0066cc;color:white;border:0;border-radius:8px;padding:10px 20px;font:inherit;margin-top:18px;cursor:pointer}
 a{color:#0066cc}code{overflow-wrap:anywhere}small,p{color:#626268}dt{font-weight:600}dd{margin:0 0 12px;overflow-wrap:anywhere}
 </style></head><body><main><a href="/?view=cards">返回卡密管理</a>
-<h1>离线授权签发</h1><p>隔离测试入口。请核对购买订单和设备申请；不用于正式客户发卡。</p>
+<h1>离线授权签发</h1>{{if .Production}}<p>正式授权入口。请核对购买订单和设备申请；离线授权最长有效期为 7 天，并且不超过卡密期限。</p>{{else}}<p>隔离测试入口。请核对购买订单和设备申请；不用于正式客户发卡。</p>{{end}}
 {{if .Preview}}<section><h2>核对申请</h2><dl><dt>卡密 ID</dt><dd><code>{{.Preview.Card}}</code></dd>
 <dt>订单</dt><dd>{{.Preview.Order}}</dd><dt>套餐天数（0 为永久）</dt><dd>{{.Preview.Days}}</dd>
 <dt>当前状态</dt><dd>{{.Preview.Status}}</dd><dt>授权版本</dt><dd>{{.Preview.Epoch}}</dd>
@@ -127,15 +136,26 @@ func (g *adminGateway) handleOfflineActivation(w http.ResponseWriter,r *http.Req
 		settings.config.signer==nil || g.w.s.pg==nil || len(settings.config.csrf)!=64 {
 		http.Error(w,"离线签发不可用",503);return
 	}
-	if os.Getenv("CHEZHI_OFFLINE_ACTIVATION")!="development" {http.NotFound(w,r);return}
+	if settings.config.offlineActivation=="" {http.NotFound(w,r);return}
+	if !offlineActivationAvailable(settings.config,g.w.s.pg) {http.Error(w,"离线签发不可用",503);return}
 	binding,matched,err:=deploymentState(r.Context(),g.w.s.pg.db)
-	if err!=nil || !matched || binding.mode!="test" {http.Error(w,"仅允许隔离测试数据库",503);return}
+	production:=settings.config.offlineActivation=="production"
+	wantMode:="test"
+	if production {wantMode="server"}
+	if err!=nil || !matched || binding.mode!=wantMode {http.Error(w,"离线签发环境不匹配",503);return}
+	if production {
+		// Check the active lease and restricted effective role. The issuance
+		// transaction checks the deployment fence again before any write.
+		if err:=g.w.s.pg.transaction(r.Context(),&sql.TxOptions{ReadOnly:true},verifyRuntimeRole);err!=nil{
+			http.Error(w,"离线签发环境不可用",503);return
+		}
+	}
 	if r.URL.Path!="/" || r.URL.RawQuery!=offlineViewQuery || (r.Method!="GET" && r.Method!="POST"){
 		http.Error(w,"请求无效",405);return
 	}
 	render:=func(p *offlinePreview){
 		w.Header().Set("Content-Type","text/html; charset=utf-8")
-		_ = offlineActivationPage.Execute(w,struct{CSRF string;Preview *offlinePreview}{s.csrf,p})
+		_ = offlineActivationPage.Execute(w,struct{CSRF string;Preview *offlinePreview;Production bool}{s.csrf,p,production})
 	}
 	if r.Method=="GET"{render(nil);return}
 	r.Body=http.MaxBytesReader(w,r.Body,4096)
