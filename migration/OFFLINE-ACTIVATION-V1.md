@@ -101,3 +101,40 @@ privileges/retention and restore validation, production management route
 allowlisting and navigation, and compatible Windows ABI/client integration.
 Do not set the development flag on the live phone. The current UI is
 an isolated vertical slice, not a release-ready business workflow.
+
+## Windows native ABI increment
+
+The existing `ChezhiLicenseABIVersion=1` and online exports are unchanged.
+An additive `ChezhiLicenseOfflineABIVersion=1` advertises the two new
+exports. For fixed product `chezhi`:
+
+* `ChezhiLicenseCreateOfflineRequest`: receives the 32-byte deployment
+  digest, 65-byte device public point, and synchronous CNG signing callback;
+  returns exactly 266 bytes (32-byte pending nonce plus 234-byte request).
+* `ChezhiLicenseCheckOfflineGrant`: receives the fixed trusted deployment,
+  32-byte public signing key, exactly 271-byte signed grant, 12-byte expected
+  license ID, 32-byte pending nonce, minimum revision and device callback;
+  returns exactly 44 bytes (12-byte license ID plus existing 32-byte
+  big-endian metadata format). Zero license ID and revision are accepted
+  together only for explicit first import. Stored grants require both.
+
+The ABI retains no caller pointers. Valid-sized outputs are zeroed before
+processing and on recovered panic; input buffers must be valid and must
+not overlap output. Native callback memory is C-owned and cleared on exit.
+The existing online DLL hash verification, restricted load path and ABI
+remain in force. The managed bridge resolves offline exports only when
+requested, so existing online-only clients are not forced to use them.
+
+The Windows CI step creates a disposable per-user CNG key, generates a
+real device-signed request via the DLL, checks and signs it in a Go
+test-only process using a fresh fixture Ed25519 key, and reopens the
+same CNG identity in a separate managed process for import. It checks
+tampering, nonce, minimum revision, foreign device and trust roots;
+cleanup is limited to the fixture slot and fingerprint. No production
+signing secret is used. A negative ABI test checks output clearing.
+
+This step is not a desktop admission change or DPAPI storage implementation.
+The campus client still pins the old SDK, and the revised DLL and vendored
+bridge must be promoted together only after Windows CI verification.
+The Windows import UI, durable checkpoints, refresh transport, and
+authorized network revalidation remain release gates.
