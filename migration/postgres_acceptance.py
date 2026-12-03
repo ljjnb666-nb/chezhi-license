@@ -178,13 +178,14 @@ def main():
     sql(original, f"CREATE ROLE {runtime_role} LOGIN PASSWORD '{runtime_password}'")
     created = []
     dump_path = "/tmp/chezhi-accept-" + secrets.token_hex(8) + ".dump"
+    offline_dump = dump_path + ".offline"
     try:
-        database_names = ("chezhi_accept_import", "chezhi_accept_restore", "chezhi_accept_incomplete", "chezhi_accept_offline_ledger") + tuple(
+        database_names = ("chezhi_accept_import", "chezhi_accept_restore", "chezhi_accept_incomplete", "chezhi_accept_offline_ledger", "chezhi_accept_offline_restore") + tuple(
             f"chezhi_accept_http_{i}" for i in range(len(HTTP_SMOKES)))
         for database in database_names:
             pg("createdb", database)
             created.append(database)
-        source, restored, incomplete, offline_stage, *smoke_databases = created
+        source, restored, incomplete, offline_stage, offline_restore, *smoke_databases = created
         cli(source, "db-check", ok=False)
         cli(source, "db-init")
         cli(source, "db-init")
@@ -227,6 +228,42 @@ def main():
         sql(offline_stage, f"REVOKE UPDATE (revision) ON {ledger} FROM {runtime_role}")
         sql(offline_stage, stdin=offline_grants)
         print("PASS isolated offline ledger grants, append-only runtime and excess privilege rejection", flush=True)
+        # Populate an actual FK-linked ledger row with synthetic digests.
+        # Cryptographic issuance is covered separately by the Go lifecycle tests.
+        sql(offline_stage, stdin=grants)
+        with service(executable, environment(offline_stage, runtime_role)) as (url, bootstrap):
+            owner = Admin(url)
+            owner.login("admin", bootstrap)
+            owner.issue("offline-ledger-restore-fixture")
+        card_id = sql(offline_stage, "SELECT id FROM chezhi_cards WHERE ref='offline-ledger-restore-fixture'", output=True).strip()
+        assert re.fullmatch(r"[0-9a-f]{24}", card_id)
+        insert_ledger = (
+            f"INSERT INTO {ledger} (deployment,nonce,request_sha256,card_id,device,revision,issued_at,expires_at,grant_sha256,actor) "
+            f"VALUES (repeat('a',64),repeat('b',64),repeat('c',64),'{card_id}',repeat('d',64),2,1800000000,1800003600,repeat('e',64),'admin')"
+        )
+        sql(offline_stage, f"SET ROLE {runtime_role}; {insert_ledger}")
+        snapshot_query = f"SELECT to_jsonb(t)::text FROM {ledger} AS t ORDER BY deployment,nonce"
+        expected_ledger = sql(offline_stage, snapshot_query, output=True)
+        assert len(expected_ledger.splitlines()) == 1
+        pg("pg_dump", "-d", offline_stage, "-Fc", "-f", offline_dump, "--no-owner", "--no-acl")
+        pg("pg_restore", "-d", offline_restore, "--exit-on-error", "--single-transaction",
+           "--no-owner", "--no-acl", offline_dump)
+        assert sql(offline_restore, snapshot_query, output=True) == expected_ledger
+        for table in ("orders", "cards"):
+            query = f"SELECT to_jsonb(t)::text FROM chezhi_{table} AS t ORDER BY to_jsonb(t)::text"
+            assert sql(offline_restore, query, output=True) == sql(offline_stage, query, output=True)
+        sql(offline_restore, stdin=grants)
+        sql(offline_restore, stdin=offline_grants)
+        sql(offline_restore, f"SET ROLE {runtime_role}; {insert_ledger} ON CONFLICT (deployment,nonce) DO NOTHING")
+        assert sql(offline_restore, snapshot_query, output=True) == expected_ledger
+        for statement in (insert_ledger, f"DELETE FROM {ledger}"):
+            try:
+                sql(offline_restore, f"SET ROLE {runtime_role}; {statement}")
+            except subprocess.CalledProcessError:
+                pass
+            else:
+                raise AssertionError("restored ledger accepted replay or deletion")
+        print("PASS populated offline ledger backup, restore, exact reconciliation and nonce uniqueness", flush=True)
         for database, script in zip(smoke_databases, HTTP_SMOKES, strict=True):
             cli(database, "db-init")
             sql(database, stdin=grants)
@@ -285,7 +322,7 @@ def main():
         assert sql(restored, "SELECT count(*) FROM chezhi_orders WHERE ref='restore-new-write'", output=True).strip() == "1"
         print("PASS independent restored service supports inherited login, activation, and new writes", flush=True)
     finally:
-        subprocess.run(["docker", "exec", container, "rm", "-f", dump_path], check=True)
+        subprocess.run(["docker", "exec", container, "rm", "-f", dump_path, offline_dump], check=True)
         for database in reversed(created):
             pg("dropdb", "--force", database)
         sql(original, f"DROP ROLE {runtime_role}")
