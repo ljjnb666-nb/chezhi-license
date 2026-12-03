@@ -68,7 +68,7 @@ func (f *fixture) offlineMode() (int, error) {
 		return http.StatusBadGateway, nil
 	case "denied":
 		return http.StatusForbidden, nil
-	case "issue", "replace":
+	case "issue", "issue-other", "replace":
 		raw, err := os.ReadFile(filepath.Join(f.dir, "offline-request.hex"))
 		if err != nil {
 			return 0, err
@@ -90,7 +90,11 @@ func (f *fixture) offlineMode() (int, error) {
 			return 0, fmt.Errorf("offline fixture request is not from the bound device")
 		}
 		var licenseID proof.LicenseID
-		copy(licenseID[:], must(hex.DecodeString(license.HashKey("ABCDE-FGHJK-MNPQR-STVWX-YZ012"))))
+		card := "ABCDE-FGHJK-MNPQR-STVWX-YZ012"
+		if string(mode) == "issue-other" {
+			card = "AAAAA-AAAAA-AAAAA-AAAAA-AAAAA"
+		}
+		copy(licenseID[:], must(hex.DecodeString(license.HashKey(card))))
 		revision := uint64(7)
 		if string(mode) == "replace" {
 			revision++
