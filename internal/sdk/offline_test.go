@@ -52,6 +52,38 @@ func TestOfflineSDKDevicePossession(t *testing.T) {
 	accepted, err := CheckOfflineGrant(c, raw, proof.LicenseID{}, nonce, 0, provider, now)
 	if err != nil || accepted != g { t.Fatalf("grant: %v", err) }
 	if _, err := CheckOfflineGrant(c, raw, g.License, nonce, 2, provider, now); err != nil { t.Fatal(err) }
+	// A stored grant and a locally entered card must select the same ID.
+	// This does not substitute for server verification of the full hash.
+	cardHash := proof.Digest{1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7}
+	if got, err := CheckOfflineGrantForRevalidation(c, raw, g.License, cardHash, nonce, 2, provider, now); err != nil || got != g {
+		t.Fatalf("same-license correlation: %v", err)
+	}
+	wrongCard := cardHash
+	wrongCard[0] ^= 1
+	for _, tc := range []struct {
+		name string
+		id proof.LicenseID
+		hash proof.Digest
+		revision uint64
+	}{
+		{"wrong card", g.License, wrongCard, 2},
+		{"missing card", g.License, proof.Digest{}, 2},
+		{"missing checkpoint", proof.LicenseID{}, cardHash, 2},
+		{"zero revision", g.License, cardHash, 0},
+		{"revision rollback", g.License, cardHash, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, err := CheckOfflineGrantForRevalidation(c, raw, tc.id, tc.hash, nonce, tc.revision, provider, now); err == nil || got != (proof.OfflineGrant{}) {
+				t.Fatal("invalid revalidation context accepted")
+			}
+		})
+	}
+	if _, err := CheckOfflineGrantForRevalidation(c, raw, g.License, cardHash, nonce, 2, publicOnlyOfflineDevice{provider.Public()}, now); err == nil {
+		t.Fatal("revalidation without device possession accepted")
+	}
+	if _, err := CheckOfflineGrantForRevalidation(c, raw, g.License, cardHash, nonce, 2, provider, time.Unix(g.ExpiresAt, 0)); err == nil {
+		t.Fatal("expired bootstrap accepted for revalidation")
+	}
 	if _, err := CheckOfflineGrant(c, raw, g.License, nonce, 3, provider, now); err == nil { t.Fatal("revision rollback") }
 	otherNonce := nonce; otherNonce[0] ^= 1
 	if _, err := CheckOfflineGrant(c, raw, g.License, otherNonce, 0, provider, now); err == nil { t.Fatal("wrong request") }
