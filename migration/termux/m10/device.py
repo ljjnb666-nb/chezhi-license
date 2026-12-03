@@ -431,8 +431,12 @@ class Device:
 
     @contextlib.contextmanager
     def swap_lock(self):
-        # These are the same operation locks used by R2 connector recovery.
         with contextlib.ExitStack() as stack:
+            # opsctl can invoke a connector operation, so reserve its entry
+            # point before taking either R2 connector lock.
+            if self.m9.exists() or self.m9.is_symlink():
+                private_dir(self.m9)
+                stack.enter_context(lease(self.m9 / "operations.lock", create=True))
             for root in (self.license_tunnel, self.admin):
                 if root.exists():
                     stack.enter_context(lease(root / "operation.lock"))

@@ -131,6 +131,24 @@ class BootGuardTests(unittest.TestCase):
         with lease(self.lock, create=True):
             pass
 
+    def test_m9_operations_and_deployment_are_mutually_exclusive(self):
+        self.device.m9.mkdir(mode=0o700)
+        operations = self.device.m9 / "operations.lock"
+        with lease(operations, create=True):
+            with self.assertRaisesRegex(Hold, "maintenance_busy"):
+                with self.device.swap_lock():
+                    self.fail("entered a switch while an M9 operation was active")
+        with lease(self.lock):
+            with self.assertRaisesRegex(Hold, "maintenance_busy"):
+                with self.device.swap_lock():
+                    self.fail("entered a switch while the admin lock was held")
+            with lease(operations):
+                pass
+        with self.device.swap_lock():
+            with self.assertRaisesRegex(Hold, "maintenance_busy"):
+                with lease(operations):
+                    self.fail("an M9 operation entered an active switch")
+
     def test_connector_locks_are_both_held_and_released_on_contention(self):
         self.device.license_tunnel.mkdir(mode=0o700, parents=True)
         license_lock = self.device.license_tunnel / "operation.lock"
