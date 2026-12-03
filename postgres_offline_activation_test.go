@@ -7,8 +7,11 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"sync"
 	"testing"
@@ -141,18 +144,26 @@ func TestPostgresOfflineActivationTransaction(t *testing.T) {
 	if err!=nil { t.Fatal(err) }
 	var wrongHash proof.Digest; copy(wrongHash[:],wrongHashBytes)
 	if _,err:=sdk.CheckOfflineGrantForRevalidation(config,results[winner],ids[winner],wrongHash,nonce,grant.Revision,device,time.Now().UTC());err==nil { t.Fatal("other purchased card accepted") }
-	point := elliptic.Marshal(device.Curve,device.X,device.Y)
-	challenge,err := peer.issueProofChallenge(ctx,policy.scope,proof.Validate,cardHash,point)
-	if err!=nil { t.Fatal(err) }
-	online,err := peer.authorizeProof(ctx,challenge.Nonce,policy.scope,proof.Validate,cardHash,point,signTestChallenge(t,challenge,device),private,time.Minute)
-	if err!=nil || online.Claims.Revision!=grant.Revision || online.Claims.LicenseExpiresAt!=grant.LicenseExpiresAt { t.Fatal("online revalidation",err) }
+	apiConfig := &serverConfig{secure: true, signer: signer, licenseRate: 60, publicRate: 240}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		settings := serverRequest{config: apiConfig, source: digestSecret("offline-revalidation"),
+			id: "offline-revalidation", secure: r.TLS != nil}
+		Web{s: s}.licenseV2(w, r.WithContext(context.WithValue(r.Context(), serverRequestKey{}, settings)))
+	}))
+	defer server.Close()
+	config.Origin = server.URL
+	config.Roots = x509.NewCertPool()
+	config.Roots.AddCert(server.Certificate())
+	online, status := sdk.Authorize(ctx,config,proof.Validate,keys[winner],device)
+	if status!=sdk.OK || online.Revision!=grant.Revision || online.LicenseExpiresAt!=grant.LicenseExpiresAt {
+		t.Fatalf("online revalidation status %v and metadata %+v", status, online)
+	}
 
 	if err:=s.change(hex.EncodeToString(ids[winner][:]),"revoke");err!=nil { t.Fatal(err) }
 	// A revoked card cannot receive a fresh online credential even if the
 	// previously issued offline file is still cryptographically valid.
-	revokedChallenge,revokedErr:=peer.issueProofChallenge(ctx,policy.scope,proof.Validate,cardHash,point)
-	if revokedErr==nil {
-		if _,err:=peer.authorizeProof(ctx,revokedChallenge.Nonce,policy.scope,proof.Validate,cardHash,point,signTestChallenge(t,revokedChallenge,device),private,time.Minute);err==nil { t.Fatal("revoked offline card received an online credential") }
+	if receipt, status := sdk.Authorize(ctx, config, proof.Validate, keys[winner], device); status != sdk.Denied || receipt != (sdk.Result{}) {
+		t.Fatalf("revoked offline card returned status %v and metadata %+v", status, receipt)
 	}
 	reject(owner, ids[winner], 3, newRequest, password, signer)
 	if err:=s.pg.revokeSharedSession(ctx,token,"admin",false);err!=nil { t.Fatal(err) }
