@@ -63,6 +63,14 @@ internal static class OfflineSmoke
                     meta!=null&&meta.Revision==2&&license.Length==12&&license[0]==1,"first import");
                 byte[] saved=(byte[])license.Clone();
                 Require(sdk.CheckOfflineGrant(raw,saved,expectedNonce,2,key,out license,out meta)==LicenseStatus.Ok&&Equal(license,saved),"stored identity");
+                byte[] cardHash=new byte[32];Buffer.BlockCopy(saved,0,cardHash,0,saved.Length);cardHash[31]=1;
+                Require(sdk.CheckOfflineGrantForRevalidation(raw,saved,expectedNonce,2,key,cardHash,out license,out meta)==LicenseStatus.Ok&&Equal(license,saved)&&meta.Revision==2,"revalidation identity");
+                byte[] wrongCard=(byte[])cardHash.Clone();wrongCard[0]^=1;
+                Require(sdk.CheckOfflineGrantForRevalidation(raw,saved,expectedNonce,2,key,wrongCard,out license,out meta)==LicenseStatus.UntrustedResponse&&license==null&&meta==null,"wrong card");
+                Require(sdk.CheckOfflineGrantForRevalidation(raw,saved,expectedNonce,2,key,new byte[31],out license,out meta)==LicenseStatus.InvalidInput&&license==null&&meta==null,"short card hash");
+                Require(sdk.CheckOfflineGrantForRevalidation(raw,saved,expectedNonce,2,key,new byte[32],out license,out meta)==LicenseStatus.InvalidInput&&license==null&&meta==null,"empty card hash");
+                Require(sdk.CheckOfflineGrantForRevalidation(raw,new byte[12],expectedNonce,0,key,cardHash,out license,out meta)==LicenseStatus.InvalidInput&&license==null&&meta==null,"first import not revalidation");
+                Require(sdk.CheckOfflineGrantForRevalidation(raw,saved,expectedNonce,3,key,cardHash,out license,out meta)==LicenseStatus.UntrustedResponse&&license==null&&meta==null,"revalidation rollback");
                 Require(sdk.CheckOfflineGrant(raw,saved,expectedNonce,3,key,out license,out meta)==LicenseStatus.UntrustedResponse&&license==null&&meta==null,"old revision");
                 byte[] wrong=(byte[])expectedNonce.Clone();wrong[0]^=1;
                 Require(sdk.CheckOfflineGrant(raw,saved,wrong,2,key,out license,out meta)==LicenseStatus.UntrustedResponse&&license==null&&meta==null,"wrong nonce");
