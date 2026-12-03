@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -400,7 +401,15 @@ func TestPostgresServerUpgradeV4RetainsBusinessAndClearsOldSecurity(t *testing.T
 		pgExec(t, s, "INSERT INTO chezhi_schema(version) VALUES ($1)", i+1)
 	}
 	seedHistoricalCards(t,s,30,1,700,"wechat","upgrade-order")
-	if err := s.pg.initializeOwner(ctx, "synthetic migration owner"); err != nil {
+	// This fixture intentionally represents a V3 database, before the
+	// V10 catalog/owner checks exist. Seed the historical owner with the
+	// same account transaction and credential derivation, not the current
+	// production initialization command.
+	credential := deriveOwnerCredential("synthetic migration owner")
+	if _, err := s.pg.changeAccount(ctx, Audit{At: time.Now().UTC(), Action: "password_changed", Actor: "admin"},
+		func(ctx context.Context, tx *sql.Tx, revision int64) error {
+			return writeOwner(ctx, tx, credential, revision)
+		}); err != nil {
 		t.Fatal(err)
 	}
 	key := randomToken()

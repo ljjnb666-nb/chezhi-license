@@ -11,6 +11,7 @@
 !postgres_catalog_v7.json
 !postgres_catalog_v8.json
 !postgres_catalog_v9.json
+!postgres_catalog_v10.json
 !internal/
 !internal/license/
 !internal/license/*.go
@@ -23,3 +24,5 @@
 !migration/
 !migration/m12-projection/
 !migration/m12-projection/*.sql
+!migration/offline-activation/
+!migration/offline-activation/ledger.sql
