@@ -30,6 +30,7 @@ class Device:
         self.home, self.root = home, root
         self.source = home / ".chezhi-license-staging"
         self.admin = home / ".chezhi-admin-gateway"
+        self.license_tunnel = home / ".cloudflared/chezhi-m84/managed-v1"
         self.gateway = home / ".chezhi-gateway-local-v2"
         self.m9 = home / ".chezhi-m9"
         self.r2 = home / ".chezhi-r2"
@@ -293,7 +294,7 @@ class Device:
                             "-H", "Host: admin.082515.online", "https://admin.082515.online:18447/login", ok=False).stdout == b"403"
 
     def managed_public(self):
-        return self.admin.exists() or (self.home / ".cloudflared/chezhi-m84/managed-v1").exists()
+        return self.admin.exists() or self.license_tunnel.exists()
 
     def require_connectors(self):
         if not self.connector(18446) or not self.connector(18448):
@@ -378,7 +379,7 @@ class Device:
 
     def capture_identity(self):
         pg = read_file(self.source / "pgdata/postmaster.pid", 4096).splitlines()[0]
-        paths = [self.home / ".cloudflared/chezhi-m84/managed-v1/service", self.admin / "services/connector"]
+        paths = [self.license_tunnel / "service", self.admin / "services/connector"]
         identities = []
         if self.admin.exists():
             for path in paths:
@@ -428,8 +429,14 @@ class Device:
                 paths.append(path)
         return paths
 
+    @contextlib.contextmanager
     def swap_lock(self):
-        return lease(self.admin / "operation.lock") if self.admin.exists() else contextlib.nullcontext()
+        # These are the same operation locks used by R2 connector recovery.
+        with contextlib.ExitStack() as stack:
+            for root in (self.license_tunnel, self.admin):
+                if root.exists():
+                    stack.enter_context(lease(root / "operation.lock"))
+            yield
 
     def stop_for_swap(self, target):
         expected = self.layout(target)["boot"]

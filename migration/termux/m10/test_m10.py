@@ -131,6 +131,25 @@ class BootGuardTests(unittest.TestCase):
         with lease(self.lock, create=True):
             pass
 
+    def test_connector_locks_are_both_held_and_released_on_contention(self):
+        self.device.license_tunnel.mkdir(mode=0o700, parents=True)
+        license_lock = self.device.license_tunnel / "operation.lock"
+        with lease(license_lock, create=True):
+            with self.assertRaisesRegex(Hold, "maintenance_busy"):
+                with self.device.swap_lock():
+                    self.fail("entered a switch while the license lock was held")
+        with lease(self.lock):
+            with self.assertRaisesRegex(Hold, "maintenance_busy"):
+                with self.device.swap_lock():
+                    self.fail("entered a switch while the admin lock was held")
+            with lease(license_lock):
+                pass
+        with self.device.swap_lock():
+            for path in (license_lock, self.lock):
+                with self.assertRaisesRegex(Hold, "maintenance_busy"):
+                    with lease(path):
+                        self.fail("connector lock was released before the switch finished")
+
     def test_conflicting_boot_entry_or_admin_lock_preserves_all_hooks(self):
         for hook in self.hooks:
             atomic(hook, hook.name.encode())
