@@ -150,7 +150,22 @@ func ChezhiLicenseCreateOfflineRequest(deployment *C.uint8_t, device *C.uint8_t,
 func ChezhiLicenseCheckOfflineGrant(deployment *C.uint8_t,trusted *C.uint8_t,
 	raw *C.uint8_t,rawLen C.uint32_t,expectedLicense *C.uint8_t,pendingNonce *C.uint8_t,
 	minRevision C.uint64_t,device *C.uint8_t,signer C.chezhi_sign_fn,userContext unsafe.Pointer,
-	output *C.uint8_t,outputLen C.uint32_t)(status C.int32_t) {
+	output *C.uint8_t,outputLen C.uint32_t) C.int32_t {
+	return checkOfflineGrant(deployment,trusted,raw,rawLen,expectedLicense,pendingNonce,minRevision,device,signer,userContext,output,outputLen,nil,false)
+}
+
+//export ChezhiLicenseCheckOfflineGrantForRevalidation
+func ChezhiLicenseCheckOfflineGrantForRevalidation(deployment *C.uint8_t,trusted *C.uint8_t,
+	raw *C.uint8_t,rawLen C.uint32_t,expectedLicense *C.uint8_t,pendingNonce *C.uint8_t,
+	minRevision C.uint64_t,device *C.uint8_t,signer C.chezhi_sign_fn,userContext unsafe.Pointer,
+	output *C.uint8_t,outputLen C.uint32_t,cardHash *C.uint8_t) C.int32_t {
+	return checkOfflineGrant(deployment,trusted,raw,rawLen,expectedLicense,pendingNonce,minRevision,device,signer,userContext,output,outputLen,cardHash,true)
+}
+
+func checkOfflineGrant(deployment *C.uint8_t,trusted *C.uint8_t,
+	raw *C.uint8_t,rawLen C.uint32_t,expectedLicense *C.uint8_t,pendingNonce *C.uint8_t,
+	minRevision C.uint64_t,device *C.uint8_t,signer C.chezhi_sign_fn,userContext unsafe.Pointer,
+	output *C.uint8_t,outputLen C.uint32_t,cardHash *C.uint8_t,revalidate bool)(status C.int32_t) {
 	if output==nil || outputLen!=offlineGrantOutputSize {return C.int32_t(sdk.InvalidInput)}
 	out:=unsafe.Slice((*byte)(unsafe.Pointer(output)),offlineGrantOutputSize)
 	clear(out)
@@ -166,8 +181,19 @@ func ChezhiLicenseCheckOfflineGrant(deployment *C.uint8_t,trusted *C.uint8_t,
 	if (license==(proof.LicenseID{})) != (minRevision==0) {return C.int32_t(sdk.InvalidInput)}
 	provider,err:=offlineProvider(device,signer,userContext)
 	if err!=nil {return C.int32_t(sdk.InvalidInput)}
-	grant,err:=sdk.CheckOfflineGrant(sdk.Config{Deployment:scope,TrustedKey:ed25519.PublicKey(C.GoBytes(unsafe.Pointer(trusted),32))},
-		C.GoBytes(unsafe.Pointer(raw),C.int(rawLen)),license,nonce,uint64(minRevision),provider,time.Now().UTC())
+	config:=sdk.Config{Deployment:scope,TrustedKey:ed25519.PublicKey(C.GoBytes(unsafe.Pointer(trusted),32))}
+	wire:=C.GoBytes(unsafe.Pointer(raw),C.int(rawLen))
+	now:=time.Now().UTC()
+	var grant proof.OfflineGrant
+	if revalidate {
+		if cardHash==nil || minRevision==0 {return C.int32_t(sdk.InvalidInput)}
+		var hash proof.Digest
+		copy(hash[:],unsafe.Slice((*byte)(unsafe.Pointer(cardHash)),32))
+		defer clear(hash[:])
+		grant,err=sdk.CheckOfflineGrantForRevalidation(config,wire,license,hash,nonce,uint64(minRevision),provider,now)
+	} else {
+		grant,err=sdk.CheckOfflineGrant(config,wire,license,nonce,uint64(minRevision),provider,now)
+	}
 	if err!=nil {return C.int32_t(sdk.UntrustedResponse)}
 	copy(out[:12],grant.License[:])
 	sdk.Result{Revision:grant.Revision,IssuedAt:grant.IssuedAt,ExpiresAt:grant.ExpiresAt,LicenseExpiresAt:grant.LicenseExpiresAt}.Encode(out[12:])
