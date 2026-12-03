@@ -318,9 +318,9 @@ class Device:
 
     def backup_and_restore(self, target):
         self.compatible_database()
-        backup = private_dir(target / "backup", create=True)
-        outputs = ("database.dump", "database.sha256", "database.dump.age", "ciphertext.sha256")
-        if any((backup / name).exists() or (backup / name).is_symlink() for name in outputs):
+        private_dir(target)
+        backup = target / "backup"
+        if backup.exists() or backup.is_symlink():
             raise Hold("unexpected_backup_collision")
         recipient = self.root / "backup-recipient"
         value = None
@@ -329,7 +329,7 @@ class Device:
             if not re.fullmatch(r"age1[0-9a-z]{58}", value):
                 raise Hold("invalid_backup_recipient")
         env = self.env | {"PGPASSFILE": str(self.source / "pgpass")}
-        with tempfile.TemporaryDirectory(prefix=".staging-", dir=backup) as folder:
+        with tempfile.TemporaryDirectory(prefix=".backup-staging-", dir=target) as folder:
             staging = Path(folder)
             dump = staging / "database.dump"
             self.command("pg_dump", "-w", "-h", "127.0.0.1", "-p", "55439", "-U", "chezhi_migrator", "-d", "chezhi",
@@ -340,11 +340,20 @@ class Device:
                 ciphertext = staging / "database.dump.age"
                 self.command("age", "-r", value, "-o", ciphertext, dump, timeout=120)
                 encrypted_digest = self.hash(ciphertext)
-            os.replace(dump, backup / "database.dump")
-            atomic(backup / "database.sha256", (digest + "\n").encode())
+            atomic(staging / "database.sha256", (digest + "\n").encode())
+            archives = [dump]
             if value:
-                os.replace(ciphertext, backup / "database.dump.age")
-                atomic(backup / "ciphertext.sha256", (encrypted_digest + "\n").encode())
+                atomic(staging / "ciphertext.sha256", (encrypted_digest + "\n").encode())
+                archives.append(ciphertext)
+            for archive in archives:
+                with archive.open("rb") as file:
+                    os.fsync(file.fileno())
+            sync_directory(staging)
+            # Publish the verified archive and its checksums together.
+            if backup.exists() or backup.is_symlink():
+                raise Hold("unexpected_backup_collision")
+            os.rename(staging, backup)
+            sync_directory(target)
         return {"restore": "pass", "tables": tables, "sha256": digest, "encrypted_copy_staged": bool(value)}
 
     def restore_dump(self, dump):

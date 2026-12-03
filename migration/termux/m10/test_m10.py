@@ -205,8 +205,8 @@ class BootGuardTests(unittest.TestCase):
 
 
 class BackupPublicationTests(unittest.TestCase):
-    def test_failed_restore_or_encryption_does_not_publish_archive(self):
-        for fail in ("restore", "encrypt", None):
+    def test_failed_restore_encryption_or_checksum_does_not_publish_archive(self):
+        for fail in ("restore", "encrypt", "checksum", None):
             with self.subTest(fail=fail), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 device = Device(root, root)
@@ -228,12 +228,19 @@ class BackupPublicationTests(unittest.TestCase):
                         raise Hold("fixture_restore_failed")
                     return 16
 
-                with patch.object(device, "compatible_database"), patch.object(device, "command", side_effect=command), \
+                def write_metadata(path, data, *args):
+                    if fail == "checksum" and path.name == "ciphertext.sha256":
+                        raise OSError(errno.ENOSPC, "fixture failed to write checksum")
+                    atomic(path, data, *args)
+
+                with patch("device.atomic", side_effect=write_metadata), patch.object(device, "compatible_database"), patch.object(device, "command", side_effect=command), \
                      patch.object(device, "restore_dump", side_effect=restore):
                     if fail:
-                        with self.assertRaisesRegex(Hold, "fixture_"):
+                        error = OSError if fail == "checksum" else Hold
+                        with self.assertRaises(error):
                             device.backup_and_restore(root)
-                        self.assertEqual(list((root / "backup").iterdir()), [])
+                        self.assertFalse((root / "backup").exists())
+                        self.assertEqual(list(root.iterdir()), [root / "backup-recipient"])
                     else:
                         result = device.backup_and_restore(root)
                         self.assertTrue(result["encrypted_copy_staged"])
