@@ -37,6 +37,8 @@ jobs:
           go test -race ./...
           go vet ./...
           (cd migration/termux/admin-gateway && go test -race ./... && go vet ./...)
+      - name: Management boot waits for live runit supervisors
+        run: bash migration/termux/admin-gateway/termux/test-adminctl-boot.sh
       - name: Android ARM64 server and both gateways
         run: |
           export GOOS=android GOARCH=arm64 CGO_ENABLED=0

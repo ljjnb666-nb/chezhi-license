@@ -9,6 +9,7 @@ exec 9>"$base/operation.lock"
 flock -w 15 9 || exit 1
 supervisor_alive() {
   local pid executable watched
+  [[ -f "$base/supervisor.pid" ]] || return 1
   read -r pid < "$base/supervisor.pid" || return 1
   [[ $pid =~ ^[0-9]+$ ]] || return 1
   { IFS= read -rd '' executable && IFS= read -rd '' watched; } < "/proc/$pid/cmdline" 2>/dev/null || return 1
@@ -16,7 +17,7 @@ supervisor_alive() {
 }
 gateway_denies_unauthenticated() {
   local status
-  status=$(curl -sS --max-time 4 --cacert "$base/tls/ca.pem" --resolve admin.082515.online:18447:127.0.0.1 -H 'Host: admin.082515.online' -o /dev/null -w '%{http_code}' https://admin.082515.online:18447/login) || return 1
+  status=$(curl --noproxy '*' -sS --max-time 4 --cacert "$base/tls/ca.pem" --resolve admin.082515.online:18447:127.0.0.1 -H 'Host: admin.082515.online' -o /dev/null -w '%{http_code}' https://admin.082515.online:18447/login) || return 1
   [[ $status == 403 ]]
 }
 case "${1-}" in
@@ -26,10 +27,14 @@ case "${1-}" in
       nohup runsvdir "$services" 9>&- </dev/null >> "$base/supervisor.log" 2>&1 &
       printf '%s\n' "$!" > "$base/supervisor.pid"
     fi
-    for tries in {1..12}; do
-      [[ -p "$gateway/supervise/control" && -p "$connector/supervise/control" ]] && break
+    for tries in {1..30}; do
+      if sv status "$gateway" "$connector" >/dev/null 2>&1; then break; fi
       sleep 1
     done
+    if ! sv status "$gateway" "$connector" >/dev/null 2>&1; then
+      echo 'Management runit supervisors unavailable' >&2
+      exit 1
+    fi
     sv -w 8 up "$gateway"
     for tries in {1..6}; do
       gateway_denies_unauthenticated 2>/dev/null && break
@@ -52,7 +57,7 @@ case "${1-}" in
   status)
     [[ ! -e "$base/disabled" ]] || echo 'Management access disabled locally'
     sv status "$gateway" "$connector"
-    curl -sS --fail --max-time 3 -o /dev/null -w 'connector-ready=%{http_code}\n' http://127.0.0.1:18448/ready
+    curl --noproxy '*' -sS --fail --max-time 3 -o /dev/null -w 'connector-ready=%{http_code}\n' http://127.0.0.1:18448/ready
     ;;
   *) echo 'usage: adminctl {start|stop|status}' >&2; exit 2 ;;
 esac

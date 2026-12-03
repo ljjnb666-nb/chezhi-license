@@ -220,6 +220,9 @@ def main():
         before = business_rows(RESTORED)
         cmd(RESTORED, "postgres", "db-projection-disable", RESTORED, RUNTIME)
         assert business_rows(RESTORED) == before
+        disabled = subprocess.run([BINARY, "db-check", "--projection"], env=db_env(RESTORED, RUNTIME),
+                                  text=True, capture_output=True, timeout=10)
+        assert disabled.returncode != 0 and "dashboard projection is unavailable or out of sync" in disabled.stderr
         issue(RESTORED, scratch, password, "m12-after-disable")
         assert sql(RESTORED, "SELECT chezhi_perf_projection.matches_source()") == "f"
         cmd(RESTORED, "postgres", "db-projection-rebuild", RESTORED, RUNTIME)
