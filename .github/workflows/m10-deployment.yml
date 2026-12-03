@@ -4,7 +4,7 @@ on:
   push:
     branches: [codex/m10-deployment-engine]
   pull_request:
-    paths: ['.github/workflows/m10-deployment.yml', 'migration/termux/m10/**']
+    paths: ['.github/workflows/m10-deployment.yml', 'migration/termux/m10/**', 'migration/m12-projection/**']
 
 permissions:
   contents: read
@@ -46,6 +46,9 @@ jobs:
             --tmpfs /m10-low:rw,size=1m,mode=0700 -e M10_ENOSPC_FIXTURE=1 \
             --mount "type=bind,source=$PWD,target=/repo,readonly" m10-fixture \
             -m unittest discover -s /repo/migration/termux/m10 -v
+          docker run --rm --network none --entrypoint /bin/bash \
+            --mount "type=bind,source=$PWD,target=/repo,readonly" m10-fixture \
+            /repo/migration/m12-projection/run-isolated.sh
 
   regression-and-android:
     runs-on: ubuntu-24.04
