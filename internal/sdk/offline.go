@@ -110,3 +110,24 @@ func CheckOfflineGrant(c Config, raw []byte, expectedLicense proof.LicenseID, pe
 	}
 	return g, nil
 }
+
+// CheckOfflineGrantForRevalidation binds a previously imported grant to the
+// locally supplied card hash used by the existing V2 online protocol.
+// A license ID is the first 12 bytes of the authoritative card hash. Matching
+// it is only a local correlation check, not online authorization. The server
+// must still verify the full card hash, fresh device proof and current state.
+// The caller must separately enforce durable time and denial checkpoints.
+// Never send the raw card or its hash in the offline request file.
+func CheckOfflineGrantForRevalidation(c Config, raw []byte, expectedLicense proof.LicenseID,
+	cardHash proof.Digest, consumedNonce proof.Digest, minRevision uint64,
+	device crypto.Signer, now time.Time) (proof.OfflineGrant, error) {
+	if expectedLicense == (proof.LicenseID{}) || cardHash == (proof.Digest{}) || minRevision == 0 {
+		return proof.OfflineGrant{}, proof.ErrInvalid
+	}
+	var cardID proof.LicenseID
+	copy(cardID[:], cardHash[:len(cardID)])
+	if cardID != expectedLicense {
+		return proof.OfflineGrant{}, proof.ErrInvalid
+	}
+	return CheckOfflineGrant(c, raw, expectedLicense, consumedNonce, minRevision, device, now)
+}
