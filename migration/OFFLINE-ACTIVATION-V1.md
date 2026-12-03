@@ -170,3 +170,26 @@ reissue through the same card and device across separate Windows
 processes. The test uses the real issuance transaction and ledger.
 Production signing and Termux deployment still require their release
 gates.
+
+## M12.3 staged runtime privilege rehearsal
+
+The offline ledger has a separate candidate runtime grant script at
+`migration/offline-activation/runtime_grants.sql`. It is intended for the
+schema owner in a disposable rehearsal after applying `ledger.sql`.
+It requires a restricted `chezhi_runtime` login, distinct from the
+schema/table owner, rejects inherited or direct mutation and grant-option
+privileges, and grants only schema USAGE and table SELECT/INSERT in a
+transaction. Existing excessive privileges cause refusal, not silent repair.
+The PostgreSQL acceptance suite installs these scripts in a dedicated test
+database, checks repeat application, positive read/insert privileges,
+negative UPDATE/DELETE/TRUNCATE/schema CREATE operations and refusal after
+an excessive column-level UPDATE grant.
+
+This is a staged migration prerequisite, not production enablement.
+The main schema history remains v9. Before promoting a formal migration,
+update the versioned catalog and role checks, deployment and backup
+contracts, and exercise migration from a v9 backup and recovery of a
+populated issuance ledger with nonce reconciliation. Old binaries require
+their exact schema version, so schema changes need an explicit maintenance
+and forward-recovery plan. Do not set the development flag on a live
+database or apply these candidate scripts there.
