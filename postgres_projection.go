@@ -40,7 +40,7 @@ SELECT EXISTS (SELECT FROM source)
         SELECT FROM expected e CROSS JOIN source s
         WHERE NOT EXISTS (SELECT FROM pg_trigger t JOIN pg_proc f ON f.oid=t.tgfoid
             WHERE t.tgrelid=s.oid AND t.tgname=e.name AND t.tgtype=e.event
-            AND t.tgenabled='O' AND NOT t.tgisinternal
+            AND (t.tgenabled='O' OR ($1 AND t.tgenabled='D')) AND NOT t.tgisinternal
             AND t.tgoldtable IS NOT DISTINCT FROM e.old_alias
             AND t.tgnewtable IS NOT DISTINCT FROM e.new_alias
             AND t.tgfoid=to_regprocedure('chezhi_perf_projection.maintain()')
@@ -56,16 +56,16 @@ SELECT EXISTS (SELECT FROM source)
         WHERE i.indexrelid=to_regclass('public.chezhi_perf_expiry_boundary')
         AND i.indrelid=s.oid AND i.indisvalid AND i.indisready)`
 
-func checkProjectionCatalog(ctx context.Context, tx *sql.Tx) error {
+func checkProjectionCatalog(ctx context.Context, tx *sql.Tx, allowDisabled bool) error {
 	var ok bool
-	if err := tx.QueryRowContext(ctx, projectionCatalog).Scan(&ok); err != nil || !ok {
+	if err := tx.QueryRowContext(ctx, projectionCatalog, allowDisabled).Scan(&ok); err != nil || !ok {
 		return errProjection
 	}
 	return nil
 }
 
 func checkProjection(ctx context.Context, tx *sql.Tx, runtime bool) error {
-	if err := checkProjectionCatalog(ctx, tx); err != nil {
+	if err := checkProjectionCatalog(ctx, tx, false); err != nil {
 		return err
 	}
 	var ok bool
@@ -100,7 +100,7 @@ func (p *postgresStore) refreshProjection(ctx context.Context) error {
 	return err
 }
 
-func (p *postgresStore) maintainProjection(ctx context.Context, database, runtime string, install bool) error {
+func (p *postgresStore) maintainProjection(ctx context.Context, database, runtime, command string) error {
 	return p.transaction(ctx, &sql.TxOptions{}, func(ctx context.Context, tx *sql.Tx) error {
 		var ok bool
 		if err := tx.QueryRowContext(ctx, "SELECT current_database()=$1", database).Scan(&ok); err != nil || !ok {
@@ -127,15 +127,25 @@ func (p *postgresStore) maintainProjection(ctx context.Context, database, runtim
             AND NOT EXISTS (SELECT FROM pg_auth_members m WHERE m.member=r.oid))`, runtime).Scan(&ok); err != nil || !ok {
 			return errors.New("projection requires a restricted PostgreSQL runtime role")
 		}
-		if install {
+		if command == "db-projection-install" {
 			if err := dbExec(ctx, tx, projectionSchema); err != nil {
 				return errors.New("cannot install PostgreSQL projection into the existing database")
 			}
 		} else {
-			if err := checkProjectionCatalog(ctx, tx); err != nil {
+			if err := checkProjectionCatalog(ctx, tx, true); err != nil {
 				return err
 			}
+			const insert = "TRIGGER chezhi_perf_projection_insert"
+			const update = "TRIGGER chezhi_perf_projection_update"
+			const remove = "TRIGGER chezhi_perf_projection_delete"
+			const alter = "ALTER TABLE public.chezhi_cards "
+			if command == "db-projection-disable" {
+				return dbExec(ctx, tx, alter+"DISABLE "+insert+", DISABLE "+update+", DISABLE "+remove)
+			}
 			if err := dbExec(ctx, tx, projectionRebuild); err != nil {
+				return errProjection
+			}
+			if err := dbExec(ctx, tx, alter+"ENABLE "+insert+", ENABLE "+update+", ENABLE "+remove); err != nil {
 				return errProjection
 			}
 		}

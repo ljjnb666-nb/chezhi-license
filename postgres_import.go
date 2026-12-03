@@ -218,13 +218,9 @@ func databaseCommand(ctx context.Context, args []string) error {
 	command := args[0]
 	var d legacyData
 	profile := ""
-	if command == "db-projection-install" {
+	if command == "db-projection-install" || command == "db-projection-rebuild" || command == "db-projection-disable" {
 		if len(args) != 3 {
-			return errors.New("usage: db-projection-install <database-name> <runtime-role>")
-		}
-	} else if command == "db-projection-rebuild" {
-		if len(args) != 3 {
-			return errors.New("usage: db-projection-rebuild <database-name> <runtime-role>")
+			return errors.New("usage: " + command + " <database-name> <runtime-role>")
 		}
 	} else if command == "db-set-signing-key" {
 		if len(args) != 4 { return errors.New("usage: db-set-signing-key <database-name> <none|current-key-id> <public-key-hex>") }
@@ -282,11 +278,11 @@ func databaseCommand(ctx context.Context, args []string) error {
 	}
 	defer p.db.Close()
 	switch command {
-	case "db-projection-install", "db-projection-rebuild":
+	case "db-projection-install", "db-projection-rebuild", "db-projection-disable":
 		if err = p.checkSchema(ctx); err != nil {
 			return err
 		}
-		err = p.maintainProjection(ctx, args[1], args[2], command == "db-projection-install")
+		err = p.maintainProjection(ctx, args[1], args[2], command)
 	case "db-signing-info":
 		if err = p.checkSchema(ctx); err != nil { return err }
 		err = p.printSigningInfo(ctx)

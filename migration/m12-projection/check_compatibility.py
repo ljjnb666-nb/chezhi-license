@@ -217,7 +217,14 @@ def main():
         assert sql(SOURCE, "SELECT count(*) FROM public.chezhi_cards") == "402"
         assert sql(RESTORED, "SELECT count(*) FROM public.chezhi_orders") == "10"
         assert sql(RESTORED, "SELECT count(*) FROM public.chezhi_cards") == "604"
-    print("M12_PROJECTION_V9_COMPATIBILITY_PASS offline_gate=pass legacy_issue=pass logical_restore=pass drift_isolated=pass")
+        before = business_rows(RESTORED)
+        cmd(RESTORED, "postgres", "db-projection-disable", RESTORED, RUNTIME)
+        assert business_rows(RESTORED) == before
+        issue(RESTORED, scratch, password, "m12-after-disable")
+        assert sql(RESTORED, "SELECT chezhi_perf_projection.matches_source()") == "f"
+        cmd(RESTORED, "postgres", "db-projection-rebuild", RESTORED, RUNTIME)
+        cmd(RESTORED, RUNTIME, "db-check", "--projection")
+    print("M12_PROJECTION_V9_COMPATIBILITY_PASS offline_gate=pass legacy_issue=pass logical_restore=pass drift_isolated=pass trigger_rollback=pass")
 
 
 if __name__ == "__main__":
