@@ -226,6 +226,16 @@ def main():
         sql(offline_stage, f"GRANT UPDATE (revision) ON {ledger} TO {runtime_role}")
         expect_sql_failure(stdin=offline_grants)
         sql(offline_stage, f"REVOKE UPDATE (revision) ON {ledger} FROM {runtime_role}")
+        for privilege, revoke in (
+            (f"GRANT SELECT ON {ledger} TO PUBLIC", f"REVOKE SELECT ON {ledger} FROM PUBLIC"),
+            (f"GRANT MAINTAIN ON {ledger} TO {runtime_role}", f"REVOKE MAINTAIN ON {ledger} FROM {runtime_role}"),
+            (f"GRANT pg_read_all_data TO {runtime_role}", f"REVOKE pg_read_all_data FROM {runtime_role}"),
+        ):
+            sql(offline_stage, privilege)
+            try:
+                expect_sql_failure(stdin=offline_grants)
+            finally:
+                sql(offline_stage, revoke)
         sql(offline_stage, stdin=offline_grants)
         print("PASS isolated offline ledger grants, append-only runtime and excess privilege rejection", flush=True)
         # Populate an actual FK-linked ledger row with synthetic digests.
