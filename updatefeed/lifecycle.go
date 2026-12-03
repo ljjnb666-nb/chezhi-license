@@ -44,10 +44,14 @@ type CatalogWatch struct {
 // WatchCatalog can classify an expired but authentic envelope. It does not
 // authorize installation or publication.
 func WatchCatalog(body []byte, keys []ed25519.PublicKey, channel string, floor uint64, expectedDigest string, now time.Time, warning time.Duration) (CatalogWatch, error) {
+	return WatchCatalogForSchema(body, keys, Schema, channel, floor, expectedDigest, now, warning)
+}
+
+func WatchCatalogForSchema(body []byte, keys []ed25519.PublicKey, schema, channel string, floor uint64, expectedDigest string, now time.Time, warning time.Duration) (CatalogWatch, error) {
 	if floor == 0 || warning <= 0 || warning > 7*24*time.Hour || (expectedDigest != "" && !shaRE.MatchString(expectedDigest)) {
 		return CatalogWatch{}, errors.New("invalid catalog watch policy")
 	}
-	catalog, checkpoint, err := authenticateEnvelope(body, keys, channel, now, true)
+	catalog, checkpoint, err := authenticateEnvelopeForSchema(body, keys, schema, channel, now, true)
 	if err != nil {
 		return CatalogWatch{}, err
 	}
@@ -65,10 +69,14 @@ func WatchCatalog(body []byte, keys []ed25519.PublicKey, channel string, floor u
 
 // ProbeRelease requires the exact, current publication before a full network probe.
 func ProbeRelease(body []byte, keys []ed25519.PublicKey, channel string, floor uint64, digest string, now time.Time) (Release, error) {
+	return ProbeReleaseForSchema(body, keys, Schema, channel, floor, digest, now)
+}
+
+func ProbeReleaseForSchema(body []byte, keys []ed25519.PublicKey, schema, channel string, floor uint64, digest string, now time.Time) (Release, error) {
 	if floor == 0 || !shaRE.MatchString(digest) {
 		return Release{}, errors.New("a sequence floor and pinned publication digest are required")
 	}
-	catalog, checkpoint, err := authenticateEnvelope(body, keys, channel, now, false)
+	catalog, checkpoint, err := authenticateEnvelopeForSchema(body, keys, schema, channel, now, false)
 	if err != nil {
 		return Release{}, err
 	}
@@ -81,10 +89,14 @@ func ProbeRelease(body []byte, keys []ed25519.PublicKey, channel string, floor u
 // PlanRenewal derives the next catalog from an explicitly identified signed
 // publication, preserving release and withdrawal policy exactly.
 func PlanRenewal(body []byte, keys []ed25519.PublicKey, channel, previousDigest string, now time.Time, lifetime time.Duration) (Catalog, error) {
+	return PlanRenewalForSchema(body, keys, Schema, channel, previousDigest, now, lifetime)
+}
+
+func PlanRenewalForSchema(body []byte, keys []ed25519.PublicKey, schema, channel, previousDigest string, now time.Time, lifetime time.Duration) (Catalog, error) {
 	if !shaRE.MatchString(previousDigest) || lifetime <= 0 || lifetime > 7*24*time.Hour {
 		return Catalog{}, errors.New("expected prior catalog digest and explicit renewal lifetime")
 	}
-	previous, checkpoint, err := authenticateEnvelope(body, keys, channel, now, true)
+	previous, checkpoint, err := authenticateEnvelopeForSchema(body, keys, schema, channel, now, true)
 	if err != nil {
 		return Catalog{}, err
 	}
@@ -97,5 +109,8 @@ func PlanRenewal(body []byte, keys []ed25519.PublicKey, channel, previousDigest 
 	}
 	previous.Sequence++
 	previous.Issued, previous.Expires = now.UTC(), expires.UTC()
+	if schema == SelfSignedSchema && previous.Release != nil {
+		previous.Release.PackageSignature = ""
+	}
 	return previous, nil
 }

@@ -23,11 +23,11 @@ func (p *postgresStore) dashboardPage(ctx context.Context, v *View, q url.Values
 		var err error
 		switch v.Section {
 		case "overview":
-			err = readOverview(ctx, tx, v.Now, &d, &o)
+			err = p.readOverview(ctx, tx, v.Now, &d, &o)
 		case "cards":
 			err = readCardsPage(ctx, tx, v.Now, &d, q)
 		case "orders":
-			err = readOrdersPage(ctx, tx, &o, q)
+			err = p.readOrdersPage(ctx, tx, &o, q)
 		case "devices":
 			err = readDevicesPage(ctx, tx, v.Now, &o, q)
 		case "audit":
@@ -70,11 +70,25 @@ SELECT grouping(day),day,coalesce(sum(cards) FILTER (WHERE paid),0),
     coalesce(sum(unused),0),coalesce(sum(unbound),0)
 FROM sales GROUP BY GROUPING SETS ((day),())`
 
-func readOverview(ctx context.Context, tx *sql.Tx, now time.Time, d *Dashboard, o *Operations) error {
+func (p *postgresStore) dashboardQuery(legacy, projected string) (string, error) {
+	if p.projection == nil {
+		return legacy, nil
+	}
+	if !p.projection.healthy.Load() {
+		return "", errProjection
+	}
+	return projected, nil
+}
+
+func (p *postgresStore) readOverview(ctx context.Context, tx *sql.Tx, now time.Time, d *Dashboard, o *Operations) error {
+	query, err := p.dashboardQuery(overviewCombinedSQL, projectionOverview)
+	if err != nil {
+		return err
+	}
 	t := now.In(beijing)
 	midnight := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, beijing)
 	o.Trend = emptyTrend(now)
-	rows, err := tx.QueryContext(ctx, overviewCombinedSQL, sqlTime(now),
+	rows, err := tx.QueryContext(ctx, query, sqlTime(now),
 		sqlTime(midnight.AddDate(0, 0, -6)), sqlTime(midnight.AddDate(0, 0, 1)))
 	if err != nil {
 		return errDatabase
@@ -186,10 +200,14 @@ SELECT t.n,d.ref IS NOT NULL,coalesce(d.ref,''),coalesce(d.channel,''),coalesce(
     coalesce(d.days,0),coalesce(d.cards,0),coalesce(d.activated,0),coalesce(d.revoked,0),coalesce(d.cents,0)
 FROM totals t LEFT JOIN details d ON true ORDER BY d.position DESC`
 
-func readUnfilteredOrdersPage(ctx context.Context, tx *sql.Tx, o *Operations, q url.Values) error {
+func (p *postgresStore) readUnfilteredOrdersPage(ctx context.Context, tx *sql.Tx, o *Operations, q url.Values) error {
+	query, err := p.dashboardQuery(ordersUnfilteredPageSQL, projectionOrders)
+	if err != nil {
+		return err
+	}
 	requested, err := strconv.Atoi(q.Get("op"))
 	if err != nil || requested < 1 { requested = 1 }
-	rows, err := tx.QueryContext(ctx, ordersUnfilteredPageSQL, requested)
+	rows, err := tx.QueryContext(ctx, query, requested)
 	if err != nil { return errDatabase }
 	defer rows.Close()
 	seen := false
@@ -216,8 +234,10 @@ func readUnfilteredOrdersPage(ctx context.Context, tx *sql.Tx, o *Operations, q 
 	return nil
 }
 
-func readOrdersPage(ctx context.Context, tx *sql.Tx, o *Operations, q url.Values) error {
-	if o.Channel == "" && o.Q == "" { return readUnfilteredOrdersPage(ctx, tx, o, q) }
+func (p *postgresStore) readOrdersPage(ctx context.Context, tx *sql.Tx, o *Operations, q url.Values) error {
+	if o.Channel == "" && o.Q == "" {
+		return p.readUnfilteredOrdersPage(ctx, tx, o, q)
+	}
 	args := []any{o.Channel, strings.ToLower(o.Q)}
 	if tx.QueryRowContext(ctx, "SELECT count(*) FROM chezhi_orders o"+orderFilterSQL+
 		" AND EXISTS (SELECT 1 FROM chezhi_cards c WHERE c.ref=o.ref)", args...).Scan(&o.Count) != nil {

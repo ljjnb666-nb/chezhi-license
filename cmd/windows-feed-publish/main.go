@@ -116,6 +116,7 @@ func run(args []string, out io.Writer) error {
 	bucket := f.String("bucket", "", "existing private R2 bucket")
 	envelope := f.String("envelope", "", "signed catalog envelope file")
 	keyFile := f.String("keys", "", "active hex Ed25519 public keys")
+	packageKeyFile := f.String("setup-keys", "", "independent hex Ed25519 Setup public keys for self-signed scope")
 	previousKeyFile := f.String("previous-keys", "", "historical public keys for the pinned prior catalog")
 	approval := f.String("approval", "", "signed review record from the Owner console")
 	reviewKeyFile := f.String("review-key", "", "independently pinned review public key")
@@ -128,6 +129,7 @@ func run(args []string, out io.Writer) error {
 	f.Uint64Var(&req.Floor, "floor", 0, "first trusted publication sequence")
 	f.BoolVar(&req.Initialize, "initialize", false, "explicitly initialize an unpublished channel")
 	f.BoolVar(&req.Withdraw, "withdraw", false, "publish a signed withdrawal")
+	selfSigned := f.Bool("self-signed", false, "select the independent Ed25519 Setup publication scope")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -137,6 +139,15 @@ func run(args []string, out io.Writer) error {
 	keys, err := readPublicKeys(*keyFile)
 	if err != nil {
 		return err
+	}
+	if *selfSigned {
+		req.Schema = updatefeed.SelfSignedSchema
+		req.PackageKeys, err = readPublicKeys(*packageKeyFile)
+		if err != nil {
+			return err
+		}
+	} else if *packageKeyFile != "" {
+		return errors.New("Setup Ed25519 keys require the self-signed scope")
 	}
 	if *previousKeyFile != "" {
 		if req.Initialize || req.Previous == "" {
@@ -186,7 +197,9 @@ func run(args []string, out io.Writer) error {
 			return errors.New("regular Setup file required")
 		}
 		req.Setup = f
-		req.VerifySetupPublisher = func(expected string) error { return verifySetupPublisher(f, expected) }
+		if !*selfSigned {
+			req.VerifySetupPublisher = func(expected string) error { return verifySetupPublisher(f, expected) }
+		}
 	}
 	access, secret := os.Getenv("AWS_ACCESS_KEY_ID"), os.Getenv("AWS_SECRET_ACCESS_KEY")
 	if access == "" || secret == "" {

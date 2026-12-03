@@ -1,5 +1,7 @@
 # Termux ARM64 local staging candidate (P6)
 
+For current release gates, see the [M12 acceptance matrix](../../M12-ACCEPTANCE.md). The earlier milestone records below retain their historical prerequisites and outcomes.
+
 This is an experimental standalone licensing service deployment, not a
 production release or a campus-network client. No root, Docker, or Windows
 helper is required. The first profile binds HTTPS to 127.0.0.1:18443,

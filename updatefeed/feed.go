@@ -18,6 +18,7 @@ import (
 )
 
 const Schema = "chezhi.windows-update.v1"
+const SelfSignedSchema = "chezhi.windows-update.self-signed.v1"
 const MaxFeed = 32 << 10
 const MaxPackage = 512 << 20
 
@@ -26,15 +27,16 @@ var shaRE = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var commitRE = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 type Release struct {
-	Version         string `json:"version"`
-	Commit          string `json:"commit"`
-	Notes           string `json:"notes"`
-	Policy          string `json:"policy"`
-	PackageSHA256   string `json:"package_sha256"`
-	PublisherSHA256 string `json:"publisher_sha256"`
-	Bytes           int64  `json:"bytes"`
-	RolloutPercent  uint8  `json:"rollout_percent,omitempty"`
-	MinimumVersion  string `json:"minimum_version,omitempty"`
+	Version          string `json:"version"`
+	Commit           string `json:"commit"`
+	Notes            string `json:"notes"`
+	Policy           string `json:"policy"`
+	PackageSHA256    string `json:"package_sha256"`
+	PublisherSHA256  string `json:"publisher_sha256,omitempty"`
+	Bytes            int64  `json:"bytes"`
+	RolloutPercent   uint8  `json:"rollout_percent,omitempty"`
+	MinimumVersion   string `json:"minimum_version,omitempty"`
+	PackageSignature string `json:"package_signature,omitempty"`
 }
 
 type Catalog struct {
@@ -54,6 +56,11 @@ type Checkpoint struct {
 // Accept verifies a single channel and returns the checkpoint that must be saved
 // by the caller before offering an installation. A nil release disables offers.
 func Accept(raw, signature []byte, keys []ed25519.PublicKey, channel string, checkpoint Checkpoint, now time.Time) (Catalog, Checkpoint, error) {
+	return AcceptForSchema(raw, signature, keys, Schema, channel, checkpoint, now)
+}
+
+// AcceptForSchema holds the caller to one locally selected trust scope.
+func AcceptForSchema(raw, signature []byte, keys []ed25519.PublicKey, schema, channel string, checkpoint Checkpoint, now time.Time) (Catalog, Checkpoint, error) {
 	var result Catalog
 	if len(raw) == 0 || len(raw) > MaxFeed || len(signature) != ed25519.SignatureSize {
 		return result, checkpoint, errors.New("invalid feed size")
@@ -78,7 +85,8 @@ func Accept(raw, signature []byte, keys []ed25519.PublicKey, channel string, che
 	if err != nil || !bytes.Equal(raw, canonical) {
 		return Catalog{}, checkpoint, errors.New("catalog is not canonical")
 	}
-	if result.Schema != Schema || (channel != "stable" && channel != "internal") || channel != result.Channel || result.Sequence == 0 {
+	if (schema != Schema && schema != SelfSignedSchema) || result.Schema != schema ||
+		(channel != "stable" && channel != "internal") || channel != result.Channel || result.Sequence == 0 {
 		return Catalog{}, checkpoint, errors.New("invalid catalog scope")
 	}
 	if result.Issued.IsZero() || result.Expires.IsZero() || now.Before(result.Issued) || !now.Before(result.Expires) || result.Expires.Sub(result.Issued) > 7*24*time.Hour {
@@ -90,9 +98,13 @@ func Accept(raw, signature []byte, keys []ed25519.PublicKey, channel string, che
 		return Catalog{}, checkpoint, errors.New("catalog replay or sequence conflict")
 	}
 	if r := result.Release; r != nil {
-		if !commitRE.MatchString(r.Commit) || len(r.Notes) > 8192 || !shaRE.MatchString(r.PackageSHA256) || !shaRE.MatchString(r.PublisherSHA256) || r.Bytes < 1 || r.Bytes > MaxPackage ||
+		if !commitRE.MatchString(r.Commit) || len(r.Notes) > 8192 || !shaRE.MatchString(r.PackageSHA256) || r.Bytes < 1 || r.Bytes > MaxPackage ||
 			ValidateReleasePolicy(r.Version, r.Policy, r.RolloutPercent, r.MinimumVersion) != nil {
 			return Catalog{}, checkpoint, errors.New("invalid release metadata")
+		}
+		if schema == Schema && (!shaRE.MatchString(r.PublisherSHA256) || r.PackageSignature != "") ||
+			schema == SelfSignedSchema && (r.PublisherSHA256 != "" || !packageSignatureRE.MatchString(r.PackageSignature)) {
+			return Catalog{}, checkpoint, errors.New("release proof does not match catalog trust scope")
 		}
 	}
 	return result, next, nil

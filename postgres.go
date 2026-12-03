@@ -51,6 +51,7 @@ var errAccountChanged = errors.New("account configuration changed; retry")
 type postgresStore struct {
 	db         *sql.DB
 	deployment *deploymentLease
+	projection *dashboardProjection
 }
 
 func openPostgres(ctx context.Context, dsn string) (*postgresStore, error) {
@@ -271,6 +272,30 @@ func insertCard(ctx context.Context, tx *sql.Tx, c Card) error {
 	return dbExec(ctx, tx, `INSERT INTO chezhi_cards (id,hash,prefix,ref,created,days,activated,expires,device,revoked)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, c.ID, c.Hash, c.Prefix, c.SaleRef, sqlTime(c.Created), c.Days, sqlOptionalTime(c.Activated), sqlOptionalTime(c.Expires), c.Device, c.Revoked)
 }
+
+// Newly issued cards share an order and have no activation state. Insert them
+// in issuance order so database positions match the order of the returned keys.
+func insertIssuedCards(ctx context.Context, tx *sql.Tx, cards []Card, bind bool) error {
+	ids := make([]string, len(cards))
+	hashes := make([]string, len(cards))
+	prefixes := make([]string, len(cards))
+	for i, c := range cards {
+		ids[i], hashes[i], prefixes[i] = c.ID, c.Hash, c.Prefix
+	}
+	order := cards[0]
+	if err := dbExec(ctx, tx, `INSERT INTO chezhi_cards (id,hash,prefix,ref,created,days)
+        SELECT id,hash,prefix,$4,$5::numeric,$6
+        FROM unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY AS issued(id,hash,prefix,ordinal)
+        ORDER BY ordinal`, pq.Array(ids), pq.Array(hashes), pq.Array(prefixes), order.SaleRef, sqlTime(order.Created), order.Days); err != nil {
+		return err
+	}
+	if bind {
+		return dbExec(ctx, tx, `INSERT INTO chezhi_secure_bindings(card_id,public_key,revision)
+            SELECT id,'',1 FROM unnest($1::text[]) AS issued(id)`, pq.Array(ids))
+	}
+	return nil
+}
+
 func appendAudit(ctx context.Context, tx *sql.Tx, a Audit) error {
 	return dbExec(ctx, tx, `INSERT INTO chezhi_audit(occurred,action,card_id,actor,target) VALUES ($1,$2,nullif($3,''),$4,$5)`,
 		sqlTime(a.At), a.Action, a.CardID, a.Actor, a.Target)
@@ -365,11 +390,8 @@ func (p *postgresStore) mutate(ctx context.Context, scope mutationScope, apply f
 			}
 			policy, err := readSigningPolicy(ctx, tx)
 			if err != nil { return err }
-			for _, c := range next.Cards {
-				if err = insertCard(ctx, tx, c); err != nil { return err }
-				if policy != nil {
-					if err := dbExec(ctx, tx, "INSERT INTO chezhi_secure_bindings(card_id,public_key,revision) VALUES ($1,'',1)", c.ID); err != nil { return err }
-				}
+			if err = insertIssuedCards(ctx, tx, next.Cards, policy != nil); err != nil {
+				return err
 			}
 		} else {
 			for i, c := range next.Cards {

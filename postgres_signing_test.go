@@ -71,8 +71,16 @@ func TestPostgresSigningPolicyV2(t *testing.T) {
 	if err!=nil{t.Fatal(err)}
 	defer peer.db.Close()
 	if _,err:=peer.configureSigner(ctx);err!=nil{t.Fatal("peer signer",err)}
-	keys,err:=s.issue(30,1,100,"test","secure-only-fixture")
-	if err!=nil{t.Fatal(err)}
+	keys, err := s.issue(30, 100, 100, "test", "secure-only-fixture")
+	if err != nil || len(keys) != 100 {
+		t.Fatalf("secure batch issuance: %d cards, %v", len(keys), err)
+	}
+	var bindings int
+	if err := s.pg.db.QueryRow(`SELECT count(*) FROM chezhi_cards c
+        JOIN chezhi_secure_bindings b ON b.card_id=c.id
+        WHERE c.ref='secure-only-fixture' AND b.public_key='' AND b.revision=1`).Scan(&bindings); err != nil || bindings != len(keys) {
+		t.Fatalf("secure batch bindings: %d, %v", bindings, err)
+	}
 	legacy,err:=s.validate(keys[0],"legacy")
 	if err!=nil || legacy.Valid || legacy.Reason!="secure_protocol_required"{t.Fatal("new card permits legacy activation",legacy,err)}
 

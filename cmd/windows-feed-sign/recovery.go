@@ -13,7 +13,7 @@ import (
 	"chezhi.local/licenseprototype/updatefeed"
 )
 
-func signRecovery(args []string) error {
+func signRecovery(args []string, scope string) error {
 	if len(args) != 3 {
 		return errors.New("usage: windows-feed-sign recovery grant.json dedicated-recovery-pkcs8.pem new-output-directory")
 	}
@@ -39,6 +39,13 @@ func signRecovery(args []string) error {
 	if err != nil {
 		return err
 	}
+	var packageKeys []ed25519.PublicKey
+	if scope == updatefeed.SelfSignedSchema {
+		packageKeys, err = updatefeed.ParsePublicKeys([]byte(strings.Join(grant.PackageKeys, " ")))
+		if err != nil {
+			return err
+		}
+	}
 	raw, err := json.Marshal(grant)
 	if err != nil {
 		return err
@@ -49,7 +56,8 @@ func signRecovery(args []string) error {
 	}
 	defer clear(key)
 	signature := ed25519.Sign(key, raw)
-	if _, _, err := updatefeed.VerifyRecovery(raw, signature, key.Public().(ed25519.PublicKey), grant.Channel, grant.Floor, keys); err != nil {
+	if _, _, err := updatefeed.VerifyRecoveryForSchema(raw, signature, key.Public().(ed25519.PublicKey),
+		scope, grant.Channel, grant.Floor, keys, packageKeys); err != nil {
 		return err
 	}
 	if err := os.Mkdir(args[2], 0700); err != nil {

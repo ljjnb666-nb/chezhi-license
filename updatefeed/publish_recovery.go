@@ -36,7 +36,8 @@ func recoveryPublicationTrust(req PublishRequest, keys []ed25519.PublicKey) (pub
 			return publicationTrust{}, errors.New("recovery authority must be independent of historical catalog keys")
 		}
 	}
-	grant, digest, err := VerifyRecovery(recovery.Grant, recovery.Signature, recovery.Authority, req.Channel, req.Floor, keys)
+	grant, digest, err := VerifyRecoveryForSchema(recovery.Grant, recovery.Signature, recovery.Authority,
+		req.Schema, req.Channel, req.Floor, keys, req.PackageKeys)
 	if err != nil {
 		return publicationTrust{}, err
 	}

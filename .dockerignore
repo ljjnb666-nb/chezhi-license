@@ -20,3 +20,6 @@
 !internal/licenseclient/*.go
 !updatefeed/
 !updatefeed/*.go
+!migration/
+!migration/m12-projection/
+!migration/m12-projection/*.sql

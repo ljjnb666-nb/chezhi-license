@@ -478,10 +478,10 @@ jobs:
           enforce=0
           if [ "$ENFORCE_TARGET" = true ]; then enforce=1; fi
           candidate_status=0
-          CHEZHI_REQUIRE_PERF="$enforce" CHEZHI_REQUIRE_CAPACITY=1 python3 migration/server_acceptance.py ./bin/performance/optimized | tee bin/performance/optimized.txt || candidate_status=$?
+          CHEZHI_TEST_PROJECTION=1 CHEZHI_REQUIRE_PERF="$enforce" CHEZHI_REQUIRE_CAPACITY=1 python3 migration/server_acceptance.py ./bin/performance/optimized | tee bin/performance/optimized.txt || candidate_status=$?
           repeat_status=0
           # Fresh disposable database and processes; run again even after a failure.
-          CHEZHI_REQUIRE_CAPACITY=1 CHEZHI_PLAN_DIR=bin/performance/plans/repeat python3 migration/server_acceptance.py ./bin/performance/optimized | tee bin/performance/optimized-repeat.txt || repeat_status=$?
+          CHEZHI_TEST_PROJECTION=1 CHEZHI_REQUIRE_CAPACITY=1 CHEZHI_PLAN_DIR=bin/performance/plans/repeat python3 migration/server_acceptance.py ./bin/performance/optimized | tee bin/performance/optimized-repeat.txt || repeat_status=$?
           {
             echo "### HTTPS 500 ms target (median of three trial P95s)"
             echo "Baseline exit: $baseline_status; candidate exit: $candidate_status; repeat exit: $repeat_status"

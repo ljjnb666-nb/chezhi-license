@@ -2,7 +2,10 @@
 import os
 from pathlib import Path
 import pty
+import subprocess
 import sys
+import tempfile
+from unittest.mock import patch
 
 from device import BINARIES, Device
 from engine import Engine
@@ -75,6 +78,58 @@ def install_with_pty(engine):
     return answered
 
 
+def verify_restore_rejects_sequence_drift(device, archive):
+    command = device.command
+    changed = False
+
+    def drift(name, *args, **kwargs):
+        nonlocal changed
+        result = command(name, *args, **kwargs)
+        if name == "pg_restore" and "-d" in args and args[args.index("-d") + 1] == "m10_verify":
+            socket_path = Path(args[args.index("-h") + 1])
+            assert socket_path.parent == HOME and socket_path.name.startswith(".m10r-")
+            command("psql", "-X", "-v", "ON_ERROR_STOP=1", "-h", socket_path, "-p", "55449",
+                    "-U", "m10_restore", "-d", "m10_verify", "-c",
+                    "SELECT pg_catalog.setval('public.chezhi_cards_position_seq', last_value + 3, is_called) "
+                    "FROM public.chezhi_cards_position_seq")
+            changed = True
+        return result
+
+    with patch.object(device, "command", side_effect=drift):
+        try:
+            device.restore_dump(archive)
+        except Hold as failure:
+            assert changed and str(failure) == "isolated_restore_data_mismatch"
+        else:
+            raise AssertionError("restore accepted a changed sequence")
+    print("M10_REAL_RESTORE_SEQUENCE_DRIFT_REJECTED", flush=True)
+
+
+def verify_encrypted_restore(engine, device, root):
+    with tempfile.TemporaryDirectory(prefix=".age-fixture-", dir=HOME) as folder:
+        identity = Path(folder) / "identity.txt"
+        subprocess.run(["age-keygen", "-o", str(identity)], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        recipient = subprocess.check_output(["age-keygen", "-y", str(identity)]).strip()
+        atomic(root / "backup-recipient", recipient + b"\n")
+        try:
+            result = engine.run("restore-test", True)
+            assert result["restore"] == "pass" and result["tables"] >= 12 and result["encrypted_copy_staged"]
+            backup = root / engine.load()["id"] / "backup"
+            assert {item.name for item in backup.iterdir()} == {
+                "database.dump", "database.sha256", "database.dump.age", "ciphertext.sha256"}
+            ciphertext = backup / "database.dump.age"
+            assert device.hash(ciphertext) == (backup / "ciphertext.sha256").read_text().strip()
+            recovered = Path(folder) / "database.dump"
+            device.command("age", "-d", "-i", identity, "-o", recovered, ciphertext)
+            assert device.hash(recovered) == result["sha256"] == (backup / "database.sha256").read_text().strip()
+            assert device.restore_dump(recovered) == result["tables"]
+            print("M10_AGE_ENCRYPTED_BACKUP_DECRYPT_AND_RESTORE_OK", flush=True)
+            verify_restore_rejects_sequence_drift(device, recovered)
+        finally:
+            (root / "backup-recipient").unlink()
+
+
 def main():
     os.umask(0o077)
     os.environ["HOME"] = str(HOME)
@@ -86,8 +141,7 @@ def main():
         assert install_with_pty(engine)
         assert device.source_ready() and device.gateway_ready()
         assert engine.run("adopt", True)["sequence"] == 10
-        dump = engine.run("restore-test", True)
-        assert dump["restore"] == "pass" and dump["tables"] >= 12
+        verify_encrypted_restore(engine, device, root)
         device.sequence = 11
         before = (device.source / "pgdata/PG_VERSION").read_bytes()
         identity = device.capture_identity()

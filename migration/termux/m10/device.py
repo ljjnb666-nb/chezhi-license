@@ -30,6 +30,7 @@ class Device:
         self.home, self.root = home, root
         self.source = home / ".chezhi-license-staging"
         self.admin = home / ".chezhi-admin-gateway"
+        self.license_tunnel = home / ".cloudflared/chezhi-m84/managed-v1"
         self.gateway = home / ".chezhi-gateway-local-v2"
         self.m9 = home / ".chezhi-m9"
         self.r2 = home / ".chezhi-r2"
@@ -292,38 +293,68 @@ class Device:
                             "--cacert", self.admin / "tls/ca.pem", "--resolve", "admin.082515.online:18447:127.0.0.1",
                             "-H", "Host: admin.082515.online", "https://admin.082515.online:18447/login", ok=False).stdout == b"403"
 
+    def managed_public(self):
+        return self.admin.exists() or self.license_tunnel.exists()
+
+    def require_connectors(self):
+        if not self.connector(18446) or not self.connector(18448):
+            raise Hold("public_network_not_stable")
+
     def preupgrade(self):
         self.compatible_database()
-        # A local-only installation needs no WAN. Managed public connectors must both stabilize.
-        public = self.admin.exists() or (self.home / ".cloudflared/chezhi-m84/managed-v1").exists()
-        if public:
+        if self.managed_public():
             for check in range(4):
-                if not self.connector(18446) or not self.connector(18448):
-                    raise Hold("public_network_not_stable")
+                self.require_connectors()
                 if check < 3:
                     time.sleep(10)
 
+    def check_before_stop(self, target):
+        self.compatible_database()
+        if self.managed_public():
+            self.require_connectors()
+        expected = self.layout(target)["boot"]
+        if {path.name for path in self.checked_boot_paths(expected)} != set(expected):
+            raise Hold("unexpected_boot_entry")
+
     def backup_and_restore(self, target):
         self.compatible_database()
-        backup = private_dir(target / "backup", create=True)
-        dump = backup / "database.dump"
-        if dump.exists():
+        private_dir(target)
+        backup = target / "backup"
+        if backup.exists() or backup.is_symlink():
             raise Hold("unexpected_backup_collision")
-        env = self.env | {"PGPASSFILE": str(self.source / "pgpass")}
-        self.command("pg_dump", "-w", "-h", "127.0.0.1", "-p", "55439", "-U", "chezhi_migrator", "-d", "chezhi",
-                     "--serializable-deferrable", "-Fc", "--no-owner", "--no-acl", "-f", dump, timeout=300, env=env)
-        data = read_file(dump, MAX_ARCHIVE)
-        atomic(backup / "database.sha256", (sha(data) + "\n").encode())
-        tables = self.restore_dump(dump)
-        # An optional pre-provisioned recipient permits encrypted off-device transfer.
         recipient = self.root / "backup-recipient"
-        if recipient.exists():
+        value = None
+        if recipient.exists() or recipient.is_symlink():
             value = read_file(recipient, 200).strip().decode("ascii")
             if not re.fullmatch(r"age1[0-9a-z]{58}", value):
                 raise Hold("invalid_backup_recipient")
-            self.command("age", "-r", value, "-o", backup / "database.dump.age", dump, timeout=120)
-            atomic(backup / "ciphertext.sha256", (self.hash(backup / "database.dump.age") + "\n").encode())
-        return {"restore": "pass", "tables": tables, "sha256": sha(data), "encrypted_copy_staged": recipient.exists()}
+        env = self.env | {"PGPASSFILE": str(self.source / "pgpass")}
+        with tempfile.TemporaryDirectory(prefix=".backup-staging-", dir=target) as folder:
+            staging = Path(folder)
+            dump = staging / "database.dump"
+            self.command("pg_dump", "-w", "-h", "127.0.0.1", "-p", "55439", "-U", "chezhi_migrator", "-d", "chezhi",
+                         "--serializable-deferrable", "-Fc", "--no-owner", "--no-acl", "-f", dump, timeout=300, env=env)
+            digest = sha(read_file(dump, MAX_ARCHIVE))
+            tables = self.restore_dump(dump)
+            if value:
+                ciphertext = staging / "database.dump.age"
+                self.command("age", "-r", value, "-o", ciphertext, dump, timeout=120)
+                encrypted_digest = self.hash(ciphertext)
+            atomic(staging / "database.sha256", (digest + "\n").encode())
+            archives = [dump]
+            if value:
+                atomic(staging / "ciphertext.sha256", (encrypted_digest + "\n").encode())
+                archives.append(ciphertext)
+            for archive in archives:
+                with archive.open("rb") as file:
+                    os.fsync(file.fileno())
+            sync_directory(staging)
+            # Publish the verified archive and its checksums together.
+            if backup.exists() or backup.is_symlink():
+                raise Hold("unexpected_backup_collision")
+            os.rename(staging, backup)
+            sync_directory(target)
+        return {"restore": "pass", "tables": tables, "sha256": digest, "encrypted_copy_staged": bool(value)}
 
     def restore_dump(self, dump):
         # A short private socket path avoids Android's UNIX-domain path limit.
@@ -344,10 +375,14 @@ class Device:
                 before, after = scope / "expected.sql", scope / "actual.sql"
                 self.command("pg_restore", "--data-only", "--no-owner", "--no-acl", "-f", before, dump, timeout=120)
                 self.command("pg_dump", *conn, "-d", "m10_verify", "--data-only", "--no-owner", "--no-acl", "-f", after, timeout=120)
-                expected = copies(read_file(before, MAX_ARCHIVE))
-                if len(expected) < 12 or expected != copies(read_file(after, MAX_ARCHIVE)):
+                expected = dump_contents(read_file(before, MAX_ARCHIVE))
+                actual = dump_contents(read_file(after, MAX_ARCHIVE))
+                required = {b"'public.chezhi_cards_position_seq'", b"'public.chezhi_audit_position_seq'"}
+                tables, sequences = expected
+                public_tables = sum(b"." not in name for name in tables)
+                if public_tables < 12 or expected != actual or not required.issubset(sequences):
                     raise Hold("isolated_restore_data_mismatch")
-                return len(expected)
+                return len(tables)
             finally:
                 if (pg / "postmaster.pid").exists():
                     self.command("pg_ctl", "-D", pg, "-m", "fast", "-w", "stop", timeout=45)
@@ -366,7 +401,7 @@ class Device:
 
     def capture_identity(self):
         pg = read_file(self.source / "pgdata/postmaster.pid", 4096).splitlines()[0]
-        paths = [self.home / ".cloudflared/chezhi-m84/managed-v1/service", self.admin / "services/connector"]
+        paths = [self.license_tunnel / "service", self.admin / "services/connector"]
         identities = []
         if self.admin.exists():
             for path in paths:
@@ -399,25 +434,45 @@ class Device:
         boot = {}
         for path in self.boot_paths():
             if path.exists() or path.is_symlink():
-                boot[path.name] = sha(read_file(path, 8192))
-                atomic(saved / path.name, read_file(path, 8192), 0o700)
+                data = read_file(path, 8192)
+                boot[path.name] = sha(data)
+                atomic(saved / path.name, data, 0o700)
         atomic(saved / "layout.json", json.dumps({"boot": boot, "identities": self.capture_identity()}).encode())
 
     def layout(self, target):
         return json.loads(read_file(target / "previous/layout.json", 8192))
 
-    def stop_for_swap(self, target):
-        expected = self.layout(target)["boot"]
-        # Never remove an unknown/replaced boot entry or an unreviewed service.
+    def checked_boot_paths(self, expected):
+        paths = []
         for path in self.boot_paths():
             if path.exists() or path.is_symlink():
                 if sha(read_file(path, 8192)) != expected.get(path.name):
                     raise Hold("unexpected_boot_entry")
-                path.unlink()
-                sync_directory(path.parent)
+                paths.append(path)
+        return paths
+
+    @contextlib.contextmanager
+    def swap_lock(self):
+        with contextlib.ExitStack() as stack:
+            # opsctl can invoke a connector operation, so reserve its entry
+            # point before taking either R2 connector lock.
+            if self.m9.exists() or self.m9.is_symlink():
+                private_dir(self.m9)
+                stack.enter_context(lease(self.m9 / "operations.lock", create=True))
+            for root in (self.license_tunnel, self.admin):
+                if root.exists():
+                    stack.enter_context(lease(root / "operation.lock"))
+            yield
+
+    def stop_for_swap(self, target):
+        expected = self.layout(target)["boot"]
+        # Validate the full set before removing any boot hook. Missing hooks
+        # are valid on recovery when the earlier stop already removed them.
+        for path in self.checked_boot_paths(expected):
+            path.unlink()
+            sync_directory(path.parent)
         if self.admin.exists():
-            with lease(self.admin / "operation.lock"):
-                self.command("sv", "-w", "12", "down", self.admin / "services/gateway", timeout=18)
+            self.command("sv", "-w", "12", "down", self.admin / "services/gateway", timeout=18)
         if self.listening(18443) or self.command("sv", "status", self.m4 / "service", ok=False).returncode == 0:
             self.command("bash", self.ctl, "stop", timeout=160)
         if self.listening(18443) or self.listening(18447):
@@ -432,8 +487,6 @@ class Device:
         with contextlib.ExitStack() as stack:
             for path in (self.m4 / "controller.lock", self.m4 / "control.lock", self.source / "service.lock"):
                 stack.enter_context(lease(path))
-            if self.admin.exists():
-                stack.enter_context(lease(self.admin / "operation.lock"))
             if self.listening(18443) or self.listening(18447) or any(p.exists() or p.is_symlink() for p in self.boot_paths()):
                 raise Hold("not_exclusive_for_swap")
             allowed = (new, old) if recovering else (old,)
@@ -455,8 +508,7 @@ class Device:
     def start_after_swap(self, target):
         self.start_source()
         if self.admin.exists():
-            with lease(self.admin / "operation.lock"):
-                self.command("sv", "-w", "12", "up", self.admin / "services/gateway", timeout=18)
+            self.command("sv", "-w", "12", "up", self.admin / "services/gateway", timeout=18)
 
     def accept_after_swap(self, target, version, recovering=False):
         for _ in range(30):
@@ -479,15 +531,18 @@ class Device:
 
     def restore_boot(self, target):
         expected = self.layout(target)["boot"]
+        existing = set(self.checked_boot_paths(expected))
+        missing = {}
+        # Verify every saved hook before publishing any restored hook.
         for path in self.boot_paths():
             if path.name in expected:
                 data = read_file(target / "previous" / path.name, 8192)
                 if sha(data) != expected[path.name]:
                     raise Hold("boot_backup_mismatch")
-                if not path.exists() and not path.is_symlink():
-                    atomic(path, data, 0o700)
-                elif read_file(path, 8192) != data:
-                    raise Hold("unexpected_boot_entry")
+                if path not in existing:
+                    missing[path] = data
+        for path, data in missing.items():
+            atomic(path, data, 0o700)
 
 
 def process_start(pid):
@@ -498,22 +553,29 @@ def process_start(pid):
     return f"{name}:{start}"
 
 
-def copies(data):
-    result, key = {}, None
+def dump_contents(data):
+    tables, sequences, table = {}, {}, None
     for line in data.split(b"\n"):
-        if key is None:
-            match = re.fullmatch(rb"COPY public\.([a-z_0-9]+) \(.+\) FROM stdin;", line)
+        if table is None:
+            match = re.fullmatch(rb"COPY (public|chezhi_perf_projection)\.([a-z_0-9]+) \(.+\) FROM stdin;", line)
             if match:
-                key = match[1]
-                result[key] = []
+                table = match[2] if match[1] == b"public" else match[1] + b"." + match[2]
+                if table in tables:
+                    raise Hold("duplicate_copy_archive_table")
+                tables[table] = []
+            elif line.startswith(b"SELECT pg_catalog.setval("):
+                state = re.fullmatch(rb"SELECT pg_catalog\.setval\(('(?:[^']|'')+'), (-?[0-9]+), (true|false)\);", line)
+                if not state or state[1] in sequences:
+                    raise Hold("invalid_archive_sequence")
+                sequences[state[1]] = (int(state[2]), state[3] == b"true")
         elif line == rb"\.":
-            result[key].sort()
-            key = None
+            tables[table].sort()
+            table = None
         else:
-            result[key].append(line)
-    if key is not None:
+            tables[table].append(line)
+    if table is not None:
         raise Hold("incomplete_copy_archive")
-    return result
+    return tables, sequences
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

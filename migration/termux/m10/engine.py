@@ -73,7 +73,7 @@ class Engine:
                 return self.perform(tx)
             except (Hold, OSError, ValueError, RuntimeError) as e:
                 if tx.get("swap_intent"):
-                    return self.recover(tx, safe_code(e))
+                    raise
                 interrupted_install = tx.get("install_intent")
                 self.event(tx, "manual" if interrupted_install else "failed", safe_code(e))
                 raise
@@ -143,21 +143,37 @@ class Engine:
         self.device.preupgrade()
         self.device.backup_and_restore(target)
         self.device.save_previous(target, old)
-        updated = dict(version, ceiling=max(old["ceiling"], version["sequence"]),
-                       rollback={"id": tx["id"], "version": bare(old)})
-        self.event(tx, "installing", swap_intent=True, previous=old, candidate=updated)
-        self.device.stop_for_swap(target)
-        self.device.replace(target, staged, updated, old, False)
-        self.event(tx, "starting")
-        self.device.start_after_swap(target)
-        self.event(tx, "accepting")
-        self.device.accept_after_swap(target, updated)
-        self.device.restore_boot(target)
-        self.record(updated)
-        self.event(tx, "complete")
-        return updated
+        # The backup and restore rehearsal can outlast the initial network check.
+        with self.device.swap_lock():
+            self.device.check_before_stop(target)
+            updated = dict(version, ceiling=max(old["ceiling"], version["sequence"]),
+                           rollback={"id": tx["id"], "version": bare(old)})
+            self.event(tx, "installing", swap_intent=True, previous=old, candidate=updated)
+            try:
+                self.device.stop_for_swap(target)
+                self.device.replace(target, staged, updated, old, False)
+                self.event(tx, "starting")
+                self.device.start_after_swap(target)
+                self.event(tx, "accepting")
+                self.device.accept_after_swap(target, updated)
+                self.device.restore_boot(target)
+                self.record(updated)
+                self.event(tx, "complete")
+            except (Hold, OSError, ValueError, RuntimeError) as error:
+                if self.switch_committed(tx):
+                    raise
+                return self.rollback_under_lock(tx, safe_code(error))
+            return updated
 
-    def recover(self, tx, reason):
+    def switch_committed(self, tx):
+        # The candidate's rollback record contains this transaction's unique ID.
+        # installed.json is written only after acceptance and boot restoration.
+        candidate = tx.get("candidate")
+        return (tx["state"] in {"accepting", "complete"} and candidate is not None
+                and candidate.get("rollback", {}).get("id") == tx["id"]
+                and self.installed() == candidate)
+
+    def rollback_under_lock(self, tx, reason):
         self.event(tx, "rolling_back", reason)
         target = tx_dir(self.root, tx)
         try:
@@ -166,10 +182,14 @@ class Engine:
             self.device.start_after_swap(target)
             self.device.accept_after_swap(target, tx["previous"], recovering=True)
             self.device.restore_boot(target)
-            self.record(tx["previous"])
         except (Hold, OSError, ValueError, RuntimeError) as e:
             self.event(tx, "manual", safe_code(e))
             raise
+        self.event(tx, "rollback_verified", reason)
+        return self.finish_rollback(tx, reason)
+
+    def finish_rollback(self, tx, reason):
+        self.record(tx["previous"])
         self.event(tx, "rolled_back", reason)
         return {"disposition": "rolled_back"}
 
@@ -179,7 +199,15 @@ class Engine:
             return {"disposition": "nothing_to_resume"}
         self.device.assert_environment()
         if tx.get("swap_intent"):
-            return self.recover(tx, "interrupted_switch")
+            if self.switch_committed(tx):
+                self.device.validate_current(tx["candidate"])
+                self.event(tx, "complete", "resumed_committed_switch")
+                return tx["candidate"]
+            if tx["state"] == "rollback_verified":
+                self.device.validate_current(tx["previous"])
+                return self.finish_rollback(tx, "resumed_verified_rollback")
+            with self.device.swap_lock():
+                return self.rollback_under_lock(tx, "interrupted_switch")
         if tx.get("install_intent"):
             try:
                 return self.finish_install(tx, tx_dir(self.root, tx) / "staged", initialize=False)

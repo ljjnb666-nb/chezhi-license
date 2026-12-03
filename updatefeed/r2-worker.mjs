@@ -1,4 +1,4 @@
-const catalogRoute = /^\/(stable|internal)\/catalog-envelope\.json$/;
+const catalogRoute = /^\/(self-signed\/)?(stable|internal)\/catalog-envelope\.json$/;
 const packageRoute = /^\/packages\/([a-f0-9]{64})\.exe$/;
 const maxPackage = 512 * 1024 * 1024;
 const primaryHost = "update.082515.online";
@@ -23,7 +23,8 @@ export async function serve(request, bucket, mirrorHost) {
     const catalog = catalogRoute.exec(url.pathname);
     if (catalog) {
         if (mirror) return noStore(404);
-        const object = await bucket.get(`catalogs/${catalog[1]}.json`);
+        const prefix = catalog[1] === undefined ? "" : "self-signed/";
+        const object = await bucket.get(`${prefix}catalogs/${catalog[2]}.json`);
         if (!object || object.size <= 0 || object.size > 48 * 1024) return noStore(404);
         return new Response(request.method === "GET" ? object.body : null, { headers: {
             "Cache-Control": "no-store", "Content-Type": "application/json", "X-Content-Type-Options": "nosniff",

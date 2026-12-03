@@ -33,7 +33,9 @@ CI 仅用隔离 Ed25519 夹具核验签名协议。现行构建流水线未签�
 
 锁和事务在 `~/.chezhi-m10`。持久状态采用文件同步和目录同步，先记录 `install_intent` 或 `swap_intent` 再开始改变服务。三个旧 M4 协作锁与管理网关运维锁在更换时同时验证。先核对原版本和备份，暂停已知开机入口，停指定源站和管理网关，保持 PostgreSQL、V2、两个 Tunnel。切换中断后，只接受已验证旧/新文件和摘要的已知组合。第三种内容、未知服务或锁不能取得时进入人工处理。现场保存版本及数据库记录，禁止重新初始化或修改摘要掩盖不一致。不要并行运行原控制器进行启停。
 
-`restore-test` 以准备阶段备份为输入，隔离数据库只允许同 UID 通过私有套接字访问。如果隔离实例停止失败，目录保留以便本机排查。真实灾难恢复需另开窗口，并使用既有部署身份重绑定和受控恢复手册。新设备的冷启动和 PWA 安装沿用原独立验收流程。
+切换失败后保留原运维锁直到自动回退完成。切换意图写入失败时先保留旧服务，按持久事务记录恢复。进程中断后运行 `resume` 时重新取得相同运维锁。
+
+`restore-test` 以准备阶段备份为输入，隔离数据库只允许同 UID 通过私有套接字访问。如果隔离实例停止失败，目录保留以便本机排查。真实灾难恢复需另开窗口，并使用既有部署身份重绑定和受控恢复手册。新设备冷启动适用 [M12 针对性故障验收](../../../M12-ACCEPTANCE.md)。
 
 ## Cloudflare 与自动统计导入
 
@@ -43,10 +45,10 @@ Cloudflare 操作优先识别既有资源。运行 `cloud-plan` 前由操作者�
 
 ## 本地 App 契约
 
-`chezhi.deploy.v1` 为按行输出的 JSON。每条进度包含固定 `operation`、事务 `id`、UTC `at`、`state`，可带固定 `code`。末条用 `result` 返回类型化结果。状态为 detecting、waiting_authorization、downloading、verifying、backup、installing、configuring、starting、accepting、complete、failed、rolling_back、rolled_back、manual。退出码 0 表示操作完成、2 表示执行失败或待条件、3 表示已回退。签名、并发和授权门禁不得以 UI 隐藏按钮替代。
+`chezhi.deploy.v1` 为按行输出的 JSON。每条进度包含固定 `operation`、事务 `id`、UTC `at`、`state`，可带固定 `code`。末条用 `result` 返回类型化结果。状态为 detecting、waiting_authorization、downloading、verifying、backup、installing、configuring、starting、accepting、complete、failed、rolling_back、rollback_verified、rolled_back、manual。rollback_verified 表示旧程序已通过核验且开机入口已恢复，继续恢复时只校验当前程序并补写安装记录和终态。退出码 0 表示操作完成、2 表示执行失败或待条件、3 表示已回退。签名、并发和授权门禁不得以 UI 隐藏按钮替代。
 
 本轮没有新增监听器。未来 Kotlin 客户端应走限定 Android 签名和 UID 的本地绑定服务，由调用方校验服务签名、服务端校验调用方签名，并将一次性用户批准绑定到操作枚举与版本号。只读状态与变更使用不同能力。避免为 App 提供 Shell 字符串、路径、URL、凭据或环境变量。初始化密码仍由本机交互入口处理，避免通过 UI 桥接传输记录。
 
 ## 验收范围
 
-独立 CI 测试真实的 OpenSSL Ed25519、状态机、SIGKILL、并发与失败门禁，使用隔离真实 Go 服务、runit 和 PostgreSQL 18.7 执行安装、接管、重复升级、回退与恢复。同时运行原 Go 授权和管理回归、Race、Vet 及 Android ARM64 编译。Linux CI 夹具不构成 Android 设备或真实 Cloudflare 的验收。M9 原手机本轮不做破坏性实测、不打断 24/72 小时观察。
+独立 CI 测试真实的 OpenSSL Ed25519、状态机、SIGKILL、并发与失败门禁，使用隔离真实 Go 服务、runit 和 PostgreSQL 18.7 执行安装、接管、重复升级、回退与恢复。同时运行原 Go 授权和管理回归、Race、Vet 及 Android ARM64 编译。Android 设备与实际 Cloudflare 验收单独采证。实机稳定性按 M12 的针对性故障和运营期监控验收。

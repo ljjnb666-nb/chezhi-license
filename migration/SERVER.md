@@ -47,6 +47,7 @@ version, connection and the minimum resources needed to accept traffic.
 | `CHEZHI_LOGIN_PER_MINUTE` | Default 5 attempts per source, configurable 1 to 30, with a deployment limit of 60 per minute. |
 | `CHEZHI_LICENSE_PER_MINUTE`, `CHEZHI_LICENSE_GLOBAL_PER_MINUTE` | License defaults are 60/source and 240/deployment per minute. Allowed maxima are 600 and 3000. |
 | `CHEZHI_MAX_CONNECTIONS` | Maximum accepted application TCP connections per instance, default 128, range 16 to 1024. |
+| `CHEZHI_DASHBOARD_PROJECTION` | Empty uses the original queries. `v1` enables the verified PostgreSQL dashboard projection. Follow the [projection maintenance and rollback procedure](m12-projection/README.md) before enabling it. |
 
 Keep configuration files outside Git and Docker build contexts and give
 the service account only the file access it needs. Reconfigure instances

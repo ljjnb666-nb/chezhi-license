@@ -104,3 +104,13 @@ windows-feed-lifecycle summarize-outcomes tester-a.json tester-b.json
 在私有更新目录写入已独立核验的 `approval-public.pem`，权限 0600。后台展示每个渠道最近 20 个修订，原始修订文件继续完整保留。过期审核签名可供历史核验，不能作为当前发布授权。
 
 若发布器成功返回回执，由维护人员将原 JSON 以 0600 权限登记到 `<channel>-receipt-<20 位补零修订号>.json`。例如内部渠道修订 2 使用 `internal-receipt-00000000000000000002.json`。后台仅在签名审核的渠道、序号、摘要、修订及撤回标记均匹配时显示「已登记」。这是运营记录，实时分发状态由独立验签探测确认。审核材料和回执文件只通过私有运维流程导入。
+## M12 首发候选的 Ed25519 自主签名流程
+
+自主签名清单的模式为 `chezhi.windows-update.self-signed.v1`。现有商业 Authenticode 流程继续使用原清单格式和原目录。以下流程仅供隔离验收，实际发布须单独批准。
+
+- 离线签名使用 `windows-feed-sign self-signed catalog.json catalog-key.pem output verified-Setup.exe setup-key.pem`。工具先核验 Setup 长度和 SHA-256，然后用独立 Setup 密钥签发包声明，再用清单密钥签发完整清单。撤回只传清单、清单密钥和输出目录。
+- 审批端部署参数为 `CHEZHI_WINDOWS_UPDATE_SCOPE=chezhi.windows-update.self-signed.v1`。后台读取私有 `~/.chezhi-client-updates-self-signed` 中的清单、审批配置及独立的 `catalog-public-key.hex` 和 `setup-public-key.hex`。审批记录绑定完整清单摘要。Owner、重新身份验证、CSRF 与撤回流程沿用原有校验。
+- 发布工具的自主模式由本机明确选择 `-self-signed -setup-keys <可信公开密钥文件>`。自主清单对象使用 `self-signed/catalogs/`，发布与撤回使用独立序号和有条件写入。更新文件仍按 SHA-256 寻址。
+- 恢复使用独立恢复密钥和 `windows-feed-sign recovery-self-signed`。恢复声明同时固定新的清单和 Setup 密钥组。普通重签和撤回保持原有序号约束。
+
+本阶段保留零费用限制，实际 R2、公网路由、正式发布、售后交付和 Windows 目标设备策略验收另行记录。

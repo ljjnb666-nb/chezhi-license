@@ -135,7 +135,7 @@ def instance(binary, env, diagnostic, ready_path="/readyz", structured=True):
                     raise RuntimeError(f"instance exited: {logs.read().decode(errors='replace')}")
                 return diagnostic.request(ready_path)[0] == 200
             eventually(ready)
-            yield
+            yield logs
         finally:
             if p.poll() is None:
                 p.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
@@ -451,12 +451,35 @@ def benchmark_cpu_delta(before, after):
             if key in after and after[key] >= value}
 
 
-def measure_dashboard_http(a,b,cookie,sql,diagnostics):
+def dashboard_server_durations(logs, request_ids):
+    durations = {}
+    for log in logs:
+        # Read the fixture log without moving the live server's write offset.
+        fd = log.fileno()
+        snapshot = os.pread(fd, os.fstat(fd).st_size, 0)
+        for line in snapshot.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            request_id = event.get("id")
+            duration = event.get("duration_ms")
+            if (event.get("msg") == "http_request" and event.get("group") == "admin"
+                    and event.get("status") == 200 and isinstance(request_id, str)
+                    and request_id in request_ids and type(duration) is int and duration >= 0):
+                durations[request_id] = duration
+    return durations
+
+
+def measure_dashboard_http(a,b,cookie,sql,diagnostics,logs):
     paths = dict(overview="/?view=overview", cards="/?view=cards&page=5", orders="/?view=orders&op=5",
                  devices="/?view=devices&op=5", audit="/?view=audit&ap=5")
     previous = 0
     benchmark=os.getenv("CHEZHI_PERF_PROFILE")=="benchmark"
     audited=os.getenv("CHEZHI_AUDITED_BASELINE")=="1"
+    projected=os.getenv("CHEZHI_TEST_PROJECTION")=="1"
     trials=3 if benchmark else 1
     iterations=4 if benchmark else 1
     warmups=2 if benchmark else 0
@@ -464,6 +487,7 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics):
     strict=os.getenv("CHEZHI_REQUIRE_CAPACITY")=="1"
     assert not strict or (benchmark and not audited), "capacity gate requires candidate benchmark"
     capacity_failures=[]
+    correlate = benchmark and not audited and hasattr(os, "pread")
     def stats(client):
         code,_,body=client.request("/metrics")
         assert code==200
@@ -504,11 +528,11 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics):
             for _ in range(repeats):
                 for name,path in items[i%5:]+items[:i%5]:
                     start=time.perf_counter()
-                    code,_,body=client.page(path,cookie)
+                    code,headers,body=client.page(path,cookie)
                     elapsed=(time.perf_counter()-start)*1000
                     if code==200 and "业务数据暂不可用" in body:
                         code=503
-                    events.append((name,code,elapsed))
+                    events.append((name,code,elapsed,headers.get('x-request-id') if correlate else None))
             return events
 
         def load(rounds):
@@ -531,9 +555,13 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics):
 
         trial_p95={name:[] for name in paths}
         combined={name:[] for name in paths}
+        overview_trials=[]
         for trial in range(trials):
             cpu_before = benchmark_cpu_sample() if benchmark else None
             events=load(iterations)
+            if correlate:
+                overview_trials.append([(event[3],event[2]) for event in events
+                                        if event[0]=="overview" and event[1]==200])
             if benchmark:
                 cpu_after = benchmark_cpu_sample()
                 evidence = benchmark_cpu_delta(cpu_before, cpu_after)
@@ -558,6 +586,17 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics):
             slo_pass &= p95<=500
             print(f"SLO cards={amount} section={name} samples={len(samples)} median_trial_p95_ms={p95:.1f} "
                   f"slow_over_500ms={sum(x>500 for x in samples)} passed={p95<=500}",flush=True)
+
+        if correlate:
+            request_ids = {request_id for trial in overview_trials for request_id,_ in trial if request_id}
+            server_durations = dashboard_server_durations(logs, request_ids)
+            for trial,requests in enumerate(overview_trials,1):
+                pairs = [(elapsed,server_durations[request_id]) for request_id,elapsed in requests
+                         if request_id in server_durations]
+                print(f"OVERVIEW_LATENCY_SPLIT cards={amount} trial={trial} matched={len(pairs)}/{len(requests)} "
+                      f"handler_p95_ms={perc([server for _,server in pairs],95) if pairs else None} "
+                      f"outside_handler_p95_ms={perc([round(max(0,elapsed-server),1) for elapsed,server in pairs],95) if pairs else None}",
+                      flush=True)
 
         if benchmark:
             csrf=a.csrf("/?view=issue",cookie)
@@ -663,7 +702,8 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics):
                           f"median_trial_p95_ms={p95} all_success={complete}", flush=True)
 
             capture_plans(sql,plan_dir,"audited" if audited else "optimized",audited,
-                          experiment_load if benchmark and not audited else None)
+                          experiment_load if benchmark and not audited and not projected else None,
+                          projection=projected)
     print(f"PERFORMANCE_500MS_TARGET {'PASS' if slo_pass else 'MISS'} trials={trials} samples_per_page_per_trial={16*iterations}",flush=True)
     if strict:
         if not slo_pass:
@@ -678,6 +718,8 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics):
 def main():
     binary = str(Path(sys.argv[1]).resolve())
     baseline=os.getenv("CHEZHI_AUDITED_BASELINE")=="1"
+    projected=os.getenv("CHEZHI_TEST_PROJECTION")=="1"
+    assert not projected or (not baseline and os.getenv("CHEZHI_BENCHMARK_ONLY")=="1")
     root = Path(__file__).resolve().parent.parent
     container = os.environ["CHEZHI_TEST_POSTGRES_CONTAINER"]
     base = urlsplit(os.environ["CHEZHI_TEST_DATABASE_URL"])
@@ -727,7 +769,8 @@ def main():
             if baseline:
                 grants="\n".join(line for line in grants.splitlines() if "chezhi_deployment" not in line and "chezhi_challenges" not in line and "chezhi_secure_bindings" not in line and "auth_epoch" not in line and "chezhi_signing_policy" not in line and "chezhi_signing_history" not in line)
             sql(None, stdin=grants)
-            runtime_env = dict(os.environ, CHEZHI_DATABASE_URL=dsn(role), CHEZHI_OWNER_PASSWORD_FILE=str(owner_file))
+            runtime_env = dict(os.environ, CHEZHI_DATABASE_URL=dsn(role), CHEZHI_OWNER_PASSWORD_FILE=str(owner_file),
+                               CHEZHI_DASHBOARD_PROJECTION="")
             cli(runtime_env, "db-owner-init", success=False)
             if not baseline:
                 cli(migration_env,"db-set-mode",database,"test")
@@ -742,6 +785,11 @@ def main():
             cli(migration_env, "db-owner-init", success=False)
             cli(migration_env, "db-check", "--migrator")
             cli(runtime_env, "db-check", "--runtime")
+            if projected:
+                cli(migration_env, "db-projection-install", database, role)
+                cli(runtime_env, "db-check", "--projection")
+                runtime_env["CHEZHI_DASHBOARD_PROJECTION"]="v1"
+                print("M12_PROJECTION_HTTP_RUNTIME enabled=v1", flush=True)
             owner_file.unlink()
             runtime_env.pop("CHEZHI_OWNER_PASSWORD_FILE")
             other_port, first_port, da_port, db_port = [port() for _ in range(4)]
@@ -764,11 +812,12 @@ def main():
                 assert password not in failure.stdout + failure.stderr and runtime_password not in failure.stdout + failure.stderr
             print("PASS invalid configuration rejected; explicit offline owner initialization and role preflight", flush=True)
 
-            with instance(binary, env_a, da), ExitStack() as peer:
-                peer.enter_context(instance(binary, env_b, db))
+            with instance(binary, env_a, da) as log_a, ExitStack() as peer:
+                log_b = peer.enter_context(instance(binary, env_b, db))
                 def restart():
+                    nonlocal log_b
                     peer.close()
-                    peer.enter_context(instance(binary, env_b, db))
+                    log_b = peer.enter_context(instance(binary, env_b, db))
                 cookie, valid_key, device, password = test_cluster(a, b, da, sql, password, restart)
                 if not baseline and os.getenv("CHEZHI_BENCHMARK_ONLY")!="1":
                     live_local=cli(dict(env_a,CHEZHI_MODE="local",CHEZHI_STORAGE="postgres",
@@ -794,7 +843,7 @@ def main():
                 assert b.page("/", cookie)[0] == 200
                 sql("DELETE FROM chezhi_rate_limits")
                 assert b.license("validate", valid_key, device)["data"]["valid"]
-                measure_dashboard_http(a,b,cookie,sql,[da,db])
+                measure_dashboard_http(a,b,cookie,sql,[da,db],[log_a,log_b])
             print("PASS database outage, fail-closed shared state, readiness recovery and graceful process shutdown", flush=True)
 
             proxy_port, backend, diagnostic_port = [port() for _ in range(3)]

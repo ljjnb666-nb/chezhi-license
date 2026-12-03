@@ -443,6 +443,13 @@ func (h *serverRouter) diagnostics(w http.ResponseWriter, r *http.Request) {
 		for i, label := range []string{"admin_shared", "admin_issue", "public", "export"} {
 			fmt.Fprintf(w, "chezhi_admission_rejected_total{group=%q} %d\n", label, h.admissionRejected[i].Load())
 		}
+		if h.pg.projection != nil {
+			value := 0
+			if h.pg.projection.healthy.Load() {
+				value = 1
+			}
+			fmt.Fprintf(w, "chezhi_dashboard_projection_healthy %d\n", value)
+		}
 		s := h.pg.db.Stats()
 		fmt.Fprintf(w, "chezhi_db_connections_open %d\nchezhi_db_connections_in_use %d\nchezhi_db_connections_idle %d\nchezhi_db_pool_waits_total %d\n", s.OpenConnections, s.InUse, s.Idle, s.WaitCount)
 	default:
@@ -454,6 +461,16 @@ func serveIndependent(ctx context.Context, c serverConfig, p *postgresStore) err
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	if err := p.transaction(ctx, &sql.TxOptions{ReadOnly: true}, verifyRuntimeRole); err != nil {
 		return errors.New("standalone server requires the restricted PostgreSQL runtime grants; run db-check --runtime")
+	}
+	switch os.Getenv("CHEZHI_DASHBOARD_PROJECTION") {
+	case "":
+	case "v1":
+		p.projection = new(dashboardProjection)
+		if err := p.refreshProjection(ctx); err != nil {
+			slog.Warn("dashboard_projection_unavailable")
+		}
+	default:
+		return errors.New("CHEZHI_DASHBOARD_PROJECTION must be empty or v1")
 	}
 	signer, err := p.configureSigner(ctx)
 	if err != nil { return err }
@@ -501,6 +518,12 @@ func serveIndependent(ctx context.Context, c serverConfig, p *postgresStore) err
 		defer close(maintained)
 		tick := time.NewTicker(30 * time.Second)
 		defer tick.Stop()
+		var projectionCheck <-chan time.Time
+		if p.projection != nil {
+			check := time.NewTicker(5 * time.Minute)
+			defer check.Stop()
+			projectionCheck = check.C
+		}
 		for {
 			select {
 			case <-maintenance.Done():
@@ -508,6 +531,10 @@ func serveIndependent(ctx context.Context, c serverConfig, p *postgresStore) err
 			case <-tick.C:
 				if p.cleanShared(maintenance) != nil && maintenance.Err() == nil {
 					slog.Warn("shared_state_cleanup_failed")
+				}
+			case <-projectionCheck:
+				if p.refreshProjection(maintenance) != nil && maintenance.Err() == nil {
+					slog.Warn("dashboard_projection_unavailable")
 				}
 			}
 		}

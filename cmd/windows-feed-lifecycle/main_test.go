@@ -153,7 +153,7 @@ func TestRejectRedirectAndOversize(t *testing.T) {
 			Body: io.NopCloser(strings.NewReader("")),
 		}, nil
 	})}
-	if _, err := fetchCatalog(client, "stable"); err == nil || requests != 1 {
+	if _, err := fetchCatalog(client, updatefeed.Schema, "stable"); err == nil || requests != 1 {
 		t.Fatalf("redirect accepted: %v (%d requests)", err, requests)
 	}
 	if _, err := readBounded(strings.NewReader(strings.Repeat("x", envelopeLimit+1)), envelopeLimit); err == nil {
