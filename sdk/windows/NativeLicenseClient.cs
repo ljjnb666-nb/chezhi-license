@@ -137,6 +137,11 @@ namespace Chezhi.Licensing
             [In] byte[] expectedLicense,[In] byte[] nonce,ulong minRevision,[In] byte[] device,
             SignFn signer,IntPtr context,[In,Out] byte[] output,uint outputLen);
 
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int OfflineRevalidationFn([In] byte[] deployment,[In] byte[] trusted,[In] byte[] raw,uint rawLen,
+            [In] byte[] expectedLicense,[In] byte[] nonce,ulong minRevision,[In] byte[] device,
+            SignFn signer,IntPtr context,[In,Out] byte[] output,uint outputLen,[In] byte[] cardHash);
+
         // Offline functions are additive. Online-only callers continue to
         // use ABI 1 without requiring the additional exports.
         private static T OfflineExport<T>(string name) where T:class
@@ -173,7 +178,23 @@ namespace Chezhi.Licensing
         internal LicenseStatus CheckOfflineGrant(byte[] raw,byte[] expectedLicense,byte[] nonce,ulong minRevision,
             WindowsDeviceKey device,out byte[] license,out LicenseMetadata metadata)
         {
+            return CheckOfflineGrantCore(raw,expectedLicense,nonce,minRevision,device,null,false,out license,out metadata);
+        }
+
+        // The digest is the existing V2 card hash, not an online credential.
+        // This method only correlates a stored signed grant with a card.
+        internal LicenseStatus CheckOfflineGrantForRevalidation(byte[] raw,byte[] expectedLicense,byte[] nonce,ulong minRevision,
+            WindowsDeviceKey device,byte[] cardHash,out byte[] license,out LicenseMetadata metadata)
+        {
+            return CheckOfflineGrantCore(raw,expectedLicense,nonce,minRevision,device,cardHash,true,out license,out metadata);
+        }
+
+        private LicenseStatus CheckOfflineGrantCore(byte[] raw,byte[] expectedLicense,byte[] nonce,ulong minRevision,
+            WindowsDeviceKey device,byte[] cardHash,bool revalidate,out byte[] license,out LicenseMetadata metadata)
+        {
             license=null;metadata=null;
+            if(revalidate&&(cardHash==null||cardHash.Length!=32||minRevision==0||Array.TrueForAll(cardHash,b=>b==0)))
+                return LicenseStatus.InvalidInput;
             if(raw==null||raw.Length!=271||expectedLicense==null||expectedLicense.Length!=12||
                 nonce==null||nonce.Length!=32||device==null||minRevision>(ulong)Int64.MaxValue||
                 (Array.TrueForAll(expectedLicense,b=>b==0)!=(minRevision==0)))
@@ -181,9 +202,13 @@ namespace Chezhi.Licensing
             var output=new byte[44];SignFn signer=device.SignCallback;
             try
             {
-                int status=OfflineExport<OfflineGrantFn>("ChezhiLicenseCheckOfflineGrant")(
-                    scope,publicKey,raw,(uint)raw.Length,expectedLicense,nonce,minRevision,
-                    device.PublicPoint,signer,IntPtr.Zero,output,(uint)output.Length);
+                int status=revalidate?
+                    OfflineExport<OfflineRevalidationFn>("ChezhiLicenseCheckOfflineGrantForRevalidation")(
+                        scope,publicKey,raw,(uint)raw.Length,expectedLicense,nonce,minRevision,
+                        device.PublicPoint,signer,IntPtr.Zero,output,(uint)output.Length,cardHash):
+                    OfflineExport<OfflineGrantFn>("ChezhiLicenseCheckOfflineGrant")(
+                        scope,publicKey,raw,(uint)raw.Length,expectedLicense,nonce,minRevision,
+                        device.PublicPoint,signer,IntPtr.Zero,output,(uint)output.Length);
                 if(status!=0)return OfflineFailure(status,output);
                 byte[] id=new byte[12],data=new byte[32];
                 Buffer.BlockCopy(output,0,id,0,12);Buffer.BlockCopy(output,12,data,0,32);
