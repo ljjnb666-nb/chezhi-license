@@ -133,6 +133,14 @@ func TestPostgresOfflineActivationTransaction(t *testing.T) {
 	// repeating activation or changing the original expiry.
 	cardHashBytes, _ := hex.DecodeString(license.HashKey(keys[winner]))
 	var cardHash proof.Digest; copy(cardHash[:],cardHashBytes)
+	// Correlate the imported grant with the actual purchased card before V2.
+	// The online service still verifies the full hash and device challenge.
+	correlated,err := sdk.CheckOfflineGrantForRevalidation(config,results[winner],ids[winner],cardHash,nonce,grant.Revision,device,time.Now().UTC())
+	if err!=nil || correlated!=grant { t.Fatal("same-license revalidation correlation",err) }
+	wrongHashBytes,err := hex.DecodeString(license.HashKey(keys[1-winner]))
+	if err!=nil { t.Fatal(err) }
+	var wrongHash proof.Digest; copy(wrongHash[:],wrongHashBytes)
+	if _,err:=sdk.CheckOfflineGrantForRevalidation(config,results[winner],ids[winner],wrongHash,nonce,grant.Revision,device,time.Now().UTC());err==nil { t.Fatal("other purchased card accepted") }
 	point := elliptic.Marshal(device.Curve,device.X,device.Y)
 	challenge,err := peer.issueProofChallenge(ctx,policy.scope,proof.Validate,cardHash,point)
 	if err!=nil { t.Fatal(err) }
@@ -140,6 +148,12 @@ func TestPostgresOfflineActivationTransaction(t *testing.T) {
 	if err!=nil || online.Claims.Revision!=grant.Revision || online.Claims.LicenseExpiresAt!=grant.LicenseExpiresAt { t.Fatal("online revalidation",err) }
 
 	if err:=s.change(hex.EncodeToString(ids[winner][:]),"revoke");err!=nil { t.Fatal(err) }
+	// A revoked card cannot receive a fresh online credential even if the
+	// previously issued offline file is still cryptographically valid.
+	revokedChallenge,revokedErr:=peer.issueProofChallenge(ctx,policy.scope,proof.Validate,cardHash,point)
+	if revokedErr==nil {
+		if _,err:=peer.authorizeProof(ctx,revokedChallenge.Nonce,policy.scope,proof.Validate,cardHash,point,signTestChallenge(t,revokedChallenge,device),private,time.Minute);err==nil { t.Fatal("revoked offline card received an online credential") }
+	}
 	reject(owner, ids[winner], 3, newRequest, password, signer)
 	if err:=s.pg.revokeSharedSession(ctx,token,"admin",false);err!=nil { t.Fatal(err) }
 	reject(owner,ids[1-winner],1,newRequest,password,signer)
