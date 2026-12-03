@@ -319,24 +319,33 @@ class Device:
     def backup_and_restore(self, target):
         self.compatible_database()
         backup = private_dir(target / "backup", create=True)
-        dump = backup / "database.dump"
-        if dump.exists():
+        outputs = ("database.dump", "database.sha256", "database.dump.age", "ciphertext.sha256")
+        if any((backup / name).exists() or (backup / name).is_symlink() for name in outputs):
             raise Hold("unexpected_backup_collision")
-        env = self.env | {"PGPASSFILE": str(self.source / "pgpass")}
-        self.command("pg_dump", "-w", "-h", "127.0.0.1", "-p", "55439", "-U", "chezhi_migrator", "-d", "chezhi",
-                     "--serializable-deferrable", "-Fc", "--no-owner", "--no-acl", "-f", dump, timeout=300, env=env)
-        data = read_file(dump, MAX_ARCHIVE)
-        atomic(backup / "database.sha256", (sha(data) + "\n").encode())
-        tables = self.restore_dump(dump)
-        # An optional pre-provisioned recipient permits encrypted off-device transfer.
         recipient = self.root / "backup-recipient"
-        if recipient.exists():
+        value = None
+        if recipient.exists() or recipient.is_symlink():
             value = read_file(recipient, 200).strip().decode("ascii")
             if not re.fullmatch(r"age1[0-9a-z]{58}", value):
                 raise Hold("invalid_backup_recipient")
-            self.command("age", "-r", value, "-o", backup / "database.dump.age", dump, timeout=120)
-            atomic(backup / "ciphertext.sha256", (self.hash(backup / "database.dump.age") + "\n").encode())
-        return {"restore": "pass", "tables": tables, "sha256": sha(data), "encrypted_copy_staged": recipient.exists()}
+        env = self.env | {"PGPASSFILE": str(self.source / "pgpass")}
+        with tempfile.TemporaryDirectory(prefix=".staging-", dir=backup) as folder:
+            staging = Path(folder)
+            dump = staging / "database.dump"
+            self.command("pg_dump", "-w", "-h", "127.0.0.1", "-p", "55439", "-U", "chezhi_migrator", "-d", "chezhi",
+                         "--serializable-deferrable", "-Fc", "--no-owner", "--no-acl", "-f", dump, timeout=300, env=env)
+            digest = sha(read_file(dump, MAX_ARCHIVE))
+            tables = self.restore_dump(dump)
+            if value:
+                ciphertext = staging / "database.dump.age"
+                self.command("age", "-r", value, "-o", ciphertext, dump, timeout=120)
+                encrypted_digest = self.hash(ciphertext)
+            os.replace(dump, backup / "database.dump")
+            atomic(backup / "database.sha256", (digest + "\n").encode())
+            if value:
+                os.replace(ciphertext, backup / "database.dump.age")
+                atomic(backup / "ciphertext.sha256", (encrypted_digest + "\n").encode())
+        return {"restore": "pass", "tables": tables, "sha256": digest, "encrypted_copy_staged": bool(value)}
 
     def restore_dump(self, dump):
         # A short private socket path avoids Android's UNIX-domain path limit.

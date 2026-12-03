@@ -204,6 +204,43 @@ class BootGuardTests(unittest.TestCase):
         self.assertEqual([hook.read_text() for hook in self.hooks], [hook.name for hook in self.hooks])
 
 
+class BackupPublicationTests(unittest.TestCase):
+    def test_failed_restore_or_encryption_does_not_publish_archive(self):
+        for fail in ("restore", "encrypt", None):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                device = Device(root, root)
+                atomic(root / "backup-recipient", ("age1" + "a" * 58).encode())
+
+                def command(name, *args, **kwargs):
+                    if name == "pg_dump":
+                        atomic(args[args.index("-f") + 1], b"fixture backup")
+                    elif name == "age":
+                        atomic(args[args.index("-o") + 1], b"fixture ciphertext")
+                        if fail == "encrypt":
+                            raise Hold("fixture_encryption_failed")
+                    else:
+                        self.fail(f"unexpected command {name}")
+
+                def restore(path):
+                    self.assertEqual(path.read_bytes(), b"fixture backup")
+                    if fail == "restore":
+                        raise Hold("fixture_restore_failed")
+                    return 16
+
+                with patch.object(device, "compatible_database"), patch.object(device, "command", side_effect=command), \
+                     patch.object(device, "restore_dump", side_effect=restore):
+                    if fail:
+                        with self.assertRaisesRegex(Hold, "fixture_"):
+                            device.backup_and_restore(root)
+                        self.assertEqual(list((root / "backup").iterdir()), [])
+                    else:
+                        result = device.backup_and_restore(root)
+                        self.assertTrue(result["encrypted_copy_staged"])
+                        self.assertEqual((root / "backup/database.sha256").read_text().strip(), sha(b"fixture backup"))
+                        self.assertEqual((root / "backup/ciphertext.sha256").read_text().strip(), sha(b"fixture ciphertext"))
+
+
 class EngineTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
