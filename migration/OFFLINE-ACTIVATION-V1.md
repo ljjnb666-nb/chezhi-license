@@ -138,3 +138,23 @@ The campus client still pins the old SDK, and the revised DLL and vendored
 bridge must be promoted together only after Windows CI verification.
 The Windows import UI, durable checkpoints, refresh transport, and
 authorized network revalidation remain release gates.
+
+## Same-license revalidation bridge
+
+The additive export `ChezhiLicenseCheckOfflineGrantForRevalidation` uses
+the existing grant-check argument order followed by a fixed 32-byte V2 card
+hash. The output remains exactly 44 bytes, and the existing exports and ABI
+versions are unchanged. The managed bridge requires a nonzero stored
+revision and an exact-sized nonzero hash. The native SDK verifies the
+stored license ID against the first 12 bytes of the hash and then checks
+the signed grant, scope, nonce, revision, lifetime and device possession.
+This is a local identity correlation, not an online authorization. Existing
+V2 must still authenticate the full card hash and fresh device proof and
+check authoritative revocation and expiry. Treat the hash as sensitive;
+never put it in offline request files or logs.
+
+The Windows fixture tests matching and mismatching IDs, malformed hash
+length, missing checkpoints and revision rollback. Older SDKs do not
+expose this optional symbol; callers must not fall back to a weaker
+grant-only check when the new symbol is absent. Desktop admission and
+durable denial handling remain disabled pending integration and review.
