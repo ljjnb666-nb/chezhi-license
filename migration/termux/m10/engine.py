@@ -73,6 +73,8 @@ class Engine:
                 return self.perform(tx)
             except (Hold, OSError, ValueError, RuntimeError) as e:
                 if tx.get("swap_intent"):
+                    if self.switch_committed(tx):
+                        raise
                     return self.recover(tx, safe_code(e))
                 interrupted_install = tx.get("install_intent")
                 self.event(tx, "manual" if interrupted_install else "failed", safe_code(e))
@@ -159,6 +161,14 @@ class Engine:
         self.event(tx, "complete")
         return updated
 
+    def switch_committed(self, tx):
+        # The candidate's rollback record contains this transaction's unique ID.
+        # installed.json is written only after acceptance and boot restoration.
+        candidate = tx.get("candidate")
+        return (tx["state"] in {"accepting", "complete"} and candidate is not None
+                and candidate.get("rollback", {}).get("id") == tx["id"]
+                and self.installed() == candidate)
+
     def recover(self, tx, reason):
         self.event(tx, "rolling_back", reason)
         target = tx_dir(self.root, tx)
@@ -181,6 +191,10 @@ class Engine:
             return {"disposition": "nothing_to_resume"}
         self.device.assert_environment()
         if tx.get("swap_intent"):
+            if self.switch_committed(tx):
+                self.device.validate_current(tx["candidate"])
+                self.event(tx, "complete", "resumed_committed_switch")
+                return tx["candidate"]
             return self.recover(tx, "interrupted_switch")
         if tx.get("install_intent"):
             try:

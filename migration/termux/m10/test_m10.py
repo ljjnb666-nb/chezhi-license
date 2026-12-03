@@ -224,6 +224,26 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.engine.installed()["sequence"], 9)
         self.assertIn("backup", [event["state"] for event in tx["history"]])
 
+    def test_interrupted_completion_does_not_roll_back_committed_switch(self):
+        self.run_op("adopt")
+        write_event = self.engine.event
+        def fail_completion(tx, state, *args, **fields):
+            if state == "complete":
+                raise OSError(errno.ENOSPC, "fixture journal write failure")
+            return write_event(tx, state, *args, **fields)
+
+        with patch.object(self.engine, "event", side_effect=fail_completion):
+            with self.assertRaises(OSError):
+                self.run_op("upgrade")
+        self.assertEqual(self.engine.load()["state"], "accepting")
+        self.assertEqual(self.engine.installed()["sequence"], 10)
+        resumed = Engine(self.path / "state", self.device, self.events.append)
+        with patch.object(self.device, "stop_for_swap") as stop:
+            self.assertEqual(resumed.run("resume", confirmed=True)["sequence"], 10)
+            stop.assert_not_called()
+        self.assertEqual(resumed.load()["state"], "complete")
+        self.assertEqual((self.path / "program").read_text(), "10")
+
     def test_rejected_health_rolls_back(self):
         self.run_op("adopt")
         self.device.failure = "accept"
