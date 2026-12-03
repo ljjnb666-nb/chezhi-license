@@ -211,3 +211,31 @@ The current versioned schema and normal backup contract remain v9.
 These isolated scripts do not yet implement the formal v10 migration,
 full catalog validation, production signing or post-restore deployment
 identity reconciliation. Do not apply to the live phone.
+
+## M12.3 V10 migration candidate
+
+The V10 candidate supersedes the staged V9 instructions above.
+`db-init` now embeds the ledger SQL as its tenth ordered migration,
+under the existing exclusive deployment lock and transaction. An unknown
+pre-existing ledger namespace fails closed rather than silently adopting
+or dropping its objects. The versioned catalog includes ledger columns,
+constraints and primary index; migrator and runtime checks cover ledger
+ownership and effective privileges. The normal grants script includes
+only schema USAGE and table SELECT/INSERT for the ledger.
+
+The new V9 upgrade fixture populates existing cards, injects a conflicting
+namespace, requires rollback without changing schema history or business
+records, then removes only the fixture namespace and tests repeated
+initialization, data preservation and catalog drift detection. The
+separate recovery fixture continues to test native dump/restore and
+nonce uniqueness. Existing offline integration fixtures use the actual
+migration rather than creating a duplicate ledger.
+
+These changes are release candidates awaiting CI. They do not enable the
+production issuance HTTP route. A V9 binary refuses V10, and a V10 binary
+refuses V9. Production maintenance requires a verified pre-migration
+backup and isolated restore, a reviewed V10 artifact and runtime grants,
+stopping every writer, and approval before migration. If business writes
+occur after migration, restoring the earlier V9 snapshot without
+reconciliation would lose data; prefer forward recovery. Do not execute
+these changes on the phone until the integrated release is accepted.
