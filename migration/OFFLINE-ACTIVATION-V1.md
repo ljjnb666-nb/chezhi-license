@@ -193,3 +193,21 @@ populated issuance ledger with nonce reconciliation. Old binaries require
 their exact schema version, so schema changes need an explicit maintenance
 and forward-recovery plan. Do not set the development flag on a live
 database or apply these candidate scripts there.
+
+### Populated ledger recovery rehearsal
+
+The isolated PostgreSQL acceptance script now issues a fixture card via the
+restricted runtime and inserts one FK-linked ledger row with synthetic
+digests. Native pg_dump/pg_restore into a separate database must preserve
+the ledger, cards and orders exactly. Reapply grants after restore, verify
+that the original nonce cannot insert a second row (including the actual
+ON CONFLICT DO NOTHING pattern), and reject runtime deletion. This tests
+database durability and uniqueness, not cryptographic validity of the
+synthetic row; real signed issuance has separate lifecycle coverage.
+The stricter privilege script also rejects PUBLIC ACLs, role memberships,
+database CREATE and PostgreSQL 17/18 MAINTAIN privileges.
+
+The current versioned schema and normal backup contract remain v9.
+These isolated scripts do not yet implement the formal v10 migration,
+full catalog validation, production signing or post-restore deployment
+identity reconciliation. Do not apply to the live phone.
