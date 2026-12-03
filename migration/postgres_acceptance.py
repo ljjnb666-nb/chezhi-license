@@ -179,12 +179,12 @@ def main():
     created = []
     dump_path = "/tmp/chezhi-accept-" + secrets.token_hex(8) + ".dump"
     try:
-        database_names = ("chezhi_accept_import", "chezhi_accept_restore", "chezhi_accept_incomplete") + tuple(
+        database_names = ("chezhi_accept_import", "chezhi_accept_restore", "chezhi_accept_incomplete", "chezhi_accept_offline_ledger") + tuple(
             f"chezhi_accept_http_{i}" for i in range(len(HTTP_SMOKES)))
         for database in database_names:
             pg("createdb", database)
             created.append(database)
-        source, restored, incomplete, *smoke_databases = created
+        source, restored, incomplete, offline_stage, *smoke_databases = created
         cli(source, "db-check", ok=False)
         cli(source, "db-init")
         cli(source, "db-init")
@@ -201,6 +201,32 @@ def main():
         print("PASS CLI init, dry run, import, reconciliation and duplicate protection", flush=True)
 
         grants = (root / "migration/postgres_runtime_grants.sql").read_text(encoding="utf-8")
+        # Stage the optional offline ledger in its own disposable database.
+        # This does not alter v9 catalog checks or enable the production route.
+        cli(offline_stage, "db-init")
+        ledger_dir = root / "migration/offline-activation"
+        sql(offline_stage, stdin=(ledger_dir / "ledger.sql").read_text(encoding="utf-8"))
+        offline_grants = (ledger_dir / "runtime_grants.sql").read_text(encoding="utf-8")
+        sql(offline_stage, stdin=offline_grants)
+        sql(offline_stage, stdin=offline_grants)
+        ledger = "chezhi_offline_activation.issuance"
+        sql(offline_stage, f"SET ROLE {runtime_role}; SELECT count(*) FROM {ledger}; "
+            f"INSERT INTO {ledger} SELECT * FROM {ledger} WHERE false")
+        def expect_sql_failure(statement=None, stdin=None):
+            try:
+                sql(offline_stage, statement, stdin=stdin)
+            except subprocess.CalledProcessError:
+                return
+            raise AssertionError("offline ledger privilege fence accepted a forbidden operation")
+        for mutation in (f"UPDATE {ledger} SET revision=revision WHERE false",
+                         f"DELETE FROM {ledger} WHERE false", f"TRUNCATE {ledger}",
+                         "CREATE TABLE chezhi_offline_activation.forbidden (id integer)"):
+            expect_sql_failure(f"SET ROLE {runtime_role}; {mutation}")
+        sql(offline_stage, f"GRANT UPDATE (revision) ON {ledger} TO {runtime_role}")
+        expect_sql_failure(stdin=offline_grants)
+        sql(offline_stage, f"REVOKE UPDATE (revision) ON {ledger} FROM {runtime_role}")
+        sql(offline_stage, stdin=offline_grants)
+        print("PASS isolated offline ledger grants, append-only runtime and excess privilege rejection", flush=True)
         for database, script in zip(smoke_databases, HTTP_SMOKES, strict=True):
             cli(database, "db-init")
             sql(database, stdin=grants)
