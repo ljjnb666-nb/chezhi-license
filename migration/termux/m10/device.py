@@ -379,7 +379,8 @@ class Device:
                 actual = dump_contents(read_file(after, MAX_ARCHIVE))
                 required = {b"'public.chezhi_cards_position_seq'", b"'public.chezhi_audit_position_seq'"}
                 tables, sequences = expected
-                if len(tables) < 12 or expected != actual or not required.issubset(sequences):
+                public_tables = sum(b"." not in name for name in tables)
+                if public_tables < 12 or expected != actual or not required.issubset(sequences):
                     raise Hold("isolated_restore_data_mismatch")
                 return len(tables)
             finally:
@@ -556,9 +557,9 @@ def dump_contents(data):
     tables, sequences, table = {}, {}, None
     for line in data.split(b"\n"):
         if table is None:
-            match = re.fullmatch(rb"COPY public\.([a-z_0-9]+) \(.+\) FROM stdin;", line)
+            match = re.fullmatch(rb"COPY (public|chezhi_perf_projection)\.([a-z_0-9]+) \(.+\) FROM stdin;", line)
             if match:
-                table = match[1]
+                table = match[2] if match[1] == b"public" else match[1] + b"." + match[2]
                 if table in tables:
                     raise Hold("duplicate_copy_archive_table")
                 tables[table] = []

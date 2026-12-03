@@ -334,6 +334,7 @@ func run(ctx context.Context, args []string) error {
 			if (args[0] == "-h" || args[0] == "--help") && len(args) == 1 {
 				fmt.Println("CheZhi License: run without arguments for the configured mode, or pass a local JSON data directory.")
 				fmt.Println("Commands: health-probe, license-key-generate, db-init, db-check, db-import, db-owner-init, db-owner-reset, db-set-mode, db-recover-security, db-set-signing-key, db-signing-info.")
+				fmt.Println("Dashboard projection maintenance: db-projection-install, db-projection-rebuild, db-check --projection.")
 				fmt.Println("See migration/SERVER.md for standalone configuration.")
 				return nil
 			}
@@ -352,7 +353,7 @@ func run(ctx context.Context, args []string) error {
 			return generateSigningKey(args[1])
 		case "db-owner-reset":
 			return ownerResetCommand(ctx, args)
-		case "db-init", "db-check", "db-import", "db-owner-init", "db-set-mode", "db-recover-security", "db-set-signing-key", "db-signing-info":
+		case "db-init", "db-check", "db-import", "db-owner-init", "db-set-mode", "db-recover-security", "db-set-signing-key", "db-signing-info", "db-projection-install", "db-projection-rebuild":
 			return databaseCommand(ctx, args)
 		}
 	}

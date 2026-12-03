@@ -100,7 +100,8 @@ def exercise_writes(database, client, peer, cookie, ref, key):
     print(f"M12_PROJECTION_WRITE_SAMPLE phase={ref} activate_ms={activate_ms} batch_ms={batch_ms}")
 
 
-def issue(database, scratch, password, ref, require_offline_lock=False, check_rollback=False):
+def issue(database, scratch, password, ref, require_offline_lock=False, check_rollback=False,
+          projection=False, expect_projection_healthy=True):
     service, diagnostics = port(), port()
     host = f"localhost:{service}"
     tls = ssl.create_default_context(cafile=str(scratch / "tls.pem"))
@@ -114,19 +115,30 @@ def issue(database, scratch, password, ref, require_offline_lock=False, check_ro
         "CHEZHI_CSRF_KEY_FILE": str(scratch / "csrf"),
         "CHEZHI_TLS_CERT": str(scratch / "tls.pem"),
         "CHEZHI_TLS_KEY": str(scratch / "tls-key.pem"),
+        "CHEZHI_DASHBOARD_PROJECTION": "v1" if projection else "",
     }
     with instance(BINARY, env, diag):
         if require_offline_lock:
-            result = subprocess.run(
-                ["psql", "-XqwAt", "-v", "ON_ERROR_STOP=1", "-d", database, "-f", HERE / "fixture.sql"],
-                text=True, capture_output=True, timeout=10,
-            )
-            assert result.returncode != 0 and "requires an offline deployment" in result.stderr
+            result = subprocess.run([BINARY, "db-projection-install", database, RUNTIME],
+                                    env=db_env(database, "postgres"), text=True, capture_output=True, timeout=10)
+            assert result.returncode != 0 and "requires every server instance to stop" in result.stderr
             assert sql(database, "SELECT to_regnamespace('chezhi_perf_projection') IS NULL") == "t"
         cookie = client.login("admin", password)
-        assert client.page("/?view=overview", cookie)[0] == 200
+        expected = 200 if expect_projection_healthy else 503
+        assert client.page("/?view=overview", cookie)[0] == expected
+        assert client.page("/?view=orders", cookie)[0] == expected
+        status, _, metrics = diag.request("/metrics")
+        assert status == 200
+        if projection:
+            assert f"chezhi_dashboard_projection_healthy {int(expect_projection_healthy)}" in metrics.splitlines()
+        else:
+            assert "chezhi_dashboard_projection_healthy" not in metrics
         key = client.issue(cookie, ref)
         assert key
+        if not expect_projection_healthy:
+            assert client.page("/?view=cards", cookie)[0] == 200
+            assert client.license("activate", key, "projection-fixture-device")["data"]["valid"]
+            return
         peer_port, peer_diagnostics = port(), port()
         peer = Client(peer_port, host, tls)
         peer_diag = Client(peer_diagnostics, f"127.0.0.1:{peer_diagnostics}")
@@ -172,12 +184,13 @@ def main():
         verify(SOURCE)
         issue(SOURCE, scratch, password, "m12-before-projection", require_offline_lock=True)
         before = business_rows(SOURCE)
-        sql(SOURCE, (HERE / "fixture.sql").read_text())
+        cmd(SOURCE, "postgres", "db-projection-install", SOURCE, RUNTIME)
         assert business_rows(SOURCE) == before
         assert sql(SOURCE, "SELECT max(version) FROM public.chezhi_schema") == "9"
         verify(SOURCE)
         issue(SOURCE, scratch, password, "m12-after-projection", check_rollback=True)
         assert sql(SOURCE, "SELECT chezhi_perf_projection.matches_source()") == "t"
+        cmd(SOURCE, RUNTIME, "db-check", "--projection")
 
         dump = scratch / "database.dump"
         run("pg_dump", "-w", "--serializable-deferrable", "-Fc", "--no-owner", "--no-acl", "-f", dump, SOURCE)
@@ -188,13 +201,23 @@ def main():
         cmd(RESTORED, "postgres", "db-recover-security", RESTORED)
         sql(RESTORED, grants)
         verify(RESTORED)
-        issue(RESTORED, scratch, password, "m12-after-restore")
+        cmd(RESTORED, "postgres", "db-projection-rebuild", RESTORED, RUNTIME)
+        cmd(RESTORED, RUNTIME, "db-check", "--projection")
+        issue(RESTORED, scratch, password, "m12-after-restore", projection=True)
         assert sql(RESTORED, "SELECT chezhi_perf_projection.matches_source()") == "t"
+        sql(RESTORED, """UPDATE chezhi_perf_projection.status SET n=n+1 WHERE (shard,kind,expiry)=(
+            SELECT shard,kind,expiry FROM chezhi_perf_projection.status WHERE n>0 ORDER BY shard,kind,expiry LIMIT 1);""")
+        drift = subprocess.run([BINARY, "db-check", "--projection"], env=db_env(RESTORED, RUNTIME),
+                               text=True, capture_output=True, timeout=10)
+        assert drift.returncode != 0 and "dashboard projection is unavailable or out of sync" in drift.stderr
+        issue(RESTORED, scratch, password, "m12-while-drifted", projection=True, expect_projection_healthy=False)
+        cmd(RESTORED, "postgres", "db-projection-rebuild", RESTORED, RUNTIME)
+        cmd(RESTORED, RUNTIME, "db-check", "--projection")
         assert sql(SOURCE, "SELECT count(*) FROM public.chezhi_orders") == "6"
         assert sql(SOURCE, "SELECT count(*) FROM public.chezhi_cards") == "402"
-        assert sql(RESTORED, "SELECT count(*) FROM public.chezhi_orders") == "9"
-        assert sql(RESTORED, "SELECT count(*) FROM public.chezhi_cards") == "603"
-    print("M12_PROJECTION_V9_COMPATIBILITY_PASS offline_gate=pass legacy_issue=pass logical_restore=pass")
+        assert sql(RESTORED, "SELECT count(*) FROM public.chezhi_orders") == "10"
+        assert sql(RESTORED, "SELECT count(*) FROM public.chezhi_cards") == "604"
+    print("M12_PROJECTION_V9_COMPATIBILITY_PASS offline_gate=pass legacy_issue=pass logical_restore=pass drift_isolated=pass")
 
 
 if __name__ == "__main__":

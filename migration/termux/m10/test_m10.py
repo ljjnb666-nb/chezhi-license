@@ -523,6 +523,14 @@ class MonitorTests(unittest.TestCase):
         with self.assertRaisesRegex(Hold, "invalid_archive_sequence"):
             dump_contents(table + seq + seq)
 
+    def test_restore_comparison_includes_projection_rows(self):
+        raw = b"COPY public.chezhi_cards (position) FROM stdin;\n1\n\\.\n"
+        projection = b"COPY chezhi_perf_projection.status (shard, kind, expiry, n) FROM stdin;\n0\t1\t0\t1\n\\.\n"
+        original, _ = dump_contents(raw + projection)
+        self.assertEqual(set(original), {b"chezhi_cards", b"chezhi_perf_projection.status"})
+        self.assertNotEqual(dump_contents(raw + projection), dump_contents(raw))
+        self.assertNotEqual(dump_contents(raw + projection), dump_contents(raw + projection.replace(b"\t1\n", b"\t2\n")))
+
 
 class FilesystemTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("M10_ENOSPC_FIXTURE"), "requires dedicated 1 MiB tmpfs")

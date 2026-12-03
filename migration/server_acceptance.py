@@ -479,6 +479,7 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics,logs):
     previous = 0
     benchmark=os.getenv("CHEZHI_PERF_PROFILE")=="benchmark"
     audited=os.getenv("CHEZHI_AUDITED_BASELINE")=="1"
+    projected=os.getenv("CHEZHI_TEST_PROJECTION")=="1"
     trials=3 if benchmark else 1
     iterations=4 if benchmark else 1
     warmups=2 if benchmark else 0
@@ -701,7 +702,8 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics,logs):
                           f"median_trial_p95_ms={p95} all_success={complete}", flush=True)
 
             capture_plans(sql,plan_dir,"audited" if audited else "optimized",audited,
-                          experiment_load if benchmark and not audited else None)
+                          experiment_load if benchmark and not audited and not projected else None,
+                          projection=projected)
     print(f"PERFORMANCE_500MS_TARGET {'PASS' if slo_pass else 'MISS'} trials={trials} samples_per_page_per_trial={16*iterations}",flush=True)
     if strict:
         if not slo_pass:
@@ -716,6 +718,8 @@ def measure_dashboard_http(a,b,cookie,sql,diagnostics,logs):
 def main():
     binary = str(Path(sys.argv[1]).resolve())
     baseline=os.getenv("CHEZHI_AUDITED_BASELINE")=="1"
+    projected=os.getenv("CHEZHI_TEST_PROJECTION")=="1"
+    assert not projected or (not baseline and os.getenv("CHEZHI_BENCHMARK_ONLY")=="1")
     root = Path(__file__).resolve().parent.parent
     container = os.environ["CHEZHI_TEST_POSTGRES_CONTAINER"]
     base = urlsplit(os.environ["CHEZHI_TEST_DATABASE_URL"])
@@ -765,7 +769,8 @@ def main():
             if baseline:
                 grants="\n".join(line for line in grants.splitlines() if "chezhi_deployment" not in line and "chezhi_challenges" not in line and "chezhi_secure_bindings" not in line and "auth_epoch" not in line and "chezhi_signing_policy" not in line and "chezhi_signing_history" not in line)
             sql(None, stdin=grants)
-            runtime_env = dict(os.environ, CHEZHI_DATABASE_URL=dsn(role), CHEZHI_OWNER_PASSWORD_FILE=str(owner_file))
+            runtime_env = dict(os.environ, CHEZHI_DATABASE_URL=dsn(role), CHEZHI_OWNER_PASSWORD_FILE=str(owner_file),
+                               CHEZHI_DASHBOARD_PROJECTION="")
             cli(runtime_env, "db-owner-init", success=False)
             if not baseline:
                 cli(migration_env,"db-set-mode",database,"test")
@@ -780,6 +785,11 @@ def main():
             cli(migration_env, "db-owner-init", success=False)
             cli(migration_env, "db-check", "--migrator")
             cli(runtime_env, "db-check", "--runtime")
+            if projected:
+                cli(migration_env, "db-projection-install", database, role)
+                cli(runtime_env, "db-check", "--projection")
+                runtime_env["CHEZHI_DASHBOARD_PROJECTION"]="v1"
+                print("M12_PROJECTION_HTTP_RUNTIME enabled=v1", flush=True)
             owner_file.unlink()
             runtime_env.pop("CHEZHI_OWNER_PASSWORD_FILE")
             other_port, first_port, da_port, db_port = [port() for _ in range(4)]

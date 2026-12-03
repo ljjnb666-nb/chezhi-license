@@ -108,6 +108,14 @@ case "$1" in
         exec 9>"$root/service.lock"
         flock -n 9 || die 'Another managed service operation is active.'
         [ "$(sha256sum "$bin" | cut -d ' ' -f1)" = "$(cat "$root/binary-sha256")" ] || die 'Binary changed.'
+        projection=""
+        marker="$root/dashboard-projection"
+        if [ -e "$marker" ] || [ -L "$marker" ]; then
+            [ -f "$marker" ] && [ ! -L "$marker" ] &&
+                [ "$(stat -c '%a:%u:%s:%h' "$marker")" = "600:$(id -u):3:1" ] &&
+                [ "$(cat "$marker")" = v1 ] || die 'Invalid dashboard projection marker.'
+            projection=v1
+        fi
         db_start 9>&-
         runtime db-check --runtime
         # Foreground process; use Ctrl-C to stop. Database remains up until stop-db.
@@ -115,6 +123,7 @@ case "$1" in
             CHEZHI_MODE=server CHEZHI_LISTEN=127.0.0.1:18443 \
             CHEZHI_PUBLIC_ORIGIN="$origin" CHEZHI_DIAGNOSTICS=127.0.0.1:18444 \
             CHEZHI_DATABASE_URL_FILE="$root/runtime-url" CHEZHI_CSRF_KEY_FILE="$root/csrf-key" \
+            CHEZHI_DASHBOARD_PROJECTION="$projection" \
             CHEZHI_TLS_CERT="$root/tls-cert" CHEZHI_TLS_KEY="$root/tls-key" \
             CHEZHI_SIGNING_KEY_FILE="$root/signing-key" "$bin"
         ;;

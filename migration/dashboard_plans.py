@@ -8,7 +8,7 @@ STATUS = """CASE WHEN c.revoked THEN '已吊销'
     WHEN c.device='' THEN '已解绑' ELSE '已激活' END"""
 
 
-def capture_plans(sql, folder, label, baseline, experiment_load=None):
+def capture_plans(sql, folder, label, baseline, experiment_load=None, projection=False):
     now, start, end = [int(x) for x in sql("""SELECT
         (62135596800+floor(extract(epoch FROM now())))::bigint,
         (62135596800+extract(epoch FROM (
@@ -210,7 +210,14 @@ FROM totals t LEFT JOIN details d ON true ORDER BY d.position DESC""",
     for name, query in queries.items():
         record_plan(name, query)
 
-    if not baseline:
+    if projection:
+        candidates = Path(__file__).resolve().parent / "m12-projection"
+        overview = (candidates / "overview.sql").read_text()
+        for token, value in zip(("$1", "$2", "$3"), (now, start, end), strict=True):
+            overview = overview.replace(token, str(value))
+        record_plan("overview-projection-runtime", overview)
+        record_plan("orders-projection-runtime", (candidates / "orders.sql").read_text().replace("$1", "5"))
+    elif not baseline:
         # Only the disposable benchmark database, after the strict HTTP load.
         # Never force an index scan or change production schema. Visibility-map
         # coverage after normal writes and after vacuum are distinct cases.

@@ -51,6 +51,7 @@ var errAccountChanged = errors.New("account configuration changed; retry")
 type postgresStore struct {
 	db         *sql.DB
 	deployment *deploymentLease
+	projection *dashboardProjection
 }
 
 func openPostgres(ctx context.Context, dsn string) (*postgresStore, error) {
