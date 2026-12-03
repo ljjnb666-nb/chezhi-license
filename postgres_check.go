@@ -264,6 +264,9 @@ func verifyRuntimeRole(ctx context.Context, tx *sql.Tx) error {
 		AND has_table_privilege(c.oid,'SELECT') AND has_table_privilege(c.oid,'INSERT')
 		AND NOT has_table_privilege(c.oid,'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION')
 		AND NOT has_any_column_privilege(c.oid,'UPDATE,REFERENCES,SELECT WITH GRANT OPTION,INSERT WITH GRANT OPTION')
+		AND NOT EXISTS (SELECT FROM aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) a WHERE a.grantee=0)
+		AND NOT EXISTS (SELECT FROM aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a WHERE a.grantee=0)
+		AND NOT EXISTS (SELECT FROM pg_attribute att,LATERAL aclexplode(att.attacl) a WHERE att.attrelid=c.oid AND att.attnum>0 AND NOT att.attisdropped AND a.grantee=0)
 		FROM pg_namespace n JOIN pg_class c ON c.relnamespace=n.oid WHERE n.nspname='chezhi_offline_activation' AND c.relname='issuance'`).Scan(&privileges); err != nil { return errDatabase }
 	}
 	if !privileges {

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"chezhi.local/licenseprototype/internal/license"
 	"chezhi.local/licenseprototype/internal/proof"
 	"chezhi.local/licenseprototype/internal/sdk"
+	"github.com/lib/pq"
 )
 
 func TestOfflinePreviewTicketBinding(t *testing.T) {
@@ -40,7 +42,7 @@ func TestOfflinePreviewTicketBinding(t *testing.T) {
 }
 
 func TestPostgresOfflineActivationAdminDownload(t *testing.T){
-	store,_:=postgresFixture(t)
+	store,dsn:=postgresFixture(t)
 	pgInitialize(t,store)
 	ctx:=context.Background()
 	const password="isolated offline admin test password"
@@ -128,6 +130,59 @@ func TestPostgresOfflineActivationAdminDownload(t *testing.T){
 	if err:=store.pg.db.QueryRow("SELECT count(*) FROM chezhi_offline_activation.issuance").Scan(&count);err!=nil || count!=1{t.Fatal("issuance count",count,err)}
 	if err:=store.pg.revokeSharedSession(ctx,token,"admin",false);err!=nil{t.Fatal(err)}
 	if w:=call("POST",form,true,origin);w.Code!=401{t.Fatalf("revoked session: %d",w.Code)}
+
+	// Exercise the production-mode handler only in this randomly created
+	// fixture DB, using a real restricted role and an active deployment lease.
+	if err:=store.pg.offlineSecurity(ctx,dbname,"server");err!=nil{t.Fatal(err)}
+	role:="offline_fixture_"+randomToken()[:16]
+	roleSecret:=randomToken()
+	pgExec(t,store,"CREATE ROLE "+pq.QuoteIdentifier(role)+" LOGIN PASSWORD "+pq.QuoteLiteral(roleSecret))
+	t.Cleanup(func(){
+		if _,err:=store.pg.db.Exec("DROP OWNED BY "+pq.QuoteIdentifier(role));err!=nil{t.Error("fixture grant cleanup failed",err)}
+		if _,err:=store.pg.db.Exec("DROP ROLE "+pq.QuoteIdentifier(role));err!=nil{t.Error("fixture role cleanup failed",err)}
+	})
+	grants,err:=os.ReadFile("migration/postgres_runtime_grants.sql")
+	if err!=nil{t.Fatal(err)}
+	pgExec(t,store,strings.ReplaceAll(string(grants),"chezhi_runtime",role))
+	u,err:=url.Parse(dsn)
+	if err!=nil{t.Fatal(err)}
+	u.User=url.UserPassword(role,roleSecret)
+	runtime,err:=openPostgres(ctx,u.String())
+	if err!=nil{t.Fatal(err)}
+	defer runtime.db.Close()
+	release,err:=runtime.attachDeployment(ctx,"server")
+	if err!=nil{t.Fatal(err)}
+	defer release()
+	if err:=runtime.verifyDatabase(ctx,"--runtime");err!=nil{t.Fatal("production fixture preflight",err)}
+	g=newAdminGateway(Web{&Store{pg:runtime,now:time.Now},"","fixture-root",host})
+	if g.loadErr!=nil{t.Fatal(g.loadErr)}
+	token=randomToken()
+	if err:=runtime.createSharedSession(ctx,"",token,"admin","owner",g.revisions["admin"]);err!=nil{t.Fatal(err)}
+	owner,err=runtime.sharedSession(ctx,token)
+	if err!=nil{t.Fatal(err)}
+	config.demo=false
+	config.offlineActivation="development"
+	if w:=call("GET",nil,true,origin);w.Code!=503{t.Fatalf("development flag on server deployment: %d",w.Code)}
+	config.offlineActivation="production"
+	if w:=call("GET",nil,true,origin);w.Code!=200||!strings.Contains(w.Body.String(),"正式授权入口"){t.Fatalf("production page: %d",w.Code)}
+	pgExec(t,store,"GRANT SELECT ON chezhi_offline_activation.issuance TO PUBLIC")
+	if w:=call("GET",nil,true,origin);w.Code!=503{t.Fatalf("PUBLIC grant accepted: %d",w.Code)}
+	pgExec(t,store,"REVOKE SELECT ON chezhi_offline_activation.issuance FROM PUBLIC")
+	raw,nonce,err=sdk.CreateOfflineRequest(policy.scope,device,time.Now())
+	if err!=nil{t.Fatal(err)}
+	form=url.Values{"action":{"preview"},"csrf":{owner.csrf},"card_id":{otherID},"request":{hex.EncodeToString(raw)}}
+	w=call("POST",form,true,origin)
+	if w.Code!=200{t.Fatalf("production preview: %d",w.Code)}
+	match=regexp.MustCompile(`name="ticket" value="([0-9]+\.[0-9a-f]+)"`).FindStringSubmatch(w.Body.String())
+	if len(match)!=2{t.Fatal("missing production preview ticket")}
+	form.Set("action","issue");form.Set("epoch","1");form.Set("ticket",match[1]);form.Set("current_password",password);form.Set("confirmed","yes")
+	w=call("POST",form,true,origin)
+	if w.Code!=200 || w.Header().Get("Content-Type")!="application/octet-stream"{t.Fatalf("production download: %d",w.Code)}
+	idBytes,_=hex.DecodeString(otherID);copy(id[:],idBytes)
+	grant,err=sdk.CheckOfflineGrant(sdk.Config{Deployment:policy.scope.Deployment,TrustedKey:pub},w.Body.Bytes(),id,nonce,2,device,time.Now())
+	if err!=nil||grant.License!=id{t.Fatal("production fixture grant verification",err)}
+	if w:=call("POST",form,true,origin);w.Code!=409{t.Fatalf("production replay: %d",w.Code)}
+	if err:=store.pg.db.QueryRow("SELECT count(*) FROM chezhi_offline_activation.issuance").Scan(&count);err!=nil||count!=2{t.Fatal("production fixture ledger count",count,err)}
 }
 
 func TestOfflineActivationModeFence(t *testing.T) {

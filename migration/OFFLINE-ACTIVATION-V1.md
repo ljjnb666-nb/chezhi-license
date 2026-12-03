@@ -239,3 +239,27 @@ stopping every writer, and approval before migration. If business writes
 occur after migration, restoring the earlier V9 snapshot without
 reconciliation would lose data; prefer forward recovery. Do not execute
 these changes on the phone until the integrated release is accepted.
+
+## M12.3 production issuance candidate
+
+The startup-only `CHEZHI_OFFLINE_ACTIVATION` setting defaults to empty
+(disabled). `development` is valid only in HTTPS test mode;
+`production` is valid only in HTTPS server mode. Unknown settings or
+mismatched modes fail configuration. Enabled startup requires a configured
+signer, a matching V10 catalog and the existing restricted runtime preflight.
+Production requests require an active server deployment lease, a matched
+database identity and restricted runtime grants; the existing issuance
+transaction fences deployment, account revision, owner password and card
+epoch. PUBLIC ledger ACLs are rejected in the runtime preflight. The owner
+navigation advertises the route only when the mode and signer are available.
+The management gateway admits only the exact route, retaining verified
+Access assertion, HTTPS, Origin and form restrictions. The origin retains
+owner session, CSRF, password reauthentication, rate and replay checks.
+
+The PostgreSQL fixture now exercises the production-mode path in a disposable
+database using a separate restricted login and actual deployment lease,
+including rejection of PUBLIC grants and mismatched modes, signed download
+and nonce replay. These are candidate checks, not evidence of live
+production operation. Keep the production setting unset on the phone
+until a reviewed merged artifact, migration/recovery rehearsal, ingress
+isolation and explicit maintenance approval are available.
