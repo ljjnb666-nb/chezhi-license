@@ -307,10 +307,13 @@ class Device:
                 if check < 3:
                     time.sleep(10)
 
-    def check_before_stop(self):
+    def check_before_stop(self, target):
         self.compatible_database()
         if self.managed_public():
             self.require_connectors()
+        expected = self.layout(target)["boot"]
+        if {path.name for path in self.checked_boot_paths(expected)} != set(expected):
+            raise Hold("unexpected_boot_entry")
 
     def backup_and_restore(self, target):
         self.compatible_database()
@@ -408,24 +411,33 @@ class Device:
         boot = {}
         for path in self.boot_paths():
             if path.exists() or path.is_symlink():
-                boot[path.name] = sha(read_file(path, 8192))
-                atomic(saved / path.name, read_file(path, 8192), 0o700)
+                data = read_file(path, 8192)
+                boot[path.name] = sha(data)
+                atomic(saved / path.name, data, 0o700)
         atomic(saved / "layout.json", json.dumps({"boot": boot, "identities": self.capture_identity()}).encode())
 
     def layout(self, target):
         return json.loads(read_file(target / "previous/layout.json", 8192))
 
-    def stop_for_swap(self, target):
-        expected = self.layout(target)["boot"]
-        # Never remove an unknown/replaced boot entry or an unreviewed service.
+    def checked_boot_paths(self, expected):
+        paths = []
         for path in self.boot_paths():
             if path.exists() or path.is_symlink():
                 if sha(read_file(path, 8192)) != expected.get(path.name):
                     raise Hold("unexpected_boot_entry")
+                paths.append(path)
+        return paths
+
+    def stop_for_swap(self, target):
+        expected = self.layout(target)["boot"]
+        admin_managed = self.admin.exists()
+        with lease(self.admin / "operation.lock") if admin_managed else contextlib.nullcontext():
+            # Validate the full set before removing any boot hook. Missing hooks
+            # are valid on recovery when the earlier stop already removed them.
+            for path in self.checked_boot_paths(expected):
                 path.unlink()
                 sync_directory(path.parent)
-        if self.admin.exists():
-            with lease(self.admin / "operation.lock"):
+            if admin_managed:
                 self.command("sv", "-w", "12", "down", self.admin / "services/gateway", timeout=18)
         if self.listening(18443) or self.command("sv", "status", self.m4 / "service", ok=False).returncode == 0:
             self.command("bash", self.ctl, "stop", timeout=160)

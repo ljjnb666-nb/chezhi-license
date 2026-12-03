@@ -15,7 +15,7 @@ import zipfile
 
 from cloud import Cloud, HOSTS, SERVICES
 from deploy import fetch
-from device import copies
+from device import Device, copies
 from engine import Engine
 from monitor import normalize
 from protocol import BINARIES, Hold, atomic, lease, sha, verified_release
@@ -77,7 +77,7 @@ class Fixture:
         if self.failure == "network":
             raise Hold("public_network_not_stable")
 
-    def check_before_stop(self):
+    def check_before_stop(self, target):
         self.preupgrade()
 
     def backup_and_restore(self, target):
@@ -105,6 +105,31 @@ class Fixture:
 
     def restore_boot(self, target):
         pass
+
+
+class BootGuardTests(unittest.TestCase):
+    def test_conflicting_boot_entry_or_admin_lock_preserves_all_hooks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            device = Device(home, home)
+            device.boot.mkdir(mode=0o700, parents=True)
+            device.admin.mkdir(mode=0o700)
+            target = home / "transaction"
+            (target / "previous").mkdir(mode=0o700, parents=True)
+            hooks = device.boot_paths()
+            expected = {hook.name: sha(hook.name.encode()) for hook in hooks}
+            for hook in hooks:
+                atomic(hook, hook.name.encode())
+            atomic(target / "previous/layout.json", json.dumps({"boot": expected}).encode())
+            lock = device.admin / "operation.lock"
+            with lease(lock, create=True):
+                with self.assertRaisesRegex(Hold, "maintenance_busy"):
+                    device.stop_for_swap(target)
+                self.assertEqual([hook.read_text() for hook in hooks], [hook.name for hook in hooks])
+            atomic(hooks[1], b"changed-by-operator")
+            with self.assertRaisesRegex(Hold, "unexpected_boot_entry"):
+                device.stop_for_swap(target)
+            self.assertEqual([hook.read_text() for hook in hooks], [hooks[0].name, "changed-by-operator"])
 
 
 class EngineTests(unittest.TestCase):
