@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 import datetime as dt
 import errno
 import http.client
@@ -88,6 +89,9 @@ class Fixture:
     def save_previous(self, target, old):
         (target / "previous").mkdir()
 
+    def swap_lock(self):
+        return lease(self.fs / "swap.lock", create=True)
+
     def stop_for_swap(self, target):
         (self.fs / "stopped").touch()
 
@@ -132,7 +136,8 @@ class BootGuardTests(unittest.TestCase):
             atomic(hook, hook.name.encode())
         with lease(self.lock):
             with self.assertRaisesRegex(Hold, "maintenance_busy"):
-                self.device.stop_for_swap(self.target)
+                with self.device.swap_lock():
+                    self.device.stop_for_swap(self.target)
             self.assertEqual([hook.read_text() for hook in self.hooks], [hook.name for hook in self.hooks])
         atomic(self.hooks[1], b"changed-by-operator")
         with self.assertRaisesRegex(Hold, "unexpected_boot_entry"):
@@ -143,7 +148,8 @@ class BootGuardTests(unittest.TestCase):
         first, second = self.hooks
         with lease(self.lock):
             with self.assertRaisesRegex(Hold, "maintenance_busy"):
-                self.device.restore_boot(self.target)
+                with self.device.swap_lock():
+                    self.device.restore_boot(self.target)
             self.assertFalse(any(hook.exists() for hook in self.hooks))
         atomic(second, b"changed-by-operator")
         with self.assertRaisesRegex(Hold, "unexpected_boot_entry"):
@@ -265,6 +271,30 @@ class EngineTests(unittest.TestCase):
             stop.assert_not_called()
         self.assertEqual(resumed.load()["state"], "rolled_back")
         self.assertEqual(resumed.installed()["sequence"], 9)
+
+    def test_swap_holds_management_lock_through_boot_restoration(self):
+        self.run_op("adopt")
+        active_lock = self.path / "swap.lock"
+        phases = ("stop_for_swap", "replace", "start_after_swap", "accept_after_swap", "restore_boot")
+        count = []
+
+        def verify_locked(method):
+            def check(*args, **kwargs):
+                with self.assertRaisesRegex(Hold, "maintenance_busy"):
+                    with lease(active_lock):
+                        pass
+                count.append(method.__name__)
+                return method(*args, **kwargs)
+            return check
+
+        with ExitStack() as stack:
+            for phase in phases:
+                stack.enter_context(patch.object(self.device, phase, side_effect=verify_locked(getattr(self.device, phase))))
+            self.run_op("upgrade")
+            self.device.next = 11
+            self.device.failure = "accept"
+            self.assertEqual(self.run_op("upgrade")["disposition"], "rolled_back")
+        self.assertEqual(count, list(phases) + list(phases[:-1]) + list(phases))
 
     def test_rejected_health_rolls_back(self):
         self.run_op("adopt")

@@ -428,17 +428,18 @@ class Device:
                 paths.append(path)
         return paths
 
+    def swap_lock(self):
+        return lease(self.admin / "operation.lock") if self.admin.exists() else contextlib.nullcontext()
+
     def stop_for_swap(self, target):
         expected = self.layout(target)["boot"]
-        admin_managed = self.admin.exists()
-        with lease(self.admin / "operation.lock") if admin_managed else contextlib.nullcontext():
-            # Validate the full set before removing any boot hook. Missing hooks
-            # are valid on recovery when the earlier stop already removed them.
-            for path in self.checked_boot_paths(expected):
-                path.unlink()
-                sync_directory(path.parent)
-            if admin_managed:
-                self.command("sv", "-w", "12", "down", self.admin / "services/gateway", timeout=18)
+        # Validate the full set before removing any boot hook. Missing hooks
+        # are valid on recovery when the earlier stop already removed them.
+        for path in self.checked_boot_paths(expected):
+            path.unlink()
+            sync_directory(path.parent)
+        if self.admin.exists():
+            self.command("sv", "-w", "12", "down", self.admin / "services/gateway", timeout=18)
         if self.listening(18443) or self.command("sv", "status", self.m4 / "service", ok=False).returncode == 0:
             self.command("bash", self.ctl, "stop", timeout=160)
         if self.listening(18443) or self.listening(18447):
@@ -453,8 +454,6 @@ class Device:
         with contextlib.ExitStack() as stack:
             for path in (self.m4 / "controller.lock", self.m4 / "control.lock", self.source / "service.lock"):
                 stack.enter_context(lease(path))
-            if self.admin.exists():
-                stack.enter_context(lease(self.admin / "operation.lock"))
             if self.listening(18443) or self.listening(18447) or any(p.exists() or p.is_symlink() for p in self.boot_paths()):
                 raise Hold("not_exclusive_for_swap")
             allowed = (new, old) if recovering else (old,)
@@ -476,8 +475,7 @@ class Device:
     def start_after_swap(self, target):
         self.start_source()
         if self.admin.exists():
-            with lease(self.admin / "operation.lock"):
-                self.command("sv", "-w", "12", "up", self.admin / "services/gateway", timeout=18)
+            self.command("sv", "-w", "12", "up", self.admin / "services/gateway", timeout=18)
 
     def accept_after_swap(self, target, version, recovering=False):
         for _ in range(30):
@@ -500,20 +498,18 @@ class Device:
 
     def restore_boot(self, target):
         expected = self.layout(target)["boot"]
-        guard = lease(self.admin / "operation.lock") if self.admin.exists() else contextlib.nullcontext()
-        with guard:
-            existing = set(self.checked_boot_paths(expected))
-            missing = {}
-            # Verify every saved hook before publishing any restored hook.
-            for path in self.boot_paths():
-                if path.name in expected:
-                    data = read_file(target / "previous" / path.name, 8192)
-                    if sha(data) != expected[path.name]:
-                        raise Hold("boot_backup_mismatch")
-                    if path not in existing:
-                        missing[path] = data
-            for path, data in missing.items():
-                atomic(path, data, 0o700)
+        existing = set(self.checked_boot_paths(expected))
+        missing = {}
+        # Verify every saved hook before publishing any restored hook.
+        for path in self.boot_paths():
+            if path.name in expected:
+                data = read_file(target / "previous" / path.name, 8192)
+                if sha(data) != expected[path.name]:
+                    raise Hold("boot_backup_mismatch")
+                if path not in existing:
+                    missing[path] = data
+        for path, data in missing.items():
+            atomic(path, data, 0o700)
 
 
 def process_start(pid):

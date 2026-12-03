@@ -146,20 +146,21 @@ class Engine:
         self.device.backup_and_restore(target)
         self.device.save_previous(target, old)
         # The backup and restore rehearsal can outlast the initial network check.
-        self.device.check_before_stop(target)
-        updated = dict(version, ceiling=max(old["ceiling"], version["sequence"]),
-                       rollback={"id": tx["id"], "version": bare(old)})
-        self.event(tx, "installing", swap_intent=True, previous=old, candidate=updated)
-        self.device.stop_for_swap(target)
-        self.device.replace(target, staged, updated, old, False)
-        self.event(tx, "starting")
-        self.device.start_after_swap(target)
-        self.event(tx, "accepting")
-        self.device.accept_after_swap(target, updated)
-        self.device.restore_boot(target)
-        self.record(updated)
-        self.event(tx, "complete")
-        return updated
+        with self.device.swap_lock():
+            self.device.check_before_stop(target)
+            updated = dict(version, ceiling=max(old["ceiling"], version["sequence"]),
+                           rollback={"id": tx["id"], "version": bare(old)})
+            self.event(tx, "installing", swap_intent=True, previous=old, candidate=updated)
+            self.device.stop_for_swap(target)
+            self.device.replace(target, staged, updated, old, False)
+            self.event(tx, "starting")
+            self.device.start_after_swap(target)
+            self.event(tx, "accepting")
+            self.device.accept_after_swap(target, updated)
+            self.device.restore_boot(target)
+            self.record(updated)
+            self.event(tx, "complete")
+            return updated
 
     def switch_committed(self, tx):
         # The candidate's rollback record contains this transaction's unique ID.
@@ -172,17 +173,18 @@ class Engine:
     def recover(self, tx, reason):
         self.event(tx, "rolling_back", reason)
         target = tx_dir(self.root, tx)
-        try:
-            self.device.stop_for_swap(target)
-            self.device.replace(target, target / "previous", tx["previous"], tx["candidate"], True)
-            self.device.start_after_swap(target)
-            self.device.accept_after_swap(target, tx["previous"], recovering=True)
-            self.device.restore_boot(target)
-        except (Hold, OSError, ValueError, RuntimeError) as e:
-            self.event(tx, "manual", safe_code(e))
-            raise
-        self.event(tx, "rollback_verified", reason)
-        return self.finish_rollback(tx, reason)
+        with self.device.swap_lock():
+            try:
+                self.device.stop_for_swap(target)
+                self.device.replace(target, target / "previous", tx["previous"], tx["candidate"], True)
+                self.device.start_after_swap(target)
+                self.device.accept_after_swap(target, tx["previous"], recovering=True)
+                self.device.restore_boot(target)
+            except (Hold, OSError, ValueError, RuntimeError) as e:
+                self.event(tx, "manual", safe_code(e))
+                raise
+            self.event(tx, "rollback_verified", reason)
+            return self.finish_rollback(tx, reason)
 
     def finish_rollback(self, tx, reason):
         self.record(tx["previous"])
