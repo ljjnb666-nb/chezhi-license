@@ -8,8 +8,11 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/binary"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"chezhi.local/licenseprototype/internal/licenseclient"
@@ -64,4 +67,23 @@ func TestStatusAndFailClosed(t *testing.T) {
 	if r,s:=Authorize(ctx,config,proof.Activate,"fixture",key);s!=Cancelled||r!=(Result{}){t.Fatal("canceled call accepted")}
 	out:=make([]byte,ResultSize);Result{7,10,20,0}.Encode(out)
 	if binary.BigEndian.Uint64(out[:8])!=7||binary.BigEndian.Uint64(out[16:24])!=20{t.Fatal("ABI encoding")}
+}
+
+func TestTLSFailureIsNotNetworkUnavailable(t *testing.T) {
+	server:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	key,err:=ecdsa.GenerateKey(elliptic.P256(),rand.Reader)
+	if err!=nil {t.Fatal(err)}
+	pub,_,err:=ed25519.GenerateKey(rand.Reader)
+	if err!=nil {t.Fatal(err)}
+	config:=Config{Origin:server.URL,Deployment:sha256.Sum256([]byte("scope")),
+		TrustedKey:pub,Roots:x509.NewCertPool()}
+	ctx:=context.Background()
+	if result,status:=Authorize(ctx,config,proof.Activate,"11111-11111-11111-11111-11111",key);
+		status!=UntrustedResponse||result!=(Result{}) {t.Fatalf("untrusted TLS result: %v %d",result,status)}
+	config.Roots.AddCert(server.Certificate())
+	if result,status:=Authorize(ctx,config,proof.Activate,"11111-11111-11111-11111-11111",key);
+		status!=Denied||result!=(Result{}) {t.Fatalf("authenticated denial result: %v %d",result,status)}
 }
