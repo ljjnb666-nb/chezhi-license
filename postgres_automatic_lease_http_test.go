@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/hex"
+	"chezhi.local/licenseprototype/internal/license"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -36,14 +37,14 @@ func TestPostgresAutomaticLeaseHTTP(t *testing.T) {
 	device,err:=ecdsa.GenerateKey(elliptic.P256(),rand.Reader)
 	if err!=nil { t.Fatal(err) }
 	// Each server instance has immutable configuration.
-	start:=func(mode string)*httptest.Server {
-		config:=&serverConfig{secure:true,demo:true,signer:signer,automaticLease:mode,licenseRate:60,publicRate:240}
+	start:=func(mode string,decision string)*httptest.Server {
+		config:=&serverConfig{secure:true,demo:true,signer:signer,automaticLease:mode,signedDecision:decision,licenseRate:60,publicRate:240}
 		return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 			settings:=serverRequest{config:config,source:digestSecret("automatic-http"),id:"automatic-http",secure:r.TLS!=nil}
 			Web{s:s}.licenseV2(w,r.WithContext(context.WithValue(r.Context(),serverRequestKey{},settings)))
 		}))
 	}
-	off,on:=start(""),start("development")
+	off,on:=start("",""),start("development","development")
 	defer off.Close();defer on.Close()
 	client:=func(server *httptest.Server)*licenseclient.Client {
 		t.Helper()
@@ -99,8 +100,8 @@ func TestPostgresAutomaticLeaseHTTP(t *testing.T) {
 	// reinstall/recovery tolerance); the fifth is durably rate-limited.
 	fresh,_,err=sdk.CreateOfflineRequest(policy.scope,device,time.Now())
 	if err!=nil {t.Fatal(err)}
-	meta,wire,status=sdk.AuthorizeWithLease(ctx,config,proof.Renew,keys[0],device,fresh)
-	if status!=sdk.OK||len(wire)!=sdk.LeaseGrantSize {t.Fatal("fourth issue",status)}
+	decision,wire,status:=sdk.AuthorizeWithLeaseDecision(ctx,config,proof.Renew,keys[0],device,fresh)
+	if status!=sdk.OK||decision.Online.Revision==0||decision.Reason!=0||decision.DenialRevision!=0||len(wire)!=sdk.LeaseGrantSize {t.Fatal("fourth issue with decision",status)}
 	count(4)
 	fresh,_,err=sdk.CreateOfflineRequest(policy.scope,device,time.Now())
 	if err!=nil {t.Fatal(err)}
@@ -134,5 +135,28 @@ func TestPostgresAutomaticLeaseHTTP(t *testing.T) {
 			if !strings.Contains(body,"自动签发")||!strings.Contains(body,"automatic-http-fixture")||strings.Contains(body,keys[0])||strings.Contains(body,hex.EncodeToString(nonce[:])){t.Fatal("history exposure or rendering")}
 		}
 	}
+	count(4)
+	// Both switches are mandatory, even if one legacy endpoint is enabled.
+	for _,m:=range [][2]string{{"development",""},{"","development"}}{
+		partial:=start(m[0],m[1])
+		c:=client(partial)
+		d,raw,e:=c.AuthorizeWithLeaseDecision(ctx,proof.Renew,keys[0],device,fresh)
+		c.Close();partial.Close()
+		if e==nil||d.Revision!=0||len(raw)!=0{t.Fatal("partial opt-in accepted")}
+	}
+	var cardID string
+	for _,card:=range pgSnapshot(t,s).Cards{if card.Hash==license.HashKey(keys[0]){cardID=card.ID}}
+	if cardID==""{t.Fatal("missing card")}
+	if err=s.change(cardID,"revoke");err!=nil{t.Fatal(err)}
+	fresh,_,err=sdk.CreateOfflineRequest(policy.scope,device,time.Now())
+	if err!=nil{t.Fatal(err)}
+	decision,wire,status=sdk.AuthorizeWithLeaseDecision(ctx,config,proof.Renew,keys[0],device,fresh)
+	if status!=sdk.Denied||decision.Reason!=proof.CardRevoked||decision.DenialRevision==0||
+		decision.Online!=(sdk.Result{})||len(wire)!=0{t.Fatal("signed lease denial",status,decision)}
+	count(4)
+	// A malformed request cannot produce negative metadata or an issuance.
+	bad:=append([]byte(nil),fresh...);bad[len(bad)-1]^=1
+	decision,wire,status=sdk.AuthorizeWithLeaseDecision(ctx,config,proof.Renew,keys[0],device,bad)
+	if status==sdk.OK||decision!=(sdk.Decision{})||len(wire)!=0{t.Fatal("invalid request returned evidence")}
 	count(4)
 }

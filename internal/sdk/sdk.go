@@ -181,3 +181,23 @@ func AuthorizeDecision(ctx context.Context,c Config,op proof.Operation,card stri
 	if err!=nil{return Decision{},classify(ctx,err)}
 	return Decision{Online:Result{claims.Revision,claims.IssuedAt,claims.ExpiresAt,claims.LicenseExpiresAt}},OK
 }
+
+// AuthorizeWithLeaseDecision returns a grant only with a verified positive
+// result. A verified negative has reason/epoch and no grant or online metadata.
+func AuthorizeWithLeaseDecision(ctx context.Context,c Config,op proof.Operation,card string,device crypto.Signer,request []byte)(Decision,[]byte,Status){
+	if ctx==nil||device==nil||len(c.Origin)>2048||len(card)==0||len(card)>100||len(request)!=LeaseRequestSize||
+		(op!=proof.Activate&&op!=proof.Validate&&op!=proof.Renew){return Decision{},nil,InvalidInput}
+	ctx,cancel:=context.WithTimeout(ctx,RequestTimeout)
+	defer cancel()
+	if ctx.Err()!=nil{return Decision{},nil,classify(ctx,ctx.Err())}
+	client,err:=licenseclient.New(c.Origin,proof.Scope{Deployment:c.Deployment,Product:"chezhi"},c.TrustedKey,c.Roots)
+	if err!=nil{return Decision{},nil,classify(ctx,err)}
+	defer client.Close()
+	claims,grant,err:=client.AuthorizeWithLeaseDecision(ctx,op,card,device,request)
+	if ctx.Err()!=nil{return Decision{},nil,classify(ctx,ctx.Err())}
+	var denied *licenseclient.VerifiedDenial
+	if errors.As(err,&denied){return Decision{Reason:denied.Reason,DenialRevision:denied.Revision},nil,Denied}
+	if err!=nil{return Decision{},nil,classify(ctx,err)}
+	if len(grant)!=LeaseGrantSize{return Decision{},nil,UntrustedResponse}
+	return Decision{Online:Result{claims.Revision,claims.IssuedAt,claims.ExpiresAt,claims.LicenseExpiresAt}},grant,OK
+}

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"time"
 
 	"chezhi.local/licenseprototype/internal/proof"
 )
@@ -20,6 +21,7 @@ var errAutomaticLeaseBudget = errors.New("automatic lease issuance budget exhaus
 type signedAuthorizationWithLease struct {
 	Online signedCredential
 	Offline []byte
+	Denial signedDenial
 }
 
 // Atomic transaction used only by the explicit automatic lease route.
@@ -28,7 +30,7 @@ type signedAuthorizationWithLease struct {
 // rolls back. It must never silently fall back to the administrator actor.
 func (p *postgresStore) authorizeProofAndAutomaticLease(ctx context.Context, nonce proof.Digest,
 	scope proof.Scope, op proof.Operation, cardHash proof.Digest, public, signature, request []byte,
-	signer *serverSigner) (signedAuthorizationWithLease, error) {
+	signer *serverSigner, signedDecision ...bool) (signedAuthorizationWithLease, error) {
 	if signer == nil || len(signer.private) != ed25519.PrivateKeySize ||
 		scope != signer.policy.scope || len(request) == 0 || len(request) > 512 {
 		return signedAuthorizationWithLease{}, proof.ErrInvalid
@@ -36,7 +38,18 @@ func (p *postgresStore) authorizeProofAndAutomaticLease(ctx context.Context, non
 	// Own the input bytes across the transaction.
 	raw := append([]byte(nil), request...)
 	var provisional []byte
-	online, err := p.authorizeProofTransaction(ctx, nonce, scope, op, cardHash, public, signature,
+	var negative signedDenial
+	var denial *signedDenial
+	if len(signedDecision)>0 && signedDecision[0] {
+		// A malformed or foreign offline request cannot elicit a precise denial.
+		q, sig, e := proof.ParseOfflineRequest(raw, scope)
+		if e != nil || proof.VerifyOfflineRequest(q, scope, sig, time.Now().UTC()) != nil ||
+			sha256.Sum256(q.PublicKey[:]) != sha256.Sum256(public) || q.Nonce == nonce {
+			return signedAuthorizationWithLease{}, proof.ErrInvalid
+		}
+		denial=&negative
+	}
+	online, err := p.authorizeProofWithDecision(ctx, nonce, scope, op, cardHash, public, signature,
 		signer.private, onlineCredentialTTL, func(ctx context.Context, tx *sql.Tx, online signedCredential) error {
 			policy, err := readSigningPolicy(ctx, tx)
 			if err != nil { return err }
@@ -81,7 +94,7 @@ func (p *postgresStore) authorizeProofAndAutomaticLease(ctx context.Context, non
 			if err != nil || inserted != nonceText { return errDatabase }
 			provisional = wire
 			return nil
-		})
+		},denial)
 	if err != nil { return signedAuthorizationWithLease{}, err }
-	return signedAuthorizationWithLease{Online: online, Offline: provisional}, nil
+	return signedAuthorizationWithLease{Online: online, Offline: provisional, Denial: negative}, nil
 }

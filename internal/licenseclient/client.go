@@ -205,6 +205,16 @@ func (c *Client) AuthorizeDecision(ctx context.Context,op proof.Operation,card s
 	return c.authorize(ctx,op,card,key,nil,nil,true)
 }
 
+// AuthorizeWithLeaseDecision explicitly requests either dual verified positive
+// evidence or a verified negative decision. No fallback is performed.
+func (c *Client) AuthorizeWithLeaseDecision(ctx context.Context,op proof.Operation,card string,key crypto.Signer,request []byte)(proof.Credential,[]byte,error){
+	if len(request)!=234{return proof.Credential{},nil,ErrInput}
+	var grant []byte
+	claims,err:=c.authorize(ctx,op,card,key,append([]byte(nil),request...),&grant,true)
+	if err!=nil{return proof.Credential{},nil,err}
+	return claims,grant,nil
+}
+
 func verifyDecisionDenial(raw []byte,ch proof.Challenge,trusted ed25519.PublicKey,now time.Time)(*VerifiedDenial,error){
 	fields,e:=exactObject(raw,"valid","reason","challenge_hash","issued_at","expires_at","signature")
 	if e!=nil||!bytes.Equal(bytes.TrimSpace(fields["valid"]),[]byte("false")){return nil,ErrResponse}

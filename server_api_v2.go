@@ -77,11 +77,13 @@ func (w Web) licenseV2(rw http.ResponseWriter,r *http.Request) {
 		action=strings.TrimPrefix(action,"decision/")
 		if !signedDecisionAvailable(settings.config,w.s.pg) || r.URL.Path!="/api/v2/licenses/decision/"+action || r.URL.RawPath!="" || r.URL.RawQuery!="" || r.URL.ForceQuery {fail(404,"not_found");return}
 	}
-	lease:=!decision&&strings.HasPrefix(action,"lease/")
+	lease:=strings.HasPrefix(action,"lease/")
 	if lease {
 		action=strings.TrimPrefix(action,"lease/")
+		prefix:="/api/v2/licenses/lease/"
+		if decision {prefix="/api/v2/licenses/decision/lease/"}
 		if !automaticLeaseAvailable(settings.config,w.s.pg) ||
-			r.URL.Path!="/api/v2/licenses/lease/"+action || r.URL.RawPath!="" ||
+			r.URL.Path!=prefix+action || r.URL.RawPath!="" ||
 			r.URL.RawQuery!="" || r.URL.ForceQuery { fail(404,"not_found");return }
 	}
 	op,validOp:=proofOperation(action)
@@ -138,12 +140,13 @@ func (w Web) licenseV2(rw http.ResponseWriter,r *http.Request) {
 	copy(nonce[:],nonceBytes)
 	var result signedCredential
 	var grant []byte
+	var denied signedDenial
 	if lease {
 		// Wire size is fixed for this product scope. Parse and verify again
 		// within the card-locked transaction; reject noncanonical encoding.
 		raw,valid:=decodeCanonicalHex(request.OfflineRequest,234)
 		if !valid { fail(400,"invalid_input");return }
-		pair,e:=w.s.pg.authorizeProofAndAutomaticLease(r.Context(),nonce,signer.policy.scope,op,hash,public,signature,raw,signer)
+		pair,e:=w.s.pg.authorizeProofAndAutomaticLease(r.Context(),nonce,signer.policy.scope,op,hash,public,signature,raw,signer,decision)
 		if e!=nil {
 			if errors.Is(e,errOfflineReplay)||errors.Is(e,proof.ErrInvalid) { fail(400,"invalid_lease_request");return }
 			if errors.Is(e,errAutomaticLeaseBudget) {
@@ -152,24 +155,21 @@ func (w Web) licenseV2(rw http.ResponseWriter,r *http.Request) {
 			}
 			writeProofFailure(fail,e);return
 		}
-		result,grant=pair.Online,pair.Offline
+		result,grant,denied=pair.Online,pair.Offline,pair.Denial
 	} else if decision {
-		var denied signedDenial
 		result,denied,err=w.s.pg.authorizeProofDecision(r.Context(),nonce,signer.policy.scope,op,hash,public,signature,signer.private,onlineCredentialTTL)
 		if err!=nil {writeProofFailure(fail,err);return}
-		if len(denied.Signature)!=0 {
-			d:=denied.Claims
-			// An authenticated negative result is a successfully exchanged
-			// receipt, not a successful license. Strictly distinct field set.
-			writeV2(rw,200,id,map[string]any{"valid":false,
-				"reason":d.Reason,"challenge_hash":hex.EncodeToString(d.ChallengeHash[:]),
-				"issued_at":d.IssuedAt,"expires_at":d.ExpiresAt,
-				"signature":hex.EncodeToString(denied.Signature)},"")
-			return
-		}
 	} else {
 		result,err=w.s.pg.authorizeProof(r.Context(),nonce,signer.policy.scope,op,hash,public,signature,signer.private,onlineCredentialTTL)
 		if err!=nil { writeProofFailure(fail,err);return }
+	}
+	if len(denied.Signature)!=0 {
+		d:=denied.Claims
+		// A negative decision carries no online credential or offline grant.
+		writeV2(rw,200,id,map[string]any{"valid":false,"reason":d.Reason,
+			"challenge_hash":hex.EncodeToString(d.ChallengeHash[:]),"issued_at":d.IssuedAt,
+			"expires_at":d.ExpiresAt,"signature":hex.EncodeToString(denied.Signature)},"")
+		return
 	}
 	c:=result.Claims
 	transcript,err:=c.Transcript()
