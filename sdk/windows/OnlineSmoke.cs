@@ -100,6 +100,18 @@ internal static class OnlineSmoke
                         meta==null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"generic denial");
                     Check(systemRoots.AuthorizeDecision(LicenseOperation.Validate,expired,key,out meta,out reason,out denialRevision)==LicenseStatus.UntrustedResponse&&
                         meta==null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"untrusted TLS decision");
+                    using(WindowsDeviceKey decisionKey=WindowsDeviceKey.Open(slot,DeviceKeyPolicy.Software,fingerprint))
+                    using(LicenseCoordinator decisionCoordinator=new LicenseCoordinator(client,decisionKey,expired,true))
+                    {
+                        Check(!Result(decisionCoordinator.VerifyAsync(LicenseOperation.Validate))&&
+                            decisionCoordinator.Phase==AuthorizationPhase.Denied&&
+                            decisionCoordinator.DenialReason==AuthorizationDenialReason.CardExpired&&
+                            decisionCoordinator.DenialRevision==7&&!decisionCoordinator.CanStartProtectedOperation,
+                            "verified denial lost at coordinator");
+                        decisionCoordinator.NetworkChanged(false);decisionCoordinator.NetworkChanged(true);
+                        Check(decisionCoordinator.DenialReason==AuthorizationDenialReason.CardExpired&&
+                            !decisionCoordinator.CanStartProtectedOperation,"network recovery erased signed denial");
+                    }
                     Console.WriteLine("PASS signed decision positive, precise expiry, generic denial, tampered signature and TLS");
                     Console.WriteLine("STEP reject invalid signing trust, denial and wrong nonce");
                     byte[] wrong=(byte[])pub.Clone();wrong[0]^=1;
