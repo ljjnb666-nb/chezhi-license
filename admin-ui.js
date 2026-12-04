@@ -38,3 +38,49 @@ if(dialog&&typeof dialog.showModal==='function'){
 }
 // Apply a reference price when changing a preset; the operator may override it.
 if(preset && price){const suggest=()=>{if(preset.value!=='custom'){const p=preset.selectedOptions[0]?.dataset.price;price.value=p||'0.00';price.dispatchEvent(new Event('input'));}};preset.addEventListener('change',suggest);suggest();}
+
+// Offline request import is only a local convenience: no new endpoint, no
+// multipart body, no storage. Keep the ordinary manual form usable without JS.
+{
+  const form=document.getElementById('offline-preview-form');
+  const card=document.getElementById('card');
+  const request=document.getElementById('request');
+  const file=document.getElementById('offline-file');
+  const drop=document.getElementById('offline-drop');
+  const status=document.getElementById('offline-file-status');
+  const submit=document.getElementById('offline-preview-submit');
+  if(form&&card&&request&&file&&drop&&status&&submit){
+    const selected=location.hash.match(/^#card=([0-9a-f]{24})$/);
+    if(selected)card.value=selected[1]; // Hint only; server checks actual card and order.
+    drop.hidden=false;
+    let generation=0;
+    const importFile=async(files)=>{
+      const current=++generation;
+      request.value='';
+      submit.disabled=true;
+      request.readOnly=true;
+      status.textContent='正在读取申请文件…';
+      try{
+        if(files.length!==1)throw new Error('invalid selection');
+        const item=files[0];
+        if(!/\.czrequest$/i.test(item.name)||item.size<468||item.size>1024)throw new Error('invalid file');
+        const text=(await item.text()).trim();
+        if(!/^[0-9a-f]{468}$/.test(text))throw new Error('invalid format');
+        if(current!==generation)return;
+        request.value=text;
+        status.textContent='已读取 '+item.name+'，请核对卡密后继续。';
+      }catch(_){
+        if(current!==generation)return;
+        status.textContent='无法读取有效的 .czrequest 文件，请重新选择或粘贴申请码。';
+        file.value='';
+      }finally{
+        if(current===generation){request.readOnly=false;submit.disabled=false;}
+      }
+    };
+    file.addEventListener('change',()=>{void importFile(file.files);});
+    drop.addEventListener('dragover',e=>{e.preventDefault();drop.dataset.drag='yes';});
+    drop.addEventListener('dragleave',()=>{delete drop.dataset.drag;});
+    drop.addEventListener('drop',e=>{e.preventDefault();delete drop.dataset.drag;file.value='';void importFile(e.dataTransfer.files);});
+    request.addEventListener('input',()=>{file.value='';status.textContent='已手动编辑申请码，请核对后继续。';});
+  }
+}

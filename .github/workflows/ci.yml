@@ -337,6 +337,8 @@ jobs:
         run: |
           mkdir -p bin
           CGO_ENABLED=0 go build -trimpath -o bin/chezhi-license-linux-amd64 .
+          export CHEZHI_OFFLINE_BROWSER_FIXTURE="$RUNNER_TEMP/offline-preview.html"
+          go test -run '^TestOfflineActivationPage$' -count=1 .
           timeout 180s .ci-venv/bin/python browser_e2e.py ./bin/chezhi-license-linux-amd64
 
   postgres:

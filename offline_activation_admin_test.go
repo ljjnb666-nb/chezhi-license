@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -21,6 +22,18 @@ import (
 	"chezhi.local/licenseprototype/internal/sdk"
 	"github.com/lib/pq"
 )
+
+func TestOfflineActivationPage(t *testing.T) {
+	var page bytes.Buffer
+	data := struct { CSRF string; Preview *offlinePreview; Production bool }{"fixture-csrf",nil,true}
+	if err := offlineActivationPage.Execute(&page,data); err != nil { t.Fatal(err) }
+	for _, marker := range []string{"/admin-ui.js", "offline-preview-form", "offline-file", "offline-drop", "name=\"request\"", "name=\"card_id\""} {
+		if !strings.Contains(page.String(),marker) { t.Fatal("missing preview UI",marker) }
+	}
+	if path := os.Getenv("CHEZHI_OFFLINE_BROWSER_FIXTURE"); path != "" {
+		if err := os.WriteFile(path,page.Bytes(),0600); err != nil { t.Fatal(err) }
+	}
+}
 
 func TestOfflinePreviewTicketBinding(t *testing.T) {
 	now:=time.Unix(1800000000,0)
@@ -99,7 +112,14 @@ func TestPostgresOfflineActivationAdminDownload(t *testing.T){
 	if w:=call("GET",nil,true,origin);w.Code!=503{t.Fatalf("production flag on test deployment: %d",w.Code)}
 	config.offlineActivation="development"
 	if w:=call("GET",nil,false,origin);w.Code!=401{t.Fatalf("anonymous access: %d",w.Code)}
-	if w:=call("GET",nil,true,origin);w.Code!=200 || !strings.Contains(w.Body.String(),"离线授权签发"){t.Fatalf("owner page: %d",w.Code)}
+	if w:=call("GET",nil,true,origin);w.Code!=200 || !strings.Contains(w.Body.String(),"离线授权签发") || !strings.Contains(w.Header().Get("Content-Security-Policy"),"script-src 'self'"){t.Fatalf("owner page: %d",w.Code)}
+	// The card list exposes the selection shortcut only in the enabled owner view.
+	listReq:=httptest.NewRequest("GET",origin+"/?view=cards&q=offline-admin-fixture",nil)
+	listReq.AddCookie(&http.Cookie{Name:"__Host-"+sessionCookie,Value:token})
+	listReq=listReq.WithContext(context.WithValue(listReq.Context(),serverRequestKey{},serverRequest{config:config,secure:true}))
+	list:=httptest.NewRecorder()
+	g.ServeHTTP(list,listReq)
+	if list.Code!=200 || !strings.Contains(list.Body.String(),"#card="+cardID){t.Fatalf("offline card selection: %d",list.Code)}
 	if w:=call("POST",form,true,"https://foreign.invalid");w.Code!=403{t.Fatalf("foreign origin: %d",w.Code)}
 	form.Set("csrf","wrong")
 	if w:=call("POST",form,true,origin);w.Code!=403{t.Fatalf("CSRF: %d",w.Code)}

@@ -39,12 +39,12 @@ type offlinePreview struct {
 
 var offlineActivationPage = template.Must(template.New("offline-activation").Parse(`<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>离线授权 · 澈知科技</title><style>
+<title>离线授权 · 澈知科技</title><script src="/admin-ui.js" defer></script><style>
 body{font:15px/1.6 system-ui,sans-serif;background:#f5f5f7;color:#1d1d1f;margin:0;padding:24px}
 main{max-width:760px;margin:auto}section{background:white;padding:24px;border:1px solid #e5e5ea;border-radius:14px;margin:20px 0}
 label{display:block;margin:14px 0 6px}input:not([type=checkbox]),textarea{box-sizing:border-box;width:100%;padding:10px;border:1px solid #c9c9ce;border-radius:8px;font:inherit}
 textarea{height:110px;overflow-wrap:anywhere}button{background:#0066cc;color:white;border:0;border-radius:8px;padding:10px 20px;font:inherit;margin-top:18px;cursor:pointer}
-a{color:#0066cc}code{overflow-wrap:anywhere}small,p{color:#626268}dt{font-weight:600}dd{margin:0 0 12px;overflow-wrap:anywhere}
+a{color:#0066cc}code{overflow-wrap:anywhere}.file-drop{border:1px dashed #a7b1c2;border-radius:10px;padding:16px;background:#fafbfc;margin-top:8px}.file-drop[data-drag="yes"]{border-color:#0066cc;background:#edf5ff}button:disabled{opacity:.5;cursor:not-allowed}.helper{font-size:13px;margin:6px 0;color:#626268}details{margin-top:14px}summary{cursor:pointer;color:#0066cc}input:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid #0066cc;outline-offset:2px}small,p{color:#626268}dt{font-weight:600}dd{margin:0 0 12px;overflow-wrap:anywhere}
 </style></head><body><main><a href="/?view=cards">返回卡密管理</a>
 <h1>离线授权签发</h1>{{if .Production}}<p>正式授权入口。请核对购买订单和设备申请；离线授权最长有效期为 7 天，并且不超过卡密期限。</p>{{else}}<p>隔离测试入口。请核对购买订单和设备申请；不用于正式客户发卡。</p>{{end}}
 {{if .Preview}}<section><h2>核对申请</h2><dl><dt>卡密 ID</dt><dd><code>{{.Preview.Card}}</code></dd>
@@ -58,11 +58,15 @@ a{color:#0066cc}code{overflow-wrap:anywhere}small,p{color:#626268}dt{font-weight
 <label for="password">当前管理员密码</label><input id="password" name="current_password" type="password" autocomplete="current-password" required maxlength="128">
 <label><input type="checkbox" name="confirmed" value="yes" required> 已核对订单、设备指纹及授权期限，确认签发。</label>
 <button>签发并下载授权文件</button></form></section>{{else}}
-<section><h2>导入设备申请</h2><form method="post" action="/?view=offline-activation">
+<section><h2>导入设备申请</h2><form id="offline-preview-form" method="post" action="/?view=offline-activation">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="preview">
-<label for="card">已购买的卡密 ID（24 位）</label><input id="card" name="card_id" required maxlength="24" autocomplete="off">
-<label for="request">设备申请码（十六进制）</label><textarea id="request" name="request" required maxlength="1024" spellcheck="false"></textarea>
-<p>申请码不包含卡密或私钥。请由客户通过可信渠道发送。</p><button>核对申请</button></form></section>{{end}}</main></body></html>`))
+<label for="card">已购买的卡密</label><input id="card" name="card_id" required maxlength="24" pattern="[0-9a-f]{24}" placeholder="24 位卡密 ID" autocomplete="off">
+<p class="helper"><a href="/?view=cards">从卡密管理选择</a>（可按卡密前缀或订单编号搜索），也可直接输入 ID。</p>
+<div id="offline-drop" class="file-drop" hidden><label for="offline-file">设备申请文件（.czrequest）</label>
+<input id="offline-file" type="file" accept=".czrequest" aria-describedby="offline-file-status">
+<p class="helper">选择文件或将文件拖到此区域，浏览器会读取申请码。</p><p id="offline-file-status" role="status" aria-live="polite">尚未选择申请文件。</p></div>
+<div id="offline-manual"><label for="request">设备申请码（十六进制）</label><textarea id="request" name="request" required maxlength="1024" spellcheck="false" placeholder="可粘贴完整申请码"></textarea></div>
+<p class="helper">申请文件不包含卡密或私钥。文件格式检查不等于签名验证，点击核对后由服务端验证。</p><button id="offline-preview-submit">核对申请</button></form></section>{{end}}</main></body></html>`))
 
 func offlinePreviewMAC(secret, session, card string, epoch uint64, raw []byte, expires int64) string {
 	m := hmac.New(sha256.New, []byte(secret))
@@ -155,6 +159,7 @@ func (g *adminGateway) handleOfflineActivation(w http.ResponseWriter,r *http.Req
 	}
 	render:=func(p *offlinePreview){
 		w.Header().Set("Content-Type","text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		_ = offlineActivationPage.Execute(w,struct{CSRF string;Preview *offlinePreview;Production bool}{s.csrf,p,production})
 	}
 	if r.Method=="GET"{render(nil);return}
