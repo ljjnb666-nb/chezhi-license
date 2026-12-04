@@ -141,7 +141,7 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	var q struct{Key string `json:"key"`;Public string `json:"public_key"`;Operation string `json:"operation"`;Nonce string `json:"nonce"`;Signature string `json:"signature"`;OfflineRequest string `json:"offline_request"`}
 	d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,4096));d.DisallowUnknownFields()
 	if r.Method!="POST"||d.Decode(&q)!=nil{reply(w,400,nil);return}
-	if q.Key!="ABCDE-FGHJK-MNPQR-STVWX-YZ012" && q.Key!="NONCE-FIXTURE" && q.Key!="LEASE-TAMPER-FIXTURE"{reply(w,403,nil);return}
+	if q.Key!="ABCDE-FGHJK-MNPQR-STVWX-YZ012" && q.Key!="NONCE-FIXTURE" && q.Key!="LEASE-TAMPER-FIXTURE" && q.Key!="DECISION-EXPIRED-FIXTURE" && q.Key!="DECISION-TAMPER-FIXTURE"{reply(w,403,nil);return}
 	b,e:=hex.DecodeString(q.Public);if e!=nil{reply(w,403,nil);return}
 	_,device,e:=proof.DevicePublicKey(b);if e!=nil{reply(w,403,nil);return}
 	var hash proof.Digest
@@ -159,13 +159,24 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	ch,ok:=f.nonces[q.Nonce];delete(f.nonces,q.Nonce)
 	sig,e:=hex.DecodeString(q.Signature)
 	var operation proof.Operation
-	lease:=false
+	lease,decision:=false,false
 	for name,v:=range op {
 		if r.URL.Path==prefix+name {operation=v}
 		if r.URL.Path==prefix+"lease/"+name {operation=v;lease=true}
+		if r.URL.Path==prefix+"decision/"+name {operation=v;decision=true}
 	}
 	if !ok||e!=nil||proof.VerifyChallenge(ch,f.scope,operation,hash,b,sig,now)!=nil{reply(w,403,nil);return}
 	if operation==proof.Activate&&f.bound==(proof.Digest{}){f.bound=device}
+	if decision && (f.bound!=device || q.Key=="DECISION-EXPIRED-FIXTURE" || q.Key=="DECISION-TAMPER-FIXTURE") {
+		reason:=proof.CardExpired
+		if f.bound!=device {reason=proof.DeviceMismatch}
+		denial:=must(proof.NewDenial(ch,reason,now))
+		signature:=must(proof.SignDenial(denial,f.key))
+		if q.Key=="DECISION-TAMPER-FIXTURE" {signature[0]^=1}
+		reply(w,200,map[string]any{"valid":false,"reason":denial.Reason,"challenge_hash":hx(denial.ChallengeHash[:]),
+			"issued_at":denial.IssuedAt,"expires_at":denial.ExpiresAt,"signature":hx(signature)})
+		return
+	}
 	if f.bound!=device{reply(w,403,nil);return}
 	var id proof.LicenseID;copy(id[:],hash[:12])
 	claims:=proof.Credential{Scope:f.scope,License:id,Device:device,KeyID:sha256.Sum256(f.key[32:]),Nonce:ch.Nonce,Revision:7,IssuedAt:now.Unix(),ExpiresAt:now.Unix()+300}
