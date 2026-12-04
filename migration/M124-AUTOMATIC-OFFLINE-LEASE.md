@@ -71,3 +71,7 @@ Maximum automatic lease is seven days and never exceeds paid expiry. A successfu
 ## Opt-in V2 lease exchange candidate
 
 Three exact paths /api/v2/licenses/lease/{activate,validate,renew} reuse the existing challenge endpoint and same signed online proof. Request adds exactly one canonical 468-character offline_request field. Successful response adds exactly one 542-character offline_grant field. Legacy routes and their exact response field sets remain unchanged. Independent CHEZHI_AUTOMATIC_LEASE is empty by default; development requires HTTPS test mode and production requires HTTPS server deployment plus signer and reviewed catalog. Gateway forwards only the three explicit paths under its existing request and response limits. Reference Go client verifies both outputs, including nonce, scope, device, card correlation, matching revision and paid expiry; no silent fallback on failed exchange. Windows ABI, durable request/receipt promotion, production enablement, server-side issuance volume controls and real end-to-end acceptance remain outstanding.
+
+## Native SDK candidate
+
+Added independent lease ABI 1 and managed optional capability bridge. No change to existing online/offline exports. Exactly 303 output bytes on double-verification success; failures zero the output. Real Windows fixture plus PostgreSQL SDK roundtrip tests added. Client pin and local pending-request/atomic promotion are still outstanding; production disabled.

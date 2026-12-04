@@ -222,3 +222,7 @@ suspected interactive blocker, not confirmed. Remove it entirely, add stage
 logs and a 90-second child deadline plus four-minute step timeout. Additive
 ABI export requires independently authenticated CA configuration, not a CA
 obtained from the server response. Both exports are development-only.
+
+## Additive automatic lease ABI 1 (M12.4 candidate)
+
+ChezhiLicenseLeaseABIVersion returns 1, independent of the existing online and manual offline versions. ChezhiLicenseAuthorizeWithLease takes the same origin/scope/trusted signer/card/device/callback/operation parameters, then a 234-byte already checkpointed request, a 303-byte output, and optional DER CA pointer/length (both zero for system roots). Output is 32-byte online metadata plus 271-byte signed offline grant. A valid output buffer is zeroed on every failure; the SDK returns neither result unless both signatures and correlation are verified. The managed bridge exposes optional capability detection; existing ABI exports are unchanged. No persistent store or automatic fallback is part of the SDK. Fixture verifies real CNG/DLL/HTTPS success and tampered-grant rejection. Real PostgreSQL exchange tested through the Go SDK separately. Desktop adoption remains a separate gate.

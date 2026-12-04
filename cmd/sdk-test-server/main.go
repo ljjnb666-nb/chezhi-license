@@ -138,10 +138,10 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter,r *http.Request){
 			return
 		}
 	}
-	var q struct{Key string `json:"key"`;Public string `json:"public_key"`;Operation string `json:"operation"`;Nonce string `json:"nonce"`;Signature string `json:"signature"`}
+	var q struct{Key string `json:"key"`;Public string `json:"public_key"`;Operation string `json:"operation"`;Nonce string `json:"nonce"`;Signature string `json:"signature"`;OfflineRequest string `json:"offline_request"`}
 	d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,4096));d.DisallowUnknownFields()
 	if r.Method!="POST"||d.Decode(&q)!=nil{reply(w,400,nil);return}
-	if q.Key!="ABCDE-FGHJK-MNPQR-STVWX-YZ012" && q.Key!="NONCE-FIXTURE"{reply(w,403,nil);return}
+	if q.Key!="ABCDE-FGHJK-MNPQR-STVWX-YZ012" && q.Key!="NONCE-FIXTURE" && q.Key!="LEASE-TAMPER-FIXTURE"{reply(w,403,nil);return}
 	b,e:=hex.DecodeString(q.Public);if e!=nil{reply(w,403,nil);return}
 	_,device,e:=proof.DevicePublicKey(b);if e!=nil{reply(w,403,nil);return}
 	var hash proof.Digest
@@ -159,14 +159,30 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	ch,ok:=f.nonces[q.Nonce];delete(f.nonces,q.Nonce)
 	sig,e:=hex.DecodeString(q.Signature)
 	var operation proof.Operation
-	for name,v:=range op{if r.URL.Path==prefix+name{operation=v}}
+	lease:=false
+	for name,v:=range op {
+		if r.URL.Path==prefix+name {operation=v}
+		if r.URL.Path==prefix+"lease/"+name {operation=v;lease=true}
+	}
 	if !ok||e!=nil||proof.VerifyChallenge(ch,f.scope,operation,hash,b,sig,now)!=nil{reply(w,403,nil);return}
 	if operation==proof.Activate&&f.bound==(proof.Digest{}){f.bound=device}
 	if f.bound!=device{reply(w,403,nil);return}
 	var id proof.LicenseID;copy(id[:],hash[:12])
 	claims:=proof.Credential{Scope:f.scope,License:id,Device:device,KeyID:sha256.Sum256(f.key[32:]),Nonce:ch.Nonce,Revision:7,IssuedAt:now.Unix(),ExpiresAt:now.Unix()+300}
 	if q.Key=="NONCE-FIXTURE"{claims.Nonce=sha256.Sum256([]byte("different challenge"))}
-	reply(w,200,map[string]any{"valid":true,"license_id":hx(id[:]),"device":hx(device[:]),"key_id":hx(claims.KeyID[:]),"nonce":hx(claims.Nonce[:]),"deployment":hx(f.scope.Deployment[:]),"product":f.scope.Product,"revision":claims.Revision,"issued_at":claims.IssuedAt,"expires_at":claims.ExpiresAt,"license_expires_at":claims.LicenseExpiresAt,"transcript":hx(must(claims.Transcript())),"signature":hx(must(proof.SignCredential(claims,f.key)))})
+	data:=map[string]any{"valid":true,"license_id":hx(id[:]),"device":hx(device[:]),"key_id":hx(claims.KeyID[:]),"nonce":hx(claims.Nonce[:]),"deployment":hx(f.scope.Deployment[:]),"product":f.scope.Product,"revision":claims.Revision,"issued_at":claims.IssuedAt,"expires_at":claims.ExpiresAt,"license_expires_at":claims.LicenseExpiresAt,"transcript":hx(must(claims.Transcript())),"signature":hx(must(proof.SignCredential(claims,f.key)))}
+	if lease {
+		raw,e:=hex.DecodeString(q.OfflineRequest)
+		if e!=nil {reply(w,400,nil);return}
+		request,rs,e:=proof.ParseOfflineRequest(raw,f.scope)
+		if e!=nil || proof.VerifyOfflineRequest(request,f.scope,rs,now)!=nil || sha256.Sum256(request.PublicKey[:])!=device {reply(w,400,nil);return}
+		grant:=proof.OfflineGrant{Scope:f.scope,License:id,Device:device,KeyID:claims.KeyID,Nonce:request.Nonce,
+			Revision:claims.Revision,IssuedAt:claims.IssuedAt,ExpiresAt:claims.IssuedAt+604800}
+		wire:=must(proof.EncodeOfflineGrant(grant,must(proof.SignOfflineGrant(grant,f.key))))
+		if q.Key=="LEASE-TAMPER-FIXTURE" {wire[len(wire)-1]^=1}
+		data["offline_grant"]=hx(wire)
+	}
+	reply(w,200,data)
 }
 func main(){
 	if len(os.Args)!=2{log.Fatal("fixture directory required")}

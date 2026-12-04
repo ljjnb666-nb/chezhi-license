@@ -85,4 +85,14 @@ func TestPostgresAutomaticLeaseHTTP(t *testing.T) {
 	if err!=nil { t.Fatal(err) }
 	if _,wire,err=newClient.AuthorizeWithLease(ctx,proof.Renew,keys[0],device,fresh);err!=nil||len(wire)!=271 { t.Fatal("renew",err) }
 	count(2)
+	fresh,_,err=sdk.CreateOfflineRequest(policy.scope,device,time.Now())
+	if err!=nil { t.Fatal(err) }
+	config:=sdk.Config{Origin:on.URL,Deployment:policy.scope.Deployment,TrustedKey:pub,Roots:x509.NewCertPool()}
+	config.Roots.AddCert(on.Certificate())
+	meta,wire,status:=sdk.AuthorizeWithLease(ctx,config,proof.Renew,keys[0],device,fresh)
+	if status!=sdk.OK||meta.Revision==0||len(wire)!=sdk.LeaseGrantSize {t.Fatal("SDK lease exchange",status)}
+	count(3)
+	meta,wire,status=sdk.AuthorizeWithLease(ctx,config,proof.Renew,keys[0],device,fresh)
+	if status==sdk.OK||meta!=(sdk.Result{})||len(wire)!=0 {t.Fatal("SDK replay returned output",status)}
+	count(3)
 }

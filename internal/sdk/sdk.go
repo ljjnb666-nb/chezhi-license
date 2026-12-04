@@ -130,3 +130,27 @@ func Authorize(ctx context.Context,c Config,op proof.Operation,card string,devic
 	if ctx.Err()!=nil { return Result{},classify(ctx,ctx.Err()) }
 	return Result{claims.Revision,claims.IssuedAt,claims.ExpiresAt,claims.LicenseExpiresAt},OK
 }
+
+// AuthorizeWithLease is stateless. A caller must durably checkpoint the
+// pending request before dispatch and separately verify/persist admission.
+const LeaseRequestSize = 234
+const LeaseGrantSize = 271
+const LeaseResultSize = ResultSize + LeaseGrantSize
+
+func AuthorizeWithLease(ctx context.Context,c Config,op proof.Operation,card string,device crypto.Signer,request []byte)(Result,[]byte,Status) {
+	if ctx==nil || device==nil || len(c.Origin)>2048 || len(card)==0 || len(card)>100 ||
+		len(request)!=LeaseRequestSize || (op!=proof.Activate && op!=proof.Validate && op!=proof.Renew) {
+		return Result{},nil,InvalidInput
+	}
+	ctx,cancel:=context.WithTimeout(ctx,RequestTimeout)
+	defer cancel()
+	if ctx.Err()!=nil { return Result{},nil,classify(ctx,ctx.Err()) }
+	client,err:=licenseclient.New(c.Origin,proof.Scope{Deployment:c.Deployment,Product:"chezhi"},c.TrustedKey,c.Roots)
+	if err!=nil { return Result{},nil,classify(ctx,err) }
+	defer client.Close()
+	claims,grant,err:=client.AuthorizeWithLease(ctx,op,card,device,request)
+	if err!=nil { return Result{},nil,classify(ctx,err) }
+	if ctx.Err()!=nil { return Result{},nil,classify(ctx,ctx.Err()) }
+	if len(grant)!=LeaseGrantSize { return Result{},nil,UntrustedResponse }
+	return Result{claims.Revision,claims.IssuedAt,claims.ExpiresAt,claims.LicenseExpiresAt},grant,OK
+}

@@ -130,6 +130,66 @@ namespace Chezhi.Licensing
         }
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int LeaseAuthorizeFn(
+            [In] byte[] origin,uint originLen,[In] byte[] deployment,[In] byte[] trusted,
+            [In] byte[] card,uint cardLen,[In] byte[] point,SignFn signer,IntPtr context,uint op,
+            [In] byte[] request,uint requestLen,[In,Out] byte[] output,uint outputLen,[In] byte[] ca,uint caLen);
+
+        // Capability is independent of existing ABI 1 and offline ABI 1.
+        // A partial or unsupported export is a trust failure, not fallback.
+        internal bool SupportsAutomaticLease
+        {
+            get
+            {
+                lock(LoadGate)
+                {
+                    IntPtr v=GetProcAddress(module,"ChezhiLicenseLeaseABIVersion");
+                    IntPtr a=GetProcAddress(module,"ChezhiLicenseAuthorizeWithLease");
+                    if(v==IntPtr.Zero&&a==IntPtr.Zero)return false;
+                    if(v==IntPtr.Zero||a==IntPtr.Zero||
+                        ((VersionFn)Marshal.GetDelegateForFunctionPointer(v,typeof(VersionFn)))()!=1)
+                        throw new InvalidOperationException("Unsupported automatic lease SDK ABI.");
+                    return true;
+                }
+            }
+        }
+
+        // The caller must persist the pending request before this method.
+        // A success is evidence, not a durable authorization or permission.
+        internal LicenseStatus AuthorizeWithLease(LicenseOperation operation,byte[] card,WindowsDeviceKey device,
+            byte[] request,out LicenseMetadata metadata,out byte[] grant)
+        {
+            metadata=null;grant=null;
+            if(card==null||card.Length==0||card.Length>100||device==null||
+                request==null||request.Length!=234||!SupportsAutomaticLease)return LicenseStatus.InvalidInput;
+            var output=new byte[303];var data=new byte[32];SignFn signer=device.SignCallback;
+            try
+            {
+                LeaseAuthorizeFn fn;
+                lock(LoadGate)fn=(LeaseAuthorizeFn)Resolve("ChezhiLicenseAuthorizeWithLease",typeof(LeaseAuthorizeFn));
+                int status=fn(origin,(uint)origin.Length,scope,publicKey,card,(uint)card.Length,
+                    device.PublicPoint,signer,IntPtr.Zero,(uint)operation,request,(uint)request.Length,
+                    output,(uint)output.Length,root,root==null?0:(uint)root.Length);
+                if(status!=0)return OfflineFailure(status,output);
+                Buffer.BlockCopy(output,0,data,0,data.Length);
+                try
+                {
+                    var m=LicenseMetadata.Decode(data);
+                    if(!m.IsValid(DateTimeOffset.UtcNow.ToUnixTimeSeconds()))return LicenseStatus.UntrustedResponse;
+                    var wire=new byte[271];Buffer.BlockCopy(output,32,wire,0,wire.Length);
+                    if(Array.TrueForAll(wire,b=>b==0))return LicenseStatus.UntrustedResponse;
+                    metadata=m;grant=wire;return LicenseStatus.Ok;
+                }
+                catch(ArgumentException){return LicenseStatus.UntrustedResponse;}
+            }
+            finally
+            {
+                GC.KeepAlive(signer);GC.KeepAlive(device);
+                Array.Clear(output,0,output.Length);Array.Clear(data,0,data.Length);
+            }
+        }
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int OfflineRequestFn([In] byte[] deployment,[In] byte[] device,
             SignFn signer,IntPtr context,[In,Out] byte[] output,uint outputLen);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

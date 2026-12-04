@@ -64,6 +64,25 @@ internal static class OnlineSmoke
                         coordinator.Dispose();
                         Check(!coordinator.CanStartProtectedOperation && coordinator.VerifyAsync(LicenseOperation.Validate)==null,"closed coordinator");
                     }
+                    Console.WriteLine("STEP native automatic lease");
+                    byte[] request,nonce,grant,id,cardHash;
+                    LicenseMetadata lease;
+                    Check(client.SupportsAutomaticLease,"lease capability");
+                    Check(client.CreateOfflineRequest(key,out request,out nonce)==LicenseStatus.Ok,"signed lease request");
+                    Check(client.AuthorizeWithLease(LicenseOperation.Renew,card,key,request,out meta,out grant)==LicenseStatus.Ok&&
+                        meta!=null&&grant!=null,"native lease exchange");
+                    using(SHA256 sha=SHA256.Create())cardHash=sha.ComputeHash(card);
+                    id=new byte[12];Buffer.BlockCopy(cardHash,0,id,0,id.Length);
+                    byte[] checkedId;
+                    Check(client.CheckOfflineGrantForRevalidation(grant,id,nonce,meta.Revision,key,cardHash,out checkedId,out lease)==LicenseStatus.Ok&&
+                        lease!=null&&lease.Revision==meta.Revision&&lease.IssuedAt==meta.IssuedAt&&
+                        lease.ExpiresAt-lease.IssuedAt==604800,"verified native lease metadata");
+                    byte[] altered=Encoding.ASCII.GetBytes("LEASE-TAMPER-FIXTURE");
+                    Check(client.AuthorizeWithLease(LicenseOperation.Validate,altered,key,request,out meta,out grant)==LicenseStatus.UntrustedResponse&&
+                        meta==null&&grant==null,"bad lease signature returned partial result");
+                    Check(systemRoots.AuthorizeWithLease(LicenseOperation.Validate,card,key,request,out meta,out grant)==LicenseStatus.UntrustedResponse&&
+                        meta==null&&grant==null,"lease accepted invalid TLS");
+                    Console.WriteLine("PASS native automatic lease dual signatures and fail-closed output");
                     Console.WriteLine("STEP reject invalid signing trust, denial and wrong nonce");
                     byte[] wrong=(byte[])pub.Clone();wrong[0]^=1;
                     NativeLicenseClient bad=new NativeLicenseClient(args[1],hash,cfg[0],scope,wrong,ca);

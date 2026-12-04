@@ -209,4 +209,46 @@ func checkOfflineGrant(deployment *C.uint8_t,trusted *C.uint8_t,
 	return C.int32_t(sdk.OK)
 }
 
+//export ChezhiLicenseLeaseABIVersion
+func ChezhiLicenseLeaseABIVersion() C.uint32_t { return 1 }
+
+//export ChezhiLicenseAuthorizeWithLease
+func ChezhiLicenseAuthorizeWithLease(origin *C.uint8_t,originLen C.uint32_t,
+	deployment *C.uint8_t,trusted *C.uint8_t,card *C.uint8_t,cardLen C.uint32_t,
+	device *C.uint8_t,signer C.chezhi_sign_fn,userContext unsafe.Pointer,
+	operation C.uint32_t,request *C.uint8_t,requestLen C.uint32_t,
+	output *C.uint8_t,outputLen C.uint32_t,ca *C.uint8_t,caLen C.uint32_t)(status C.int32_t) {
+	// All fixed pointers must be valid, non-overlapping and caller-owned.
+	// Output = online metadata (32) || independently verified grant (271).
+	if output==nil || outputLen!=sdk.LeaseResultSize { return C.int32_t(sdk.InvalidInput) }
+	out:=unsafe.Slice((*byte)(unsafe.Pointer(output)),sdk.LeaseResultSize)
+	clear(out)
+	defer func(){if recover()!=nil {clear(out);status=C.int32_t(sdk.InternalFailure)}}()
+	if origin==nil || originLen==0 || originLen>2048 || deployment==nil || trusted==nil ||
+		card==nil || cardLen==0 || cardLen>100 || device==nil || signer==nil ||
+		operation<1 || operation>3 || request==nil || requestLen!=sdk.LeaseRequestSize ||
+		(ca==nil)!=(caLen==0) || caLen>16384 { return C.int32_t(sdk.InvalidInput) }
+	var roots *x509.CertPool
+	if caLen!=0 {
+		cert,err:=x509.ParseCertificate(C.GoBytes(unsafe.Pointer(ca),C.int(caLen)))
+		if err!=nil || !cert.IsCA || !cert.BasicConstraintsValid || cert.KeyUsage&x509.KeyUsageCertSign==0 {
+			return C.int32_t(sdk.InvalidInput)
+		}
+		roots=x509.NewCertPool();roots.AddCert(cert)
+	}
+	var scope proof.Digest
+	copy(scope[:],C.GoBytes(unsafe.Pointer(deployment),32))
+	provider,err:=offlineProvider(device,signer,userContext)
+	if err!=nil {return C.int32_t(sdk.InvalidInput)}
+	result,grant,s:=sdk.AuthorizeWithLease(context.Background(),sdk.Config{
+		Origin:string(C.GoBytes(unsafe.Pointer(origin),C.int(originLen))),Deployment:scope,
+		TrustedKey:ed25519.PublicKey(C.GoBytes(unsafe.Pointer(trusted),32)),Roots:roots,
+	},proof.Operation(operation),string(C.GoBytes(unsafe.Pointer(card),C.int(cardLen))),provider,
+		C.GoBytes(unsafe.Pointer(request),C.int(requestLen)))
+	if s!=sdk.OK {return C.int32_t(s)}
+	if len(grant)!=sdk.LeaseGrantSize {return C.int32_t(sdk.UntrustedResponse)}
+	result.Encode(out[:sdk.ResultSize]);copy(out[sdk.ResultSize:],grant)
+	return C.int32_t(sdk.OK)
+}
+
 func main() {}
