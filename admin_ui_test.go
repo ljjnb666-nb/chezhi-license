@@ -33,6 +33,7 @@ func TestAdminSectionsAndIssuedKeyIsolation(t *testing.T) {
 		if rr.Code != 200 || !strings.Contains(b, "<h1>"+heading+"</h1>") || strings.Count(b, "aria-current=\"page\"") != 1 || strings.Contains(b, "北京时间") || strings.Contains(b, "UTC+8") {
 			t.Fatal("navigation", view)
 		}
+		if view == "cards" && (strings.Count(b,`class="status-shortcut"`)!=6 || !strings.Contains(b,`id="clear-selection"`)) {t.Fatal("missing operational shortcuts")}
 		if strings.Contains(b, `id="preset"`) != (view == "issue") || strings.Contains(b, `id="batch"`) != (view == "cards") || strings.Contains(b, `id="qq"`) != (view == "settings") || strings.Contains(b, `id="issue-result"`) {
 			t.Fatal("section content", view)
 		}

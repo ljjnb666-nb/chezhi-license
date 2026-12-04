@@ -19,9 +19,25 @@ const all = document.getElementById('select-all');
 const items = Array.from(document.querySelectorAll('input[name="ids"][form="batch"]'));
 const count = document.getElementById('selected-count');
 if (all && count) {
- const sync = () => { const n = items.filter(x => x.checked).length; count.textContent = '已选 ' + n + ' 项'; all.checked = items.length > 0 && n === items.length; all.indeterminate = n > 0 && n < items.length; };
- all.addEventListener('change', () => { items.forEach(x => x.checked = all.checked); sync(); });
- items.forEach(x => x.addEventListener('change', sync)); sync();
+ const batch=document.getElementById('batch');
+ const clear=document.getElementById('clear-selection');
+ const buttons=Array.from(batch.querySelectorAll('button[name="action"]'));
+ const confirmation=batch.querySelector('[name="confirm_batch"]');
+ const sync = (selectionChanged=false) => {
+   const n=items.filter(x=>x.checked).length;
+   count.textContent='已选 '+n+' 项';
+   all.checked=items.length>0&&n===items.length;
+   all.indeterminate=n>0&&n<items.length;
+   all.disabled=items.length===0;
+   if(selectionChanged)confirmation.checked=false;
+   items.forEach(x=>{const row=x.closest('tr');if(row)row.dataset.selected=x.checked?'yes':'no';});
+   buttons.forEach(b=>{b.disabled=n===0;});
+   if(clear){clear.hidden=n===0;clear.disabled=n===0;}
+ };
+ all.addEventListener('change',()=>{items.forEach(x=>x.checked=all.checked);sync(true);});
+ items.forEach(x=>x.addEventListener('change',()=>sync(true)));
+ if(clear)clear.addEventListener('click',()=>{items.forEach(x=>x.checked=false);sync(true);all.focus();});
+ sync();
 }
 // Read-only trend display; exact figures remain available in the table.
 document.querySelectorAll('.trend-bar').forEach(el => { const n=Number(el.dataset.height); if(Number.isFinite(n)&&n>=0&&n<=100) el.style.height=n+'%'; });
