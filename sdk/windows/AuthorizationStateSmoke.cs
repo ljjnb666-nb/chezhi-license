@@ -68,6 +68,35 @@ internal static class AuthorizationStateSmoke
             c=new Clock();s=new AuthorizationState(c);a=Start(s);
             Check(!s.Complete(a,status,Meta(c,1)) && !s.CanStartProtectedOperation,"nonzero native status granted");
         }
+        // A verified denial is negative evidence, never a grant. Its
+        // epoch participates in rollback protection for later positives.
+        c=new Clock();s=new AuthorizationState(c);a=Start(s);
+        Check(!s.Complete(a,LicenseStatus.Denied,null,AuthorizationDenialReason.CardExpired,7)&&
+            s.Phase==AuthorizationPhase.Denied&&s.DenialReason==AuthorizationDenialReason.CardExpired&&
+            s.DenialRevision==7&&!s.CanStartProtectedOperation,"verified expiry projection");
+        s.NetworkChanged(false);s.NetworkChanged(true);
+        Check(s.DenialReason==AuthorizationDenialReason.CardExpired&&s.DenialRevision==7,"network erased denial");
+        a=Start(s);
+        Check(s.DenialReason==AuthorizationDenialReason.Unspecified&&s.DenialRevision==0,"old reason on new attempt");
+        Check(!s.Complete(a,LicenseStatus.Ok,Meta(c,6))&&s.Phase==AuthorizationPhase.SecurityError,"positive below denial epoch");
+        a=Start(s);Check(!s.Complete(a,LicenseStatus.Denied,null,AuthorizationDenialReason.CardRevoked,6)&&
+            s.Phase==AuthorizationPhase.SecurityError&&s.DenialRevision==0,"negative epoch rollback");
+        a=s.TryBegin(LicenseOperation.Validate,9);
+        Check(a!=null&&!s.Complete(a,LicenseStatus.Denied,null,AuthorizationDenialReason.CardExpired,8)&&
+            s.Phase==AuthorizationPhase.SecurityError,"denial below persisted floor");
+        a=Start(s);s.CancelAttempt();
+        Check(!s.Complete(a,LicenseStatus.Denied,null,AuthorizationDenialReason.CardExpired,9)&&
+            s.DenialReason==AuthorizationDenialReason.Unspecified,"cancelled precise denial");
+        a=Start(s);Check(!s.Complete(a,LicenseStatus.Unavailable,null,AuthorizationDenialReason.CardExpired,9)&&
+            s.Phase==AuthorizationPhase.SecurityError,"transport cannot assert precise expiry");
+        a=Start(s);Check(!s.Complete(a,LicenseStatus.Denied,null,(AuthorizationDenialReason)255,9)&&
+            s.Phase==AuthorizationPhase.SecurityError,"unknown denial reason");
+        a=Start(s);Check(!s.Complete(a,LicenseStatus.Denied,null,AuthorizationDenialReason.CardExpired,0)&&
+            s.Phase==AuthorizationPhase.SecurityError,"missing denial epoch");
+        a=Start(s);Check(!s.Complete(a,LicenseStatus.Denied,null)&&s.Phase==AuthorizationPhase.Denied&&
+            s.DenialReason==AuthorizationDenialReason.Unspecified&&s.DenialRevision==0,"generic denial");
+        a=Start(s);Check(s.Complete(a,LicenseStatus.Ok,Meta(c,9))&&s.CanStartProtectedOperation&&
+            s.DenialReason==AuthorizationDenialReason.Unspecified,"verified recovery");
         byte[] output=new byte[32];output[7]=7;output[15]=10;output[23]=20;
         LicenseMetadata m=LicenseMetadata.Decode(output);
         Check(m.Revision==7 && m.IssuedAt==10 && m.ExpiresAt==20 && m.LicenseExpiresAt==0,"ABI metadata");
