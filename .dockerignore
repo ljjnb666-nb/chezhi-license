@@ -27,3 +27,4 @@
 !migration/m12-projection/*.sql
 !migration/offline-activation/
 !migration/offline-activation/ledger.sql
+!migration/offline-activation/automatic-actor-candidate.sql
