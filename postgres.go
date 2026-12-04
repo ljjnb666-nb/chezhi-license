@@ -162,14 +162,14 @@ func (p *postgresStore) migrate(ctx context.Context) error {
 			// repair or adopt a drifted V10 ledger. Check the original catalog
 			// under the same deployment lock and migration transaction.
 			if version == 10 {
-				if err := verifyPostgresCatalogVersion(ctx, tx, 10); err != nil { return err }
+				if err := verifyPostgresCatalogVersion(ctx, tx, 10, true); err != nil { return err }
 			}
 			if err := dbExec(ctx, tx, postgresMigrations[version]); err != nil {
 				return fmt.Errorf("PostgreSQL migration %d failed: %w", version+1, err)
 			}
 			version++
 			if version == 11 {
-				if err := verifyPostgresCatalogVersion(ctx, tx, 11); err != nil { return err }
+				if err := verifyPostgresCatalogVersion(ctx, tx, 11, true); err != nil { return err }
 			}
 			if err := dbExec(ctx, tx, "INSERT INTO chezhi_schema(version) VALUES ($1)", version); err != nil {
 				return err

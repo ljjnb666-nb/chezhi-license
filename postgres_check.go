@@ -40,10 +40,10 @@ var postgresCatalogV10 string
 var postgresCatalogV11 string
 
 func verifyPostgresCatalog(ctx context.Context, tx *sql.Tx) error {
-	return verifyPostgresCatalogVersion(ctx, tx, len(postgresMigrations))
+	return verifyPostgresCatalogVersion(ctx, tx, len(postgresMigrations), false)
 }
 
-func verifyPostgresCatalogVersion(ctx context.Context, tx *sql.Tx, version int) error {
+func verifyPostgresCatalogVersion(ctx context.Context, tx *sql.Tx, version int, ledgerOnly bool) error {
 	if version != 10 && version != 11 { return errors.New("unsupported catalog verification version") }
 	var manifest string
 	if err := tx.QueryRowContext(ctx, postgresCatalogSQL).Scan(&manifest); err != nil {
@@ -70,6 +70,7 @@ func verifyPostgresCatalogVersion(ctx context.Context, tx *sql.Tx, version int) 
 	for key, definition := range signingHistory { expected[key] = definition }
 	var offlineLedger map[string]string
 	if json.Unmarshal([]byte(postgresCatalogV10), &offlineLedger) != nil { return errors.New("invalid V10 catalog manifest") }
+	if ledgerOnly { expected = make(map[string]string) }
 	for key, definition := range offlineLedger { expected[key] = definition }
 	if version == 11 {
 		var automatic map[string]string

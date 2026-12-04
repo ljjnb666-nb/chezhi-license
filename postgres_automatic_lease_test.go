@@ -88,7 +88,7 @@ func TestPostgresAutomaticLeaseTransactionCandidate(t *testing.T) {
 	if err:=s.pg.migrate(ctx);err==nil { t.Fatal("accepted drifted V10 ledger") }
 	if v,e:=schemaVersion(ctx,s.pg.db);e!=nil||v!=10 { t.Fatal("failed migration changed version",v,e) }
 	pgExec(t,s,"ALTER TABLE chezhi_offline_activation.issuance ADD CONSTRAINT issuance_actor_check CHECK (actor = 'admin')")
-	// Preserve a genuine pre-upgrade ledger row. This fixture uses synthetic
+	// Preserve a pre-upgrade ledger row. This fixture uses synthetic
 	// digests and is not an actual grant. It refers to the other issued card.
 	pgExec(t,s,`INSERT INTO chezhi_offline_activation.issuance
 		(deployment,nonce,request_sha256,card_id,device,revision,issued_at,expires_at,grant_sha256,actor)
@@ -103,6 +103,11 @@ func TestPostgresAutomaticLeaseTransactionCandidate(t *testing.T) {
 	var after string
 	if err:=s.pg.db.QueryRow("SELECT row_to_json(i)::text FROM chezhi_offline_activation.issuance i WHERE actor='admin'").Scan(&after);err!=nil||after!=before { t.Fatal("migration changed existing issuance",err) }
 	// Keep the existing manual row throughout the remaining transaction tests.
+	if _,e:=s.pg.db.Exec(`INSERT INTO chezhi_offline_activation.issuance
+		(deployment,nonce,request_sha256,card_id,device,revision,issued_at,expires_at,grant_sha256,actor)
+		SELECT deployment,repeat('9',64),request_sha256,card_id,device,revision,issued_at,issued_at+86401,grant_sha256,'automatic'
+		FROM chezhi_offline_activation.issuance WHERE actor='admin'`);e==nil { t.Fatal("SQL accepted excess automatic TTL") }
+	count(0)
 	pgExec(t,s,"ALTER TABLE chezhi_offline_activation.issuance ADD CONSTRAINT reject_automatic_fixture CHECK (false) NOT VALID")
 	result,err=issue(c,0,proof.Activate,request)
 	reject(result,err);count(0);checkUnused(0)
