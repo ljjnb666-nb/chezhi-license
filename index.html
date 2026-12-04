@@ -40,9 +40,10 @@ aside nav[aria-label="用户服务"]{flex-wrap:wrap;overflow:visible}
 {{range .LeaseHistory.Rows}}<tr><td class="mono">{{.Prefix}}-…</td><td>{{.Order}}</td><td>{{.Source}}</td><td class="mono">{{.Device}}…</td><td>{{.Revision}}</td><td>{{localTime .Issued}}</td><td>{{localTime .Expires}}</td><td>{{.State}}</td><td><a href="/?view=cards&amp;q={{urlquery .Prefix}}">管理卡密</a></td></tr>{{else}}<tr><td colspan="9" class="empty"><b>暂无签发记录</b>人工签发或自动租约成功提交后将在此显示。</td></tr>{{end}}</tbody></table></div></section>
 {{end}}<p class="footnote">记录反映已提交的签发事务，不代表凭证已经交付、设备当前在线或客户端仍接受该租约。状态以查询时的卡密及授权版本为准；本页只读，不能删除历史账本或恢复授权。</p>
 {{else if eq .Section "client-releases"}}
-<div class="page-head"><div><h1>客户端版本管理</h1><p class="muted">管理版本资料、审核签名清单及查看更新记录。</p></div></div>
+<div class="page-head"><div><h1>客户端版本管理</h1><p class="muted">管理版本资料、审核签名清单及查看更新记录。</p></div><a class="button secondary" href="/?view=client-releases">刷新</a></div>
+{{if .ClientReleases}}<div class="overview-grid">{{range .ClientReleases}}<section class="panel"><div class="panel-head"><h2>{{if eq .Channel "stable"}}正式发布{{else if eq .Channel "internal"}}内部测试{{else}}未知发布渠道{{end}}</h2><a href="#release-{{.Channel}}">管理版本</a></div><div class="panel-body status-list"><div class="status-row"><span>版本草稿</span><strong>{{if .Draft}}{{if .Draft.Revision}}{{.Draft.Version}}{{else}}尚未创建{{end}}{{else}}待配置{{end}}</strong></div><div class="status-row"><span>已验签清单</span><strong>{{if .Release}}{{.Release.Version}}{{if not .Active}}（已过期）{{end}}{{else}}暂无版本{{end}}</strong></div><div class="status-row"><span>更新分发</span><span class="caption">需独立核验</span></div></div></section>{{end}}</div>{{end}}
 <section class="panel"><div class="panel-head"><h2>发布流程</h2></div><div class="panel-body"><p>1. 准备安装包并保存版本草稿　→　2. 导入可信签名清单　→　3. 管理员审核　→　4. 在受信发布工作站完成分发。</p><p class="muted">本页不直接上传安装包或发布更新。签名清单、审批与实际分发分别核验；没有分发回执不能视为已发布。</p></div></section>
-{{range .ClientReleases}}<section>
+{{range .ClientReleases}}<section id="release-{{.Channel}}">
 <div class="page-head"><div><h2>{{if eq .Channel "stable"}}正式发布{{else if eq .Channel "internal"}}内部测试{{else}}未知发布渠道{{end}}</h2><p class="muted">{{if eq .Channel "stable"}}面向正式用户的版本。{{else if eq .Channel "internal"}}面向内部验收人员的候选版本。{{end}}</p></div></div>
 <section class="panel"><div class="panel-head"><h3>版本与签名状态</h3></div><div class="panel-body">
 <p>{{if .Release}}清单版本：<strong>{{.Release.Version}}</strong>{{else}}当前没有可展示的已验签发布版本。{{end}}</p>
@@ -50,14 +51,6 @@ aside nav[aria-label="用户服务"]{flex-wrap:wrap;overflow:visible}
 {{if not .Sequence}}<p class="muted">尚未取得有效的签名发布清单。未配置、签名不可信或清单不完整时均不会展示未经验证的版本。</p>{{end}}
 {{if .Sequence}}<p>清单序号 {{.Sequence}} · 有效期 {{.Expires}}</p><p>清单 SHA256 <code>{{.Digest}}</code></p>{{end}}
 {{with .Release}}<p>更新策略：{{if eq .Policy "normal"}}普通更新{{else if eq .Policy "recommended"}}推荐更新{{else}}未知策略{{end}} · 安装包 {{.Bytes}} 字节</p><p>覆盖 {{if .RolloutPercent}}{{.RolloutPercent}}%{{else}}100%{{end}}{{if .MinimumVersion}} · 最低支持版本 {{.MinimumVersion}}{{end}}</p><p>提交 <code>{{.Commit}}</code></p><p>安装包 SHA256 <code>{{.PackageSHA256}}</code></p><pre>{{.Notes}}</pre>{{end}}</div></section>
-<section class="panel"><div class="panel-head"><h3>更新结果</h3>{{with .Outcomes}}<span class="caption">{{.Day}} UTC · 已导入样本</span>{{end}}</div>
-{{with .Outcomes}}<div class="table-wrap"><table aria-label="已导入的更新结果"><thead><tr><th>操作</th><th>结果或原因</th><th>次数</th></tr></thead><tbody>
-{{range .Rows}}<tr><td>{{.Action}}</td><td>{{.Result}}</td><td>{{.Count}}</td></tr>{{end}}
-</tbody></table></div>{{else}}<div class="panel-body"><p class="muted">暂无可信的已导入统计。</p></div>{{end}}</section>
-<section class="panel"><div class="panel-head"><h3>发布审核历史</h3>{{with .History}}<span class="caption">已保留 {{.Retained}} 个修订 · 最近 20 个</span>{{end}}</div>
-{{with .History}}<div class="table-wrap"><table aria-label="发布审核历史"><thead><tr><th>修订</th><th>版本</th><th>提交</th><th>操作者</th><th>记录时间</th><th>动作</th><th>清单</th><th>分发回执</th></tr></thead><tbody>
-{{range .Rows}}<tr><td>{{.Revision}}</td><td>{{.Version}}</td><td><code>{{.Commit}}</code></td><td>{{.Actor}}</td><td>{{localTime .SavedAt}}</td><td>{{.Event}}</td><td>{{if .Digest}}{{.Sequence}} · <code>{{.Digest}}</code>{{else}}—{{end}}</td><td>{{if .Receipt}}已登记{{else}}—{{end}}</td></tr>{{end}}
-</tbody></table></div>{{if .Skipped}}<p class="muted panel-body">{{.Skipped}} 个修订无法读取。</p>{{end}}{{else}}<div class="panel-body"><p class="muted">暂无修订记录。</p></div>{{end}}</section>
 <section class="panel"><div class="panel-head"><h3>版本草稿</h3></div><div class="panel-body">{{if .Draft}}
 {{if not .Draft.Revision}}<p class="muted">尚未创建版本草稿。填写以下资料可保存首个草稿；保存不会发布更新。</p>{{end}}
 {{if .Draft.Revision}}<p>修订 {{.Draft.Revision}} · {{.Draft.Actor}} · {{localTime .Draft.SavedAt}}</p>{{end}}
@@ -77,7 +70,16 @@ aside nav[aria-label="用户服务"]{flex-wrap:wrap;overflow:visible}
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="channel" value="{{.Channel}}"><input type="hidden" name="revision" value="{{.Draft.Revision}}"><input type="hidden" name="manifest_digest" value="{{.Digest}}">
 <label>管理员密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
 {{if .Release}}<button name="action" value="review">审核签名清单</button>{{else}}<button name="action" value="review-withdrawal">审核撤回清单</button>{{end}}</form>{{end}}
-{{else}}<p><strong>版本草稿暂不可用</strong></p><p class="muted">草稿目录未配置或暂不可用。请联系部署维护人员检查服务账号私有版本目录、访问权限及草稿完整性。配置完成后重新打开本页。</p>{{end}}</div></section></section>
+{{else}}<p><strong>版本草稿暂不可用</strong></p><p class="muted">草稿目录未配置或暂不可用。请联系部署维护人员检查服务账号私有版本目录、访问权限及草稿完整性。配置完成后重新打开本页。</p><p class="caption">登记草稿不要求先开通更新域名，也不会向用户推送安装包。</p>{{end}}</div></section>
+<section class="panel"><div class="panel-head"><h3>更新结果</h3>{{with .Outcomes}}<span class="caption">{{.Day}} UTC · 已导入样本</span>{{end}}</div>
+{{with .Outcomes}}<div class="table-wrap"><table aria-label="已导入的更新结果"><thead><tr><th>操作</th><th>结果或原因</th><th>次数</th></tr></thead><tbody>
+{{range .Rows}}<tr><td>{{.Action}}</td><td>{{.Result}}</td><td>{{.Count}}</td></tr>{{end}}
+</tbody></table></div>{{else}}<div class="panel-body"><p class="muted">暂无可信的已导入统计。</p></div>{{end}}</section>
+<section class="panel"><div class="panel-head"><h3>发布审核历史</h3>{{with .History}}<span class="caption">已保留 {{.Retained}} 个修订 · 最近 20 个</span>{{end}}</div>
+{{with .History}}<div class="table-wrap"><table aria-label="发布审核历史"><thead><tr><th>修订</th><th>版本</th><th>提交</th><th>操作者</th><th>记录时间</th><th>动作</th><th>清单</th><th>分发回执</th></tr></thead><tbody>
+{{range .Rows}}<tr><td>{{.Revision}}</td><td>{{.Version}}</td><td><code>{{.Commit}}</code></td><td>{{.Actor}}</td><td>{{localTime .SavedAt}}</td><td>{{.Event}}</td><td>{{if .Digest}}{{.Sequence}} · <code>{{.Digest}}</code>{{else}}—{{end}}</td><td>{{if .Receipt}}已登记{{else}}—{{end}}</td></tr>{{end}}
+</tbody></table></div>{{if .Skipped}}<p class="muted panel-body">{{.Skipped}} 个修订无法读取。</p>{{end}}{{else}}<div class="panel-body"><p class="muted">暂无修订记录。</p></div>{{end}}</section>
+</section>
 {{else}}<section class="panel"><div class="panel-body"><h2>版本管理尚未配置</h2><p class="muted">无法确定服务账号的版本管理目录。请联系部署维护人员完成配置后重新打开本页。</p></div></section>{{end}}
 
 {{else if .SnapshotUnavailable}}

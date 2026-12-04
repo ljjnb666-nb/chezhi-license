@@ -140,3 +140,27 @@ func TestClientReleasePageChineseAndUnconfiguredGuidance(t *testing.T) {
         })
     }
 }
+
+func TestClientReleaseWorkspaceSeparatesDraftAndDistribution(t *testing.T) {
+	var rendered strings.Builder
+	view := View{Section: "client-releases", Principal: Principal{Role: "owner"},
+		ClientReleases: []clientReleaseView{
+			{Channel: "stable", State: "无有效签名清单"},
+			{Channel: "internal", State: "无有效签名清单", Draft: &releaseDraft{Revision: 1, Version: "1.1.2"}},
+		}}
+	if err := page.Execute(&rendered, view); err != nil {
+		t.Fatal(err)
+	}
+	body := rendered.String()
+	for _, want := range []string{"href=\"#release-stable\"", "href=\"#release-internal\"", "1.1.2", "需独立核验", "登记草稿不要求先开通更新域名"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing workspace state: %q", want)
+		}
+	}
+	if strings.Contains(body, "value=\"review\"") || strings.Contains(body, "value=\"review-withdrawal\"") {
+		t.Fatal("unverified manifest exposed review action")
+	}
+	if strings.Index(body, "<h3>版本草稿</h3>") > strings.Index(body, "<h3>更新结果</h3>") {
+		t.Fatal("draft entry is buried below empty outcomes")
+	}
+}
