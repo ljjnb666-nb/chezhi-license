@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"time"
 
 	"chezhi.local/licenseprototype/internal/proof"
@@ -32,6 +33,30 @@ func (p *postgresStore) authorizeProofTransaction(ctx context.Context, nonce pro
 	op proof.Operation, cardHash proof.Digest, public, signature []byte,
 	private ed25519.PrivateKey, ttl time.Duration,
 	extend func(context.Context, *sql.Tx, signedCredential) error) (signedCredential, error) {
+	return p.authorizeProofWithDecision(ctx,nonce,scope,op,cardHash,public,signature,private,ttl,extend,nil)
+}
+
+type signedDenial struct {
+	Claims proof.Denial
+	Signature []byte
+}
+
+// Internal candidate: opt-in only. No HTTP route is attached yet.
+// A business rejection is committed as a consumed challenge, without a
+// binding write. Bad proof, stale epoch, storage and signing failures
+// still roll back and return neither kind of evidence.
+func (p *postgresStore) authorizeProofDecision(ctx context.Context,nonce proof.Digest,scope proof.Scope,
+	op proof.Operation,cardHash proof.Digest,public,signature []byte,private ed25519.PrivateKey,
+	ttl time.Duration)(signedCredential,signedDenial,error){
+	var denial signedDenial
+	receipt,err:=p.authorizeProofWithDecision(ctx,nonce,scope,op,cardHash,public,signature,private,ttl,nil,&denial)
+	if err!=nil{return signedCredential{},signedDenial{},err}
+	return receipt,denial,nil
+}
+
+func (p *postgresStore) authorizeProofWithDecision(ctx context.Context,nonce proof.Digest,scope proof.Scope,
+	op proof.Operation,cardHash proof.Digest,public,signature []byte,private ed25519.PrivateKey,ttl time.Duration,
+	extend func(context.Context,*sql.Tx,signedCredential)error,denial *signedDenial)(signedCredential,error){
 	if len(private) != ed25519.PrivateKeySize || ttl < time.Second ||
 		ttl > proof.CredentialTTL || ttl%time.Second != 0 {
 		return signedCredential{}, proof.ErrInvalid
@@ -41,7 +66,23 @@ func (p *postgresStore) authorizeProofTransaction(ctx context.Context, nonce pro
 		func(ctx context.Context, tx *sql.Tx, c proof.Challenge) error {
 			card, _, err := lockSecureCard(ctx, tx, cardHash, public, op == proof.Activate)
 			if err != nil {
-				return err
+				if denial==nil{return err}
+				var reason proof.DenialReason
+				switch {
+				case errors.Is(err,errCardRevoked):reason=proof.CardRevoked
+				case errors.Is(err,errCardExpired):reason=proof.CardExpired
+				case errors.Is(err,errDeviceMismatch):reason=proof.DeviceMismatch
+				case errors.Is(err,errLegacyBinding),errors.Is(err,errBindingRecovery):reason=proof.DeviceRecoveryRequired
+				default:return err
+				}
+				now,e:=databaseProofTime(ctx,tx)
+				if e!=nil{return e}
+				claims,e:=proof.NewDenial(c,reason,now)
+				if e!=nil{return e}
+				sig,e:=proof.SignDenial(claims,private)
+				if e!=nil{return e}
+				*denial=signedDenial{Claims:claims,Signature:sig}
+				return nil
 			}
 			// The post-mutation epoch is the authoritative credential
 			// revision, including earlier legacy transitions.
