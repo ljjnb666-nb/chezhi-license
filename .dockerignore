@@ -12,6 +12,7 @@
 !postgres_catalog_v8.json
 !postgres_catalog_v9.json
 !postgres_catalog_v10.json
+!postgres_catalog_v11.json
 !internal/
 !internal/license/
 !internal/license/*.go
