@@ -79,3 +79,7 @@ Added independent lease ABI 1 and managed optional capability bridge. No change 
 ## Durable automatic issuance budget candidate
 
 Per deployment/card/device/revision, at most four automatic issuances per rolling hour. Same card row lock serializes check and insert across server instances; replay is rejected independently. The bounded indexed lookup is added to the still-unmerged V11 candidate and catalog manifest, not to any deployed migration. Four allows limited recovery of lost delivery, while normal clients refresh daily. The fifth returns 429 with conservative Retry-After 3600; ordinary online validation stays independent. Manual issuance is not counted. Real PostgreSQL HTTP/SDK tests exercise the boundary and no partial output. This bounds per-context issuance, not total database growth; production capacity and archiving remain separate.
+
+## M13 integrated engineering status (2026-12-04)
+
+Supersedes historical candidate/pending wording above, not the production gates. Server PR #20 merged as e8fecd4cf3b12228a81e6269ae45301590711f4b; client PR #7 merged as 97d02f7b7e23e242f7ba737390ea8f69976bd0d1. Both main CI gates passed (13/13 and 5/5). V11, exact opt-in lease routes, durable issuance budget, Windows ABI and DPAPI promotion/renewal are integrated. Combined signed decisions are integrated as a separate opt-in. See [M13 V11 deployment readiness](termux/M13-V11-DEPLOYMENT.md) for the production HOLD and migration order. No live migration or enablement is inferred from CI.
