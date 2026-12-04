@@ -1,6 +1,6 @@
 //go:build windows && amd64 && cgo
 
-// This development DLL is intentionally stateless and has no offline grant.
+// Stateless online ABI and additive offline proof primitives; no session admission.
 package main
 
 /*
@@ -19,6 +19,7 @@ import (
 	"crypto/ed25519"
 	"crypto/x509"
 	"errors"
+	"time"
 	"unsafe"
 
 	"chezhi.local/licenseprototype/internal/proof"
@@ -99,6 +100,113 @@ func authorize(origin *C.uint8_t, originLen C.uint32_t,
 	},proof.Operation(operation),string(C.GoBytes(unsafe.Pointer(card),C.int(cardLen))),provider)
 	if s==sdk.OK {r.Encode(out)}
 	return C.int32_t(s)
+}
+
+
+// Additive ABI v1 extension. Fixed product "chezhi" gives exact wire sizes.
+// Request output = pending nonce (32) || canonical signed request (234).
+// Grant output = license ID (12) || verified metadata (32).
+const offlineRequestOutputSize = 266
+const offlineGrantWireSize = 271
+const offlineGrantOutputSize = 44
+
+func offlineProvider(device *C.uint8_t, signer C.chezhi_sign_fn, userContext unsafe.Pointer) (*sdk.DeviceSigner,error) {
+	if device==nil || signer==nil { return nil,proof.ErrInvalid }
+	point:=C.GoBytes(unsafe.Pointer(device),65)
+	return sdk.NewDeviceSigner(point,func(d [32]byte)(out [64]byte,err error){
+		buf:=C.calloc(1,96)
+		if buf==nil {return out,errors.New("callback buffer allocation failed")}
+		defer C.free(buf)
+		defer C.memset(buf,0,96)
+		copy(unsafe.Slice((*byte)(buf),32),d[:])
+		if C.call_sign(signer,userContext,(*C.uint8_t)(buf))!=0 {return out,errors.New("device provider failed")}
+		copy(out[:],unsafe.Slice((*byte)(buf),96)[32:])
+		return
+	})
+}
+
+//export ChezhiLicenseOfflineABIVersion
+func ChezhiLicenseOfflineABIVersion() C.uint32_t { return 1 }
+
+//export ChezhiLicenseCreateOfflineRequest
+func ChezhiLicenseCreateOfflineRequest(deployment *C.uint8_t, device *C.uint8_t,
+	signer C.chezhi_sign_fn,userContext unsafe.Pointer,output *C.uint8_t,outputLen C.uint32_t)(status C.int32_t) {
+	if output==nil || outputLen!=offlineRequestOutputSize {return C.int32_t(sdk.InvalidInput)}
+	out:=unsafe.Slice((*byte)(unsafe.Pointer(output)),offlineRequestOutputSize)
+	clear(out)
+	defer func(){if recover()!=nil {clear(out);status=C.int32_t(sdk.InternalFailure)}}()
+	if deployment==nil {return C.int32_t(sdk.InvalidInput)}
+	var scope proof.Digest
+	copy(scope[:],C.GoBytes(unsafe.Pointer(deployment),32))
+	provider,err:=offlineProvider(device,signer,userContext)
+	if err!=nil {return C.int32_t(sdk.InvalidInput)}
+	raw,nonce,err:=sdk.CreateOfflineRequest(proof.Scope{Deployment:scope,Product:"chezhi"},provider,time.Now().UTC())
+	if err!=nil || len(raw)!=offlineRequestOutputSize-32 {return C.int32_t(sdk.InvalidInput)}
+	copy(out[:32],nonce[:]);copy(out[32:],raw)
+	return C.int32_t(sdk.OK)
+}
+
+//export ChezhiLicenseCheckOfflineGrant
+func ChezhiLicenseCheckOfflineGrant(deployment *C.uint8_t,trusted *C.uint8_t,
+	raw *C.uint8_t,rawLen C.uint32_t,expectedLicense *C.uint8_t,pendingNonce *C.uint8_t,
+	minRevision C.uint64_t,device *C.uint8_t,signer C.chezhi_sign_fn,userContext unsafe.Pointer,
+	output *C.uint8_t,outputLen C.uint32_t) C.int32_t {
+	return checkOfflineGrant(deployment,trusted,raw,rawLen,expectedLicense,pendingNonce,minRevision,device,signer,userContext,output,outputLen,nil,false)
+}
+
+//export ChezhiLicenseCheckOfflineGrantForRevalidation
+func ChezhiLicenseCheckOfflineGrantForRevalidation(deployment *C.uint8_t,trusted *C.uint8_t,
+	raw *C.uint8_t,rawLen C.uint32_t,expectedLicense *C.uint8_t,pendingNonce *C.uint8_t,
+	minRevision C.uint64_t,device *C.uint8_t,signer C.chezhi_sign_fn,userContext unsafe.Pointer,
+	output *C.uint8_t,outputLen C.uint32_t,cardHash *C.uint8_t) C.int32_t {
+	return checkOfflineGrant(deployment,trusted,raw,rawLen,expectedLicense,pendingNonce,minRevision,device,signer,userContext,output,outputLen,cardHash,true)
+}
+
+func checkOfflineGrant(deployment *C.uint8_t,trusted *C.uint8_t,
+	raw *C.uint8_t,rawLen C.uint32_t,expectedLicense *C.uint8_t,pendingNonce *C.uint8_t,
+	minRevision C.uint64_t,device *C.uint8_t,signer C.chezhi_sign_fn,userContext unsafe.Pointer,
+	output *C.uint8_t,outputLen C.uint32_t,cardHash *C.uint8_t,revalidate bool)(status C.int32_t) {
+	if output==nil || outputLen!=offlineGrantOutputSize {return C.int32_t(sdk.InvalidInput)}
+	out:=unsafe.Slice((*byte)(unsafe.Pointer(output)),offlineGrantOutputSize)
+	clear(out)
+	defer func(){if recover()!=nil {clear(out);status=C.int32_t(sdk.InternalFailure)}}()
+	if deployment==nil || trusted==nil || raw==nil || rawLen!=offlineGrantWireSize ||
+		expectedLicense==nil || pendingNonce==nil || minRevision>1<<63-1 {return C.int32_t(sdk.InvalidInput)}
+	var scope,nonce proof.Digest
+	var license proof.LicenseID
+	copy(scope[:],C.GoBytes(unsafe.Pointer(deployment),32))
+	copy(nonce[:],C.GoBytes(unsafe.Pointer(pendingNonce),32))
+	copy(license[:],C.GoBytes(unsafe.Pointer(expectedLicense),12))
+	// Zero identity is only for an explicit first import, never a stored grant.
+	if (license==(proof.LicenseID{})) != (minRevision==0) {return C.int32_t(sdk.InvalidInput)}
+	provider,err:=offlineProvider(device,signer,userContext)
+	if err!=nil {return C.int32_t(sdk.InvalidInput)}
+	config:=sdk.Config{Deployment:scope,TrustedKey:ed25519.PublicKey(C.GoBytes(unsafe.Pointer(trusted),32))}
+	wire:=C.GoBytes(unsafe.Pointer(raw),C.int(rawLen))
+	now:=time.Now().UTC()
+	var grant proof.OfflineGrant
+	if revalidate {
+		if cardHash==nil || minRevision==0 {return C.int32_t(sdk.InvalidInput)}
+		var hash proof.Digest
+		copy(hash[:],unsafe.Slice((*byte)(unsafe.Pointer(cardHash)),32))
+		defer clear(hash[:])
+		grant,err=sdk.CheckOfflineGrantForRevalidation(config,wire,license,hash,nonce,uint64(minRevision),provider,now)
+	} else {
+		grant,err=sdk.CheckOfflineGrant(config,wire,license,nonce,uint64(minRevision),provider,now)
+	}
+	if err!=nil {
+		switch {
+		case errors.Is(err, proof.ErrOfflineGrantExpired):
+			return C.int32_t(sdk.OfflineGrantExpired)
+		case errors.Is(err, proof.ErrOfflineGrantClock):
+			return C.int32_t(sdk.OfflineGrantClock)
+		default:
+			return C.int32_t(sdk.UntrustedResponse)
+		}
+	}
+	copy(out[:12],grant.License[:])
+	sdk.Result{Revision:grant.Revision,IssuedAt:grant.IssuedAt,ExpiresAt:grant.ExpiresAt,LicenseExpiresAt:grant.LicenseExpiresAt}.Encode(out[12:])
+	return C.int32_t(sdk.OK)
 }
 
 func main() {}

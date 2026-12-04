@@ -152,6 +152,37 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./sdk/windows/Run-OnlineSmoke.ps1 -Bin bin
       - if: runner.os == 'Windows'
+        name: Windows offline native interop and CNG reopen
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:CGO_ENABLED = '0'
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          $sources = @('AuthorizationState.cs','WindowsDeviceKey.cs','NativeLicenseClient.cs','OfflineSmoke.cs') | ForEach-Object { (Resolve-Path -LiteralPath ('sdk/windows/'+$_)).Path }
+          $exe = Join-Path $PWD 'bin\OfflineSmoke.exe'
+          $dll = (Resolve-Path -LiteralPath 'bin/chezhi_license_sdk.dll').Path
+          & $csc /nologo /target:exe /platform:x64 /r:System.Core.dll "/out:$exe" $sources
+          if ($LASTEXITCODE -ne 0) { throw 'offline interop compile failed' }
+          $fixture = Join-Path $env:RUNNER_TEMP ('chezhi-offline-'+[Guid]::NewGuid().ToString('N'))
+          [void](New-Item -ItemType Directory -Path $fixture)
+          try {
+            & $exe request $fixture $dll
+            if ($LASTEXITCODE -ne 0) { throw 'offline request export failed' }
+            $env:CHEZHI_OFFLINE_INTEROP_FIXTURE = $fixture
+            go test -run '^TestWindowsOfflineInteropFixture$' -count=1 -v ./internal/sdk
+            if ($LASTEXITCODE -ne 0) { throw 'fixture signing failed' }
+            & $exe import $fixture $dll
+            if ($LASTEXITCODE -ne 0) { throw 'offline grant import failed' }
+          } finally {
+            Remove-Item Env:CHEZHI_OFFLINE_INTEROP_FIXTURE -ErrorAction SilentlyContinue
+            if ((Test-Path (Join-Path $fixture 'slot.bin')) -and (Test-Path (Join-Path $fixture 'fingerprint.bin'))) {
+              & $exe cleanup $fixture $dll
+              if ($LASTEXITCODE -ne 0) { throw 'offline CNG fixture cleanup failed' }
+            }
+            Remove-Item -LiteralPath $fixture -Recurse -Force
+          }
+      - if: runner.os == 'Windows'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: windows-x64-ci-build

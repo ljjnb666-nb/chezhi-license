@@ -98,7 +98,12 @@ func (c *Client) post(ctx context.Context,path string,body map[string]string) (j
 	if e!=nil { return nil,ErrInput }
 	r.Header.Set("Content-Type","application/json")
 	resp,e:=c.http.Do(r)
-	if e!=nil { return nil,ErrTransport }
+	if e!=nil {
+		var certificate *tls.CertificateVerificationError
+		var record tls.RecordHeaderError
+		if errors.As(e,&certificate) || errors.As(e,&record) { return nil,ErrResponse }
+		return nil,ErrTransport
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode!=http.StatusOK { return nil,&HTTPError{Status:resp.StatusCode} }
 	media,_,e:=mime.ParseMediaType(resp.Header.Get("Content-Type"))

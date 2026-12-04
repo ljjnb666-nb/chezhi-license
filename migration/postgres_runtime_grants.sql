@@ -19,3 +19,7 @@ GRANT UPDATE (public_key, revision) ON chezhi_secure_bindings TO chezhi_runtime;
 GRANT UPDATE (auth_epoch) ON chezhi_cards TO chezhi_runtime;
 GRANT SELECT ON chezhi_signing_policy TO chezhi_runtime;
 GRANT SELECT ON chezhi_signing_history TO chezhi_runtime;
+
+-- V10: append-only offline issuance ledger.
+GRANT USAGE ON SCHEMA chezhi_offline_activation TO chezhi_runtime;
+GRANT SELECT, INSERT ON TABLE chezhi_offline_activation.issuance TO chezhi_runtime;

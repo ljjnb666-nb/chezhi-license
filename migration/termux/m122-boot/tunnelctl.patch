@@ -1,0 +1,18 @@
+--- a/tunnelctl
++++ b/tunnelctl
+@@ -53,3 +53,3 @@
+     fi
+-    nohup "$0" supervise </dev/null >>"$root/evidence/supervisor.log" 2>&1 8>&- &
++    nohup "$BASH" "$0" supervise </dev/null >>"$root/evidence/supervisor.log" 2>&1 8>&- &
+     for i in $(seq 1 15); do
+@@ -169,7 +169,7 @@
+                 if ! gateway_ready 2>/dev/null; then
+-                    if ! "$gateway" status >/dev/null 2>&1; then
+-                        nohup "$gateway" start </dev/null >>"$root/evidence/gateway-boot.log" 2>&1 6>&- &
++                    if ! "$BASH" "$gateway" status >/dev/null 2>&1; then
++                        nohup "$BASH" "$gateway" start </dev/null >>"$root/evidence/gateway-boot.log" 2>&1 6>&- &
+                     fi
+                 else
+-                    "$0" start 6>&-
++                    "$BASH" "$0" start 6>&-
+                     printf '%s LOCAL_READY\n' "$(date -u +%FT%TZ)" >>"$root/evidence/boot.log"

@@ -31,12 +31,12 @@ namespace Chezhi.Licensing
         internal void NetworkChanged(bool reachable) {state.NetworkChanged(reachable);}
         internal void CancelAttempt() {state.CancelAttempt();}
 
-        internal Task<bool> VerifyAsync(LicenseOperation operation)
+        internal Task<bool> VerifyAsync(LicenseOperation operation,ulong minimumRevision=0)
         {
             lock(gate)
             {
                 if(closing || pending!=null) return null;
-                AuthorizationAttempt ticket=state.TryBegin(operation);
+                AuthorizationAttempt ticket=state.TryBegin(operation,minimumRevision);
                 if(ticket==null) return null;
                 try
                 {

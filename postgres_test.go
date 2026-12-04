@@ -480,3 +480,46 @@ func TestPostgresUpgradeExisting(t *testing.T) {
 		t.Fatal("upgrade indexes absent", err)
 	}
 }
+
+func TestPostgresUpgradeV9OfflineLedger(t *testing.T) {
+	store, _ := postgresFixture(t)
+	ctx := context.Background()
+	pgExec(t, store, "CREATE TABLE chezhi_schema(version integer PRIMARY KEY CHECK(version>0), applied_at timestamptz NOT NULL DEFAULT clock_timestamp())")
+	for i, migration := range postgresMigrations[:9] {
+		pgExec(t, store, migration)
+		pgExec(t, store, fmt.Sprintf("INSERT INTO chezhi_schema(version) VALUES (%d)", i+1))
+	}
+	seedHistoricalCards(t, store, 7, 2, 450, "test", "existing-v9")
+	before := pgSnapshot(t, store)
+	if store.pg.checkSchema(ctx) == nil {
+		t.Fatal("V9 unexpectedly accepted by V10 binary")
+	}
+	// A conflicting manually installed namespace is not adopted or dropped.
+	pgExec(t, store, "CREATE SCHEMA chezhi_offline_activation")
+	if err := store.pg.migrate(ctx); err == nil {
+		t.Fatal("migration adopted an unknown existing namespace")
+	}
+	version, err := schemaVersion(ctx, store.pg.db)
+	if err != nil || version != 9 || !reflect.DeepEqual(before, pgSnapshot(t, store)) {
+		t.Fatal("failed migration changed V9 business data or version", version, err)
+	}
+	pgExec(t, store, "DROP SCHEMA chezhi_offline_activation")
+	pgInitialize(t, store)
+	pgInitialize(t, store)
+	version, err = schemaVersion(ctx, store.pg.db)
+	if err != nil || version != 10 || !reflect.DeepEqual(before, pgSnapshot(t, store)) {
+		t.Fatal("V10 upgrade changed business records", version, err)
+	}
+	if err := store.pg.verifyDatabase(ctx, "--migrator"); err != nil {
+		t.Fatal("V10 catalog or integrity check failed", err)
+	}
+	var count int
+	if err := store.pg.db.QueryRow("SELECT count(*) FROM chezhi_offline_activation.issuance").Scan(&count); err != nil || count != 0 {
+		t.Fatal("new ledger not empty", count, err)
+	}
+	// Constraint removal must be detected independently of the schema history.
+	pgExec(t, store, "ALTER TABLE chezhi_offline_activation.issuance DROP CONSTRAINT issuance_check")
+	if err := store.pg.verifyDatabase(ctx, "--migrator"); err == nil {
+		t.Fatal("damaged V10 catalog accepted")
+	}
+}

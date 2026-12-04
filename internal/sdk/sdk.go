@@ -33,6 +33,8 @@ const (
 	UntrustedResponse
 	InternalFailure
 	Cancelled
+	OfflineGrantExpired
+	OfflineGrantClock
 )
 
 const ResultSize = 32

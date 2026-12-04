@@ -8,7 +8,8 @@ namespace Chezhi.Licensing
 {
     internal enum LicenseOperation { Activate=1, Validate=2, Renew=3 }
     internal enum LicenseStatus { Ok=0, InvalidInput=1, Unavailable=2, Denied=3,
-        RetryLater=4, UntrustedResponse=5, InternalFailure=6, Cancelled=7 }
+        RetryLater=4, UntrustedResponse=5, InternalFailure=6, Cancelled=7,
+        OfflineGrantExpired=8, OfflineGrantClock=9 }
     internal enum AuthorizationPhase
     {
         NeedsVerification, Checking, Authorized, NetworkUnavailable, RetryLater,
@@ -63,7 +64,9 @@ namespace Chezhi.Licensing
     {
         internal readonly LicenseOperation Operation;
         internal readonly long StartedAt;
-        internal AuthorizationAttempt(LicenseOperation op,long start) {Operation=op;StartedAt=start;}
+        internal readonly ulong MinimumRevision;
+        internal AuthorizationAttempt(LicenseOperation op,long start,ulong minimumRevision)
+        {Operation=op;StartedAt=start;MinimumRevision=minimumRevision;}
     }
 
     internal sealed class AuthorizationState
@@ -136,7 +139,7 @@ namespace Chezhi.Licensing
             }
         }
 
-        internal AuthorizationAttempt TryBegin(LicenseOperation op)
+        internal AuthorizationAttempt TryBegin(LicenseOperation op,ulong minimumRevision=0)
         {
             lock(gate)
             {
@@ -149,7 +152,7 @@ namespace Chezhi.Licensing
                 // previous success. Only the current verified result does.
                 ClearGrant();
                 invalidated=false;
-                inFlight=new AuthorizationAttempt(op,now);
+                inFlight=new AuthorizationAttempt(op,now,minimumRevision);
                 phase=AuthorizationPhase.Checking;
                 return inFlight;
             }
@@ -175,7 +178,8 @@ namespace Chezhi.Licensing
                 switch(status)
                 {
                     case LicenseStatus.Ok:
-                        if(data==null || !data.IsValid(utc) || data.Revision<highestRevision)
+                        if(data==null || !data.IsValid(utc) || data.Revision<highestRevision ||
+                            data.Revision<attempt.MinimumRevision)
                         {phase=AuthorizationPhase.SecurityError;return false;}
                         // Use the request start as the conservative anchor
                         // for the signed lifetime, AND cap by current UTC

@@ -13,8 +13,8 @@ import uuid
 
 def commands(home, prefix):
     return {
-        "backup-now": (home / ".chezhi-license-staging/managed-v1/code/supervisor.sh", "backup-now"),
-        "restart-license-tunnel": (home / ".cloudflared/chezhi-m84/managed-v1/tunnelctl", "restart"),
+        "backup-now": (prefix / "bin/bash", home / ".chezhi-license-staging/managed-v1/code/supervisor.sh", "backup-now"),
+        "restart-license-tunnel": (prefix / "bin/bash", home / ".cloudflared/chezhi-m84/managed-v1/tunnelctl", "restart"),
         "restart-health-monitor": (prefix / "bin/sv", "-w", "15", "restart", home / ".chezhi-r1/service"),
     }
 

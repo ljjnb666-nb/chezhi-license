@@ -128,5 +128,110 @@ namespace Chezhi.Licensing
                 Array.Clear(output,0,output.Length);
             }
         }
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int OfflineRequestFn([In] byte[] deployment,[In] byte[] device,
+            SignFn signer,IntPtr context,[In,Out] byte[] output,uint outputLen);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int OfflineGrantFn([In] byte[] deployment,[In] byte[] trusted,[In] byte[] raw,uint rawLen,
+            [In] byte[] expectedLicense,[In] byte[] nonce,ulong minRevision,[In] byte[] device,
+            SignFn signer,IntPtr context,[In,Out] byte[] output,uint outputLen);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int OfflineRevalidationFn([In] byte[] deployment,[In] byte[] trusted,[In] byte[] raw,uint rawLen,
+            [In] byte[] expectedLicense,[In] byte[] nonce,ulong minRevision,[In] byte[] device,
+            SignFn signer,IntPtr context,[In,Out] byte[] output,uint outputLen,[In] byte[] cardHash);
+
+        // Offline functions are additive. Online-only callers continue to
+        // use ABI 1 without requiring the additional exports.
+        private static T OfflineExport<T>(string name) where T:class
+        {
+            lock(LoadGate)
+            {
+                if(((VersionFn)Resolve("ChezhiLicenseOfflineABIVersion",typeof(VersionFn)))()!=1)
+                    throw new InvalidOperationException("Unsupported offline SDK ABI.");
+                return (T)(object)Resolve(name,typeof(T));
+            }
+        }
+
+        internal LicenseStatus CreateOfflineRequest(WindowsDeviceKey device,out byte[] request,out byte[] nonce)
+        {
+            request=null;nonce=null;
+            if(device==null)return LicenseStatus.InvalidInput;
+            var output=new byte[266];SignFn signer=device.SignCallback;
+            try
+            {
+                int status=OfflineExport<OfflineRequestFn>("ChezhiLicenseCreateOfflineRequest")(
+                    scope,device.PublicPoint,signer,IntPtr.Zero,output,(uint)output.Length);
+                if(status!=0)return OfflineFailure(status,output);
+                byte[] q=new byte[234],n=new byte[32];
+                Buffer.BlockCopy(output,0,n,0,n.Length);Buffer.BlockCopy(output,32,q,0,q.Length);
+                if(Array.TrueForAll(n,b=>b==0))return LicenseStatus.UntrustedResponse;
+                request=q;nonce=n;return LicenseStatus.Ok;
+            }
+            finally{GC.KeepAlive(signer);GC.KeepAlive(device);Array.Clear(output,0,output.Length);}
+        }
+
+        // Returns signed claims, not admission. The caller must persist a
+        // pending nonce, identity, denial/revision and clock checkpoints,
+        // and separately enforce its bootstrap/online transition policy.
+        internal LicenseStatus CheckOfflineGrant(byte[] raw,byte[] expectedLicense,byte[] nonce,ulong minRevision,
+            WindowsDeviceKey device,out byte[] license,out LicenseMetadata metadata)
+        {
+            return CheckOfflineGrantCore(raw,expectedLicense,nonce,minRevision,device,null,false,out license,out metadata);
+        }
+
+        // The digest is the existing V2 card hash, not an online credential.
+        // This method only correlates a stored signed grant with a card.
+        internal LicenseStatus CheckOfflineGrantForRevalidation(byte[] raw,byte[] expectedLicense,byte[] nonce,ulong minRevision,
+            WindowsDeviceKey device,byte[] cardHash,out byte[] license,out LicenseMetadata metadata)
+        {
+            return CheckOfflineGrantCore(raw,expectedLicense,nonce,minRevision,device,cardHash,true,out license,out metadata);
+        }
+
+        private LicenseStatus CheckOfflineGrantCore(byte[] raw,byte[] expectedLicense,byte[] nonce,ulong minRevision,
+            WindowsDeviceKey device,byte[] cardHash,bool revalidate,out byte[] license,out LicenseMetadata metadata)
+        {
+            license=null;metadata=null;
+            if(revalidate&&(cardHash==null||cardHash.Length!=32||minRevision==0||Array.TrueForAll(cardHash,b=>b==0)))
+                return LicenseStatus.InvalidInput;
+            if(raw==null||raw.Length!=271||expectedLicense==null||expectedLicense.Length!=12||
+                nonce==null||nonce.Length!=32||device==null||minRevision>(ulong)Int64.MaxValue||
+                (Array.TrueForAll(expectedLicense,b=>b==0)!=(minRevision==0)))
+                return LicenseStatus.InvalidInput;
+            var output=new byte[44];SignFn signer=device.SignCallback;
+            try
+            {
+                int status=revalidate?
+                    OfflineExport<OfflineRevalidationFn>("ChezhiLicenseCheckOfflineGrantForRevalidation")(
+                        scope,publicKey,raw,(uint)raw.Length,expectedLicense,nonce,minRevision,
+                        device.PublicPoint,signer,IntPtr.Zero,output,(uint)output.Length,cardHash):
+                    OfflineExport<OfflineGrantFn>("ChezhiLicenseCheckOfflineGrant")(
+                        scope,publicKey,raw,(uint)raw.Length,expectedLicense,nonce,minRevision,
+                        device.PublicPoint,signer,IntPtr.Zero,output,(uint)output.Length);
+                if(status!=0)return OfflineFailure(status,output);
+                byte[] id=new byte[12],data=new byte[32];
+                Buffer.BlockCopy(output,0,id,0,12);Buffer.BlockCopy(output,12,data,0,32);
+                try
+                {
+                    LicenseMetadata claims=LicenseMetadata.Decode(data);
+                    if(Array.TrueForAll(id,b=>b==0)||(!Array.TrueForAll(expectedLicense,b=>b==0)&&!Equal(id,expectedLicense))||
+                        claims.Revision==0||claims.Revision<minRevision||claims.Revision>(ulong)Int64.MaxValue||
+                        claims.IssuedAt<=0||claims.ExpiresAt<=claims.IssuedAt||claims.ExpiresAt-claims.IssuedAt>604800||
+                        (claims.LicenseExpiresAt!=0&&claims.LicenseExpiresAt<claims.ExpiresAt))
+                        return LicenseStatus.UntrustedResponse;
+                    metadata=claims;license=id;return LicenseStatus.Ok;
+                }
+                catch(ArgumentException){return LicenseStatus.UntrustedResponse;}
+                finally{Array.Clear(data,0,data.Length);}
+            }
+            finally{GC.KeepAlive(signer);GC.KeepAlive(device);Array.Clear(output,0,output.Length);}
+        }
+
+        private static LicenseStatus OfflineFailure(int status,byte[] output)
+        {
+            foreach(byte b in output)if(b!=0)return LicenseStatus.UntrustedResponse;
+            return status>=1&&status<=9?(LicenseStatus)status:LicenseStatus.InternalFailure;
+        }
     }
 }

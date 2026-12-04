@@ -45,7 +45,8 @@ internal static class OnlineSmoke
                     LicenseMetadata meta;
                     Console.WriteLine("STEP activate with explicit CA");
                     NativeLicenseClient systemRoots=new NativeLicenseClient(args[1],hash,cfg[0],scope,pub);
-                    Check(systemRoots.Authorize(LicenseOperation.Activate,card,key,out meta)==LicenseStatus.Unavailable && meta==null,"untrusted TLS accepted");
+                    Check(systemRoots.Authorize(LicenseOperation.Activate,card,key,out meta)==LicenseStatus.UntrustedResponse &&
+                        meta==null,"untrusted TLS was not reported as a trust failure");
                     NativeLicenseClient invalidCA=new NativeLicenseClient(args[1],hash,cfg[0],scope,pub,new byte[]{1,2,3});
                     Check(invalidCA.Authorize(LicenseOperation.Activate,card,key,out meta)==LicenseStatus.InvalidInput && meta==null,"invalid CA accepted");
                     Check(client.Authorize(LicenseOperation.Activate,card,key,out meta)==LicenseStatus.Ok && meta!=null,"native activation");

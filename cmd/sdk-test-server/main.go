@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -49,6 +50,70 @@ type fixture struct{
 	key ed25519.PrivateKey
 	nonces map[string]proof.Challenge
 	bound proof.Digest
+	dir string
+}
+
+// The desktop smoke harness owns this disposable loopback directory. It
+// changes server outcomes without changing host network or certificate state.
+func (f *fixture) offlineMode() (int, error) {
+	mode, err := os.ReadFile(filepath.Join(f.dir, "offline-mode"))
+	if os.IsNotExist(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	switch string(mode) {
+	case "unavailable":
+		return http.StatusBadGateway, nil
+	case "denied":
+		return http.StatusForbidden, nil
+	case "issue", "issue-other", "replace":
+		raw, err := os.ReadFile(filepath.Join(f.dir, "offline-request.hex"))
+		if err != nil {
+			return 0, err
+		}
+		wire, err := hex.DecodeString(string(bytes.TrimSpace(raw)))
+		if err != nil {
+			return 0, err
+		}
+		request, signature, err := proof.ParseOfflineRequest(wire, f.scope)
+		if err != nil {
+			return 0, err
+		}
+		now := time.Now()
+		if err := proof.VerifyOfflineRequest(request, f.scope, signature, now); err != nil {
+			return 0, err
+		}
+		device := sha256.Sum256(request.PublicKey[:])
+		if device != f.bound {
+			return 0, fmt.Errorf("offline fixture request is not from the bound device")
+		}
+		var licenseID proof.LicenseID
+		card := "ABCDE-FGHJK-MNPQR-STVWX-YZ012"
+		if string(mode) == "issue-other" {
+			card = "AAAAA-AAAAA-AAAAA-AAAAA-AAAAA"
+		}
+		copy(licenseID[:], must(hex.DecodeString(license.HashKey(card))))
+		revision := uint64(7)
+		if string(mode) == "replace" {
+			revision++
+		}
+		grant := proof.OfflineGrant{Scope: f.scope, License: licenseID, Device: device,
+			KeyID: sha256.Sum256(f.key[32:]), Nonce: request.Nonce, Revision: revision,
+			IssuedAt: now.Unix(), ExpiresAt: now.Add(24 * time.Hour).Unix()}
+		signed, err := proof.SignOfflineGrant(grant, f.key)
+		if err != nil {
+			return 0, err
+		}
+		result, err := proof.EncodeOfflineGrant(grant, signed)
+		if err != nil {
+			return 0, err
+		}
+		return 0, os.WriteFile(filepath.Join(f.dir, "offline-grant.czlicense"), result, 0600)
+	default:
+		return 0, fmt.Errorf("unknown offline fixture mode")
+	}
 }
 func reply(w http.ResponseWriter,status int,data any){
 	w.Header().Set("Content-Type","application/json")
@@ -60,6 +125,19 @@ func reply(w http.ResponseWriter,status int,data any){
 }
 func (f *fixture) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	f.mu.Lock();defer f.mu.Unlock()
+	const prefix="/api/v2/licenses/"
+	if r.URL.Path==prefix+"challenge" {
+		status, err := f.offlineMode()
+		if err != nil {
+			log.Printf("offline fixture: %v", err)
+			reply(w,http.StatusInternalServerError,nil)
+			return
+		}
+		if status != 0 {
+			reply(w,status,nil)
+			return
+		}
+	}
 	var q struct{Key string `json:"key"`;Public string `json:"public_key"`;Operation string `json:"operation"`;Nonce string `json:"nonce"`;Signature string `json:"signature"`}
 	d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,4096));d.DisallowUnknownFields()
 	if r.Method!="POST"||d.Decode(&q)!=nil{reply(w,400,nil);return}
@@ -69,7 +147,6 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	var hash proof.Digest
 	copy(hash[:],must(hex.DecodeString(license.HashKey(q.Key))))
 	op:=map[string]proof.Operation{"activate":proof.Activate,"validate":proof.Validate,"renew":proof.Renew}
-	const prefix="/api/v2/licenses/"
 	now:=time.Now()
 	if r.URL.Path==prefix+"challenge"{
 		if len(f.nonces)>=64{reply(w,503,nil);return}
@@ -95,7 +172,7 @@ func main(){
 	if len(os.Args)!=2{log.Fatal("fixture directory required")}
 	dir:=os.Args[1];cert:=certs(dir)
 	pub,key,e:=ed25519.GenerateKey(rand.Reader);check(e)
-	f:=&fixture{key:key,scope:proof.Scope{Product:"chezhi"},nonces:make(map[string]proof.Challenge)}
+	f:=&fixture{key:key,scope:proof.Scope{Product:"chezhi"},nonces:make(map[string]proof.Challenge),dir:dir}
 	_,e=rand.Read(f.scope.Deployment[:]);check(e)
 	listener:=must(net.Listen("tcp","127.0.0.1:0"))
 	srv:=http.Server{Handler:f,ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:10*time.Second,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12,Certificates:[]tls.Certificate{cert}}}
