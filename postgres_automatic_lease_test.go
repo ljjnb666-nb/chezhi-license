@@ -7,7 +7,6 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/hex"
 	"errors"
 	"testing"
@@ -18,13 +17,15 @@ import (
 	"chezhi.local/licenseprototype/internal/sdk"
 )
 
-//go:embed migration/offline-activation/automatic-actor-candidate.sql
-var automaticActorCandidateSQL string
-
 func TestPostgresAutomaticLeaseTransactionCandidate(t *testing.T) {
 	s, _ := postgresFixture(t)
-	pgInitialize(t, s)
 	ctx := context.Background()
+	// Install exact V10 in the disposable DB, then run the real migration.
+	pgExec(t, s, "CREATE TABLE chezhi_schema(version integer PRIMARY KEY CHECK(version>0), applied_at timestamptz NOT NULL DEFAULT clock_timestamp())")
+	for i, migration := range postgresMigrations[:10] {
+		pgExec(t, s, migration)
+		pgExec(t, s, "INSERT INTO chezhi_schema(version) VALUES ($1)", i+1)
+	}
 	var name string
 	if err := s.pg.db.QueryRow("SELECT current_database()").Scan(&name); err != nil { t.Fatal(err) }
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -64,7 +65,7 @@ func TestPostgresAutomaticLeaseTransactionCandidate(t *testing.T) {
 	count := func(want int) {
 		t.Helper()
 		var n int
-		if err:=s.pg.db.QueryRow("SELECT count(*) FROM chezhi_offline_activation.issuance").Scan(&n);err!=nil||n!=want { t.Fatal("ledger count",n,err) }
+		if err:=s.pg.db.QueryRow("SELECT count(*) FROM chezhi_offline_activation.issuance WHERE actor='automatic'").Scan(&n);err!=nil||n!=want { t.Fatal("ledger count",n,err) }
 	}
 	checkUnused := func(i int) {
 		t.Helper()
@@ -82,8 +83,27 @@ func TestPostgresAutomaticLeaseTransactionCandidate(t *testing.T) {
 	// nonce. Apply the candidate CHECK only to this disposable database.
 	result, err := issue(c,0,proof.Activate,request)
 	reject(result,err);count(0);checkUnused(0)
-	pgExec(t,s,automaticActorCandidateSQL)
-	pgExec(t,s,"ALTER TABLE chezhi_offline_activation.issuance ADD CONSTRAINT reject_automatic_fixture CHECK (false)")
+	// Confirm the migration cannot adopt a changed V10 actor definition.
+	pgExec(t,s,"ALTER TABLE chezhi_offline_activation.issuance DROP CONSTRAINT issuance_actor_check")
+	if err:=s.pg.migrate(ctx);err==nil { t.Fatal("accepted drifted V10 ledger") }
+	if v,e:=schemaVersion(ctx,s.pg.db);e!=nil||v!=10 { t.Fatal("failed migration changed version",v,e) }
+	pgExec(t,s,"ALTER TABLE chezhi_offline_activation.issuance ADD CONSTRAINT issuance_actor_check CHECK (actor = 'admin')")
+	// Preserve a genuine pre-upgrade ledger row. This fixture uses synthetic
+	// digests and is not an actual grant. It refers to the other issued card.
+	pgExec(t,s,`INSERT INTO chezhi_offline_activation.issuance
+		(deployment,nonce,request_sha256,card_id,device,revision,issued_at,expires_at,grant_sha256,actor)
+		VALUES ($1,repeat('b',64),repeat('c',64),$2,repeat('d',64),1,1800000000,1800003600,repeat('e',64),'admin')`,
+		hex.EncodeToString(policy.scope.Deployment[:]),hex.EncodeToString(hashes[1][:12]))
+	var before string
+	if err:=s.pg.db.QueryRow("SELECT row_to_json(i)::text FROM chezhi_offline_activation.issuance i WHERE actor='admin'").Scan(&before);err!=nil { t.Fatal(err) }
+	pgInitialize(t,s)
+	pgInitialize(t,s)
+	if v,e:=schemaVersion(ctx,s.pg.db);e!=nil||v!=11 { t.Fatal("V11 version",v,e) }
+	if err:=s.pg.verifyDatabase(ctx,"--migrator");err!=nil { t.Fatal("V11 verification",err) }
+	var after string
+	if err:=s.pg.db.QueryRow("SELECT row_to_json(i)::text FROM chezhi_offline_activation.issuance i WHERE actor='admin'").Scan(&after);err!=nil||after!=before { t.Fatal("migration changed existing issuance",err) }
+	// Keep the existing manual row throughout the remaining transaction tests.
+	pgExec(t,s,"ALTER TABLE chezhi_offline_activation.issuance ADD CONSTRAINT reject_automatic_fixture CHECK (false) NOT VALID")
 	result,err=issue(c,0,proof.Activate,request)
 	reject(result,err);count(0);checkUnused(0)
 	pgExec(t,s,"ALTER TABLE chezhi_offline_activation.issuance DROP CONSTRAINT reject_automatic_fixture")
@@ -97,7 +117,7 @@ func TestPostgresAutomaticLeaseTransactionCandidate(t *testing.T) {
 		grant.ExpiresAt-grant.IssuedAt!=86400 { t.Fatal("verified lease",err) }
 	var actor, stored string
 	sum:=sha256.Sum256(result.Offline)
-	if err:=s.pg.db.QueryRow("SELECT actor,grant_sha256 FROM chezhi_offline_activation.issuance").Scan(&actor,&stored);err!=nil ||
+	if err:=s.pg.db.QueryRow("SELECT actor,grant_sha256 FROM chezhi_offline_activation.issuance WHERE actor='automatic'").Scan(&actor,&stored);err!=nil ||
 		actor!="automatic" || stored!=hex.EncodeToString(sum[:]) { t.Fatal("ledger attribution",err) }
 	count(1)
 	// A fresh challenge for a different card cannot reuse the same lease

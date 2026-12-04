@@ -492,7 +492,7 @@ func TestPostgresUpgradeV9OfflineLedger(t *testing.T) {
 	seedHistoricalCards(t, store, 7, 2, 450, "test", "existing-v9")
 	before := pgSnapshot(t, store)
 	if store.pg.checkSchema(ctx) == nil {
-		t.Fatal("V9 unexpectedly accepted by V10 binary")
+		t.Fatal("V9 unexpectedly accepted by V11 binary")
 	}
 	// A conflicting manually installed namespace is not adopted or dropped.
 	pgExec(t, store, "CREATE SCHEMA chezhi_offline_activation")
@@ -507,11 +507,11 @@ func TestPostgresUpgradeV9OfflineLedger(t *testing.T) {
 	pgInitialize(t, store)
 	pgInitialize(t, store)
 	version, err = schemaVersion(ctx, store.pg.db)
-	if err != nil || version != 10 || !reflect.DeepEqual(before, pgSnapshot(t, store)) {
-		t.Fatal("V10 upgrade changed business records", version, err)
+	if err != nil || version != len(postgresMigrations) || !reflect.DeepEqual(before, pgSnapshot(t, store)) {
+		t.Fatal("V11 upgrade changed business records", version, err)
 	}
 	if err := store.pg.verifyDatabase(ctx, "--migrator"); err != nil {
-		t.Fatal("V10 catalog or integrity check failed", err)
+		t.Fatal("V11 catalog or integrity check failed", err)
 	}
 	var count int
 	if err := store.pg.db.QueryRow("SELECT count(*) FROM chezhi_offline_activation.issuance").Scan(&count); err != nil || count != 0 {
@@ -520,6 +520,6 @@ func TestPostgresUpgradeV9OfflineLedger(t *testing.T) {
 	// Constraint removal must be detected independently of the schema history.
 	pgExec(t, store, "ALTER TABLE chezhi_offline_activation.issuance DROP CONSTRAINT issuance_check")
 	if err := store.pg.verifyDatabase(ctx, "--migrator"); err == nil {
-		t.Fatal("damaged V10 catalog accepted")
+		t.Fatal("damaged V11 catalog accepted")
 	}
 }

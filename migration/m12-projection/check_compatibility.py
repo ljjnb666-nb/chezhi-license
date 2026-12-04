@@ -194,7 +194,7 @@ def main():
         before = business_rows(SOURCE)
         cmd(SOURCE, "postgres", "db-projection-install", SOURCE, RUNTIME)
         assert business_rows(SOURCE) == before
-        assert sql(SOURCE, "SELECT max(version) FROM public.chezhi_schema") == "10"
+        assert sql(SOURCE, "SELECT max(version) FROM public.chezhi_schema") == "11"
         verify(SOURCE)
         issue(SOURCE, scratch, password, "m12-after-projection", check_rollback=True)
         assert sql(SOURCE, "SELECT chezhi_perf_projection.matches_source()") == "t"
@@ -235,7 +235,7 @@ def main():
         assert sql(RESTORED, "SELECT chezhi_perf_projection.matches_source()") == "f"
         cmd(RESTORED, "postgres", "db-projection-rebuild", RESTORED, RUNTIME)
         cmd(RESTORED, RUNTIME, "db-check", "--projection")
-    print("M12_PROJECTION_V10_COMPATIBILITY_PASS offline_gate=pass legacy_issue=pass logical_restore=pass drift_isolated=pass trigger_rollback=pass")
+    print("M12_PROJECTION_V11_COMPATIBILITY_PASS offline_gate=pass legacy_issue=pass logical_restore=pass drift_isolated=pass trigger_rollback=pass")
 
 
 if __name__ == "__main__":

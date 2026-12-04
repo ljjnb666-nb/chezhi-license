@@ -36,7 +36,15 @@ var postgresCatalogV9 string
 //go:embed postgres_catalog_v10.json
 var postgresCatalogV10 string
 
+//go:embed postgres_catalog_v11.json
+var postgresCatalogV11 string
+
 func verifyPostgresCatalog(ctx context.Context, tx *sql.Tx) error {
+	return verifyPostgresCatalogVersion(ctx, tx, len(postgresMigrations))
+}
+
+func verifyPostgresCatalogVersion(ctx context.Context, tx *sql.Tx, version int) error {
+	if version != 10 && version != 11 { return errors.New("unsupported catalog verification version") }
 	var manifest string
 	if err := tx.QueryRowContext(ctx, postgresCatalogSQL).Scan(&manifest); err != nil {
 		return errors.New("cannot read PostgreSQL catalog")
@@ -63,6 +71,11 @@ func verifyPostgresCatalog(ctx context.Context, tx *sql.Tx) error {
 	var offlineLedger map[string]string
 	if json.Unmarshal([]byte(postgresCatalogV10), &offlineLedger) != nil { return errors.New("invalid V10 catalog manifest") }
 	for key, definition := range offlineLedger { expected[key] = definition }
+	if version == 11 {
+		var automatic map[string]string
+		if json.Unmarshal([]byte(postgresCatalogV11), &automatic) != nil { return errors.New("invalid V11 catalog manifest") }
+		for key, definition := range automatic { expected[key] = definition }
+	}
 	var mismatches []string
 	for key, definition := range expected {
 		if actual[key] != definition {

@@ -1,5 +1,8 @@
--- Isolated M12.4 rehearsal only. Not registered as a production migration.
--- Keep the same ledger and unique deployment/nonce fence across both actors.
+-- V11: extend the existing immutable ledger, preserving all V10 rows,
+-- ownership, ACLs, foreign key and deployment/nonce uniqueness.
+-- Executed only by db-init under its existing deployment and migration locks.
+-- This migration does not enable automatic HTTP issuance.
 ALTER TABLE chezhi_offline_activation.issuance
     DROP CONSTRAINT issuance_actor_check,
-    ADD CONSTRAINT issuance_actor_check CHECK (actor IN ('admin', 'automatic'));
+    ADD CONSTRAINT issuance_actor_check CHECK (actor = ANY (ARRAY['admin'::text, 'automatic'::text])),
+    ADD CONSTRAINT issuance_automatic_ttl_check CHECK (actor <> 'automatic'::text OR expires_at - issued_at <= 86400);
