@@ -129,6 +129,78 @@ namespace Chezhi.Licensing
             }
         }
 
+        // Decision ABI is independent of the legacy and lease interfaces.
+        internal bool SupportsSignedDecision
+        {
+            get
+            {
+                lock(LoadGate)
+                {
+                    IntPtr v=GetProcAddress(module,"ChezhiLicenseDecisionABIVersion");
+                    IntPtr a=GetProcAddress(module,"ChezhiLicenseAuthorizeDecision");
+                    if(v==IntPtr.Zero&&a==IntPtr.Zero)return false;
+                    if(v==IntPtr.Zero||a==IntPtr.Zero||
+                        ((VersionFn)Marshal.GetDelegateForFunctionPointer(v,typeof(VersionFn)))()!=1)
+                        throw new InvalidOperationException("Unsupported signed decision SDK ABI.");
+                    return true;
+                }
+            }
+        }
+
+        internal enum DenialReason : byte
+        {
+            Unspecified=0, CardExpired=1, CardRevoked=2, DeviceMismatch=3, DeviceRecoveryRequired=4
+        }
+
+        // Explicit opt-in: never silently retry through the legacy endpoint.
+        // Negative metadata cannot be used as an authorization receipt.
+        internal LicenseStatus AuthorizeDecision(LicenseOperation operation,byte[] card,WindowsDeviceKey device,
+            out LicenseMetadata metadata,out DenialReason reason,out ulong denialRevision)
+        {
+            metadata=null;reason=DenialReason.Unspecified;denialRevision=0;
+            if(card==null||card.Length==0||card.Length>100||device==null||!SupportsSignedDecision)
+                return LicenseStatus.InvalidInput;
+            var output=new byte[41];var data=new byte[32];SignFn signer=device.SignCallback;
+            try
+            {
+                AuthorizeWithCAFn fn;
+                lock(LoadGate)fn=(AuthorizeWithCAFn)Resolve("ChezhiLicenseAuthorizeDecision",typeof(AuthorizeWithCAFn));
+                int status=fn(origin,(uint)origin.Length,scope,publicKey,card,(uint)card.Length,
+                    device.PublicPoint,signer,IntPtr.Zero,(uint)operation,output,(uint)output.Length,
+                    root,root==null?0:(uint)root.Length);
+                byte code=output[32];
+                ulong revision=0;
+                for(int i=33;i<41;i++)revision=(revision<<8)|output[i];
+                Buffer.BlockCopy(output,0,data,0,32);
+                if(status==(int)LicenseStatus.Ok)
+                {
+                    if(code!=0||revision!=0)return LicenseStatus.UntrustedResponse;
+                    try
+                    {
+                        var m=LicenseMetadata.Decode(data);
+                        if(!m.IsValid(DateTimeOffset.UtcNow.ToUnixTimeSeconds()))return LicenseStatus.UntrustedResponse;
+                        metadata=m;return LicenseStatus.Ok;
+                    }
+                    catch(ArgumentException){return LicenseStatus.UntrustedResponse;}
+                }
+                if(status==(int)LicenseStatus.Denied)
+                {
+                    if(!Array.TrueForAll(data,b=>b==0)||code>4||
+                        (code==0)!=(revision==0)||revision>(ulong)Int64.MaxValue)
+                        return LicenseStatus.UntrustedResponse;
+                    reason=(DenialReason)code;denialRevision=revision;
+                    return LicenseStatus.Denied;
+                }
+                if(!Array.TrueForAll(output,b=>b==0))return LicenseStatus.UntrustedResponse;
+                return status>=1&&status<=7?(LicenseStatus)status:LicenseStatus.InternalFailure;
+            }
+            finally
+            {
+                GC.KeepAlive(signer);GC.KeepAlive(device);
+                Array.Clear(output,0,output.Length);Array.Clear(data,0,data.Length);
+            }
+        }
+
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int LeaseAuthorizeFn(
             [In] byte[] origin,uint originLen,[In] byte[] deployment,[In] byte[] trusted,
