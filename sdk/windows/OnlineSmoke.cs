@@ -83,6 +83,24 @@ internal static class OnlineSmoke
                     Check(systemRoots.AuthorizeWithLease(LicenseOperation.Validate,card,key,request,out meta,out grant)==LicenseStatus.UntrustedResponse&&
                         meta==null&&grant==null,"lease accepted invalid TLS");
                     Console.WriteLine("PASS native automatic lease dual signatures and fail-closed output");
+                    Console.WriteLine("STEP signed decision ABI");
+                    NativeLicenseClient.DenialReason reason;
+                    ulong denialRevision;
+                    Check(client.SupportsSignedDecision,"decision capability");
+                    Check(client.AuthorizeDecision(LicenseOperation.Validate,card,key,out meta,out reason,out denialRevision)==LicenseStatus.Ok&&
+                        meta!=null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"positive decision");
+                    byte[] expired=Encoding.ASCII.GetBytes("DECISION-EXPIRED-FIXTURE");
+                    Check(client.AuthorizeDecision(LicenseOperation.Validate,expired,key,out meta,out reason,out denialRevision)==LicenseStatus.Denied&&
+                        meta==null&&reason==NativeLicenseClient.DenialReason.CardExpired&&denialRevision==7,"verified expiry");
+                    byte[] forged=Encoding.ASCII.GetBytes("DECISION-TAMPER-FIXTURE");
+                    Check(client.AuthorizeDecision(LicenseOperation.Validate,forged,key,out meta,out reason,out denialRevision)==LicenseStatus.UntrustedResponse&&
+                        meta==null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"forged denial");
+                    byte[] unknown=Encoding.ASCII.GetBytes("DENIED-FIXTURE");
+                    Check(client.AuthorizeDecision(LicenseOperation.Validate,unknown,key,out meta,out reason,out denialRevision)==LicenseStatus.Denied&&
+                        meta==null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"generic denial");
+                    Check(systemRoots.AuthorizeDecision(LicenseOperation.Validate,expired,key,out meta,out reason,out denialRevision)==LicenseStatus.UntrustedResponse&&
+                        meta==null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"untrusted TLS decision");
+                    Console.WriteLine("PASS signed decision positive, precise expiry, generic denial, tampered signature and TLS");
                     Console.WriteLine("STEP reject invalid signing trust, denial and wrong nonce");
                     byte[] wrong=(byte[])pub.Clone();wrong[0]^=1;
                     NativeLicenseClient bad=new NativeLicenseClient(args[1],hash,cfg[0],scope,wrong,ca);
