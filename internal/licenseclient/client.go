@@ -180,6 +180,59 @@ func signDevice(key crypto.Signer, transcript []byte) ([]byte,error) {
 // The caller must deny protected operations after a failed refresh. No
 // offline cache or clock rollback resistance is provided here.
 func (c *Client) Authorize(ctx context.Context,op proof.Operation,card string,key crypto.Signer) (proof.Credential,error) {
+	return c.authorize(ctx,op,card,key,nil,nil,false)
+}
+
+// AuthorizeWithLease accepts a device-signed request whose pending nonce
+// must already be durably checkpointed by the caller before dispatch.
+// Both outputs are returned only after independent verification. It does
+// not cache authorization or automatically retry or downgrade.
+func (c *Client) AuthorizeWithLease(ctx context.Context,op proof.Operation,card string,key crypto.Signer,request []byte) (proof.Credential,[]byte,error) {
+	if len(request)!=234 { return proof.Credential{},nil,ErrInput }
+	var grant []byte
+	claims,err:=c.authorize(ctx,op,card,key,append([]byte(nil),request...),&grant,false)
+	if err!=nil { return proof.Credential{},nil,err }
+	return claims,grant,nil
+}
+
+// VerifiedDenial is returned only by the dedicated decision exchange after
+// signature, current challenge and time verification. It is not a credential.
+type VerifiedDenial struct {Reason proof.DenialReason; Revision uint64}
+func (e *VerifiedDenial) Error() string {return "verified negative license decision"}
+
+// AuthorizeDecision has no automatic fallback to legacy or lease endpoints.
+func (c *Client) AuthorizeDecision(ctx context.Context,op proof.Operation,card string,key crypto.Signer)(proof.Credential,error){
+	return c.authorize(ctx,op,card,key,nil,nil,true)
+}
+
+// AuthorizeWithLeaseDecision explicitly requests either dual verified positive
+// evidence or a verified negative decision. No fallback is performed.
+func (c *Client) AuthorizeWithLeaseDecision(ctx context.Context,op proof.Operation,card string,key crypto.Signer,request []byte)(proof.Credential,[]byte,error){
+	if len(request)!=234{return proof.Credential{},nil,ErrInput}
+	var grant []byte
+	claims,err:=c.authorize(ctx,op,card,key,append([]byte(nil),request...),&grant,true)
+	if err!=nil{return proof.Credential{},nil,err}
+	return claims,grant,nil
+}
+
+func verifyDecisionDenial(raw []byte,ch proof.Challenge,trusted ed25519.PublicKey,now time.Time)(*VerifiedDenial,error){
+	fields,e:=exactObject(raw,"valid","reason","challenge_hash","issued_at","expires_at","signature")
+	if e!=nil||!bytes.Equal(bytes.TrimSpace(fields["valid"]),[]byte("false")){return nil,ErrResponse}
+	var d proof.Denial
+	var hash,signature string
+	if json.Unmarshal(fields["reason"],&d.Reason)!=nil||
+		json.Unmarshal(fields["challenge_hash"],&hash)!=nil||
+		json.Unmarshal(fields["issued_at"],&d.IssuedAt)!=nil||
+		json.Unmarshal(fields["expires_at"],&d.ExpiresAt)!=nil||
+		json.Unmarshal(fields["signature"],&signature)!=nil{return nil,ErrResponse}
+	h,ok:=canonicalHex(hash,32);sig,ok2:=canonicalHex(signature,64)
+	if !ok||!ok2{return nil,ErrResponse}
+	copy(d.ChallengeHash[:],h)
+	if proof.VerifyDenial(d,ch,trusted,sig,now)!=nil{return nil,ErrResponse}
+	return &VerifiedDenial{Reason:d.Reason,Revision:ch.Epoch},nil
+}
+
+func (c *Client) authorize(ctx context.Context,op proof.Operation,card string,key crypto.Signer,request []byte,grantOut *[]byte,decision bool) (proof.Credential,error) {
 	empty:=proof.Credential{}
 	name:=opName(op)
 	if name=="" || len(card)==0 || len(card)>100 || key==nil { return empty,ErrInput }
@@ -195,6 +248,13 @@ func (c *Client) Authorize(ctx context.Context,op proof.Operation,card string,ke
 	copy(hash[:],hashBytes)
 	var id proof.LicenseID
 	copy(id[:],hashBytes[:12])
+	var pending proof.Digest
+	if grantOut!=nil {
+		q,qs,e:=proof.ParseOfflineRequest(request,c.scope)
+		if e!=nil || proof.VerifyOfflineRequest(q,c.scope,qs,time.Now())!=nil ||
+			sha256.Sum256(q.PublicKey[:])!=fp { return empty,ErrInput }
+		pending=q.Nonce
+	}
 	public:=hex.EncodeToString(point)
 	raw,e:=c.post(ctx,"challenge",map[string]string{"key":card,"public_key":public,"operation":name})
 	if e!=nil { return empty,e }
@@ -214,9 +274,30 @@ func (c *Client) Authorize(ctx context.Context,op proof.Operation,card string,ke
 	if e!=nil { return empty,e }
 	// Ensure the local signer actually holds the requested key.
 	if proof.VerifyChallenge(ch,c.scope,op,hash,point,sig,now)!=nil { return empty,ErrInput }
-	raw,e=c.post(ctx,name,map[string]string{"key":card,"public_key":public,"nonce":cr.Nonce,"signature":hex.EncodeToString(sig)})
+	body:=map[string]string{"key":card,"public_key":public,"nonce":cr.Nonce,"signature":hex.EncodeToString(sig)}
+	fields:=[]string{"valid","license_id","device","key_id","nonce","deployment","product","revision","issued_at","expires_at","license_expires_at","transcript","signature"}
+	if grantOut!=nil {
+		if pending==ch.Nonce { return empty,ErrResponse }
+		name="lease/"+name
+		body["offline_request"]=hex.EncodeToString(request)
+		fields=append(fields,"offline_grant")
+	}
+	if decision{name="decision/"+name}
+	raw,e=c.post(ctx,name,body)
 	if e!=nil { return empty,e }
-	if _,e=exactObject(raw,"valid","license_id","device","key_id","nonce","deployment","product","revision","issued_at","expires_at","license_expires_at","transcript","signature");e!=nil { return empty,e }
+	if decision {
+		// Only the exact negative field set can select the negative parser.
+		// Unknown/malformed negative payloads never become generic success.
+		var kind struct{Valid *bool `json:"valid"`}
+		if json.Unmarshal(raw,&kind)!=nil||kind.Valid==nil{return empty,ErrResponse}
+		if !*kind.Valid {
+			denial,e:=verifyDecisionDenial(raw,ch,c.trusted,time.Now())
+			if e!=nil{return empty,e}
+			return empty,denial
+		}
+	}
+	response,e:=exactObject(raw,fields...)
+	if e!=nil { return empty,e }
 	var rr credentialReply
 	keyID:=sha256.Sum256(c.trusted)
 	if json.Unmarshal(raw,&rr)!=nil || !rr.Valid || rr.License!=hex.EncodeToString(id[:]) ||
@@ -231,5 +312,16 @@ func (c *Client) Authorize(ctx context.Context,op proof.Operation,card string,ke
 		claims.ExpiresAt-claims.IssuedAt>int64(maxCredentialTTL/time.Second) { return empty,ErrResponse }
 	sig,ok=canonicalHex(rr.Signature,ed25519.SignatureSize)
 	if !ok || proof.VerifyCredential(claims,c.scope,id,fp,c.trusted,sig,time.Now())!=nil { return empty,ErrResponse }
+	if grantOut!=nil {
+		var encoded string
+		if json.Unmarshal(response["offline_grant"],&encoded)!=nil { return empty,ErrResponse }
+		wire,valid:=canonicalHex(encoded,271)
+		if !valid { return empty,ErrResponse }
+		lease,ls,e:=proof.ParseOfflineGrant(wire,c.scope)
+		if e!=nil || proof.VerifyOfflineGrant(lease,c.scope,id,fp,pending,claims.Revision,c.trusted,ls,time.Now())!=nil ||
+			lease.Revision!=claims.Revision || lease.IssuedAt!=claims.IssuedAt ||
+			lease.LicenseExpiresAt!=claims.LicenseExpiresAt { return empty,ErrResponse }
+		*grantOut=wire
+	}
 	return claims,nil
 }

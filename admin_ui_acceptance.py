@@ -1,0 +1,105 @@
+"""Pre-deployment UI matrix: isolated live local pages + production template fixtures.
+Fixture mode intercepts GET navigation only and is not production runtime acceptance.
+Screenshots never include real data, issued keys, passwords or login tokens.
+"""
+import json, os, signal, subprocess, sys, tempfile
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+binary, fixtures, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2]), Path(sys.argv[3])
+output.mkdir(parents=True, exist_ok=True)
+views = {
+    'overview':'概览','issue':'人工发卡','cards':'卡密管理','orders':'订单管理',
+    'devices':'设备管理','audit':'操作日志','plans':'套餐管理','members':'成员管理',
+    'backup':'数据备份','account':'账户与安全','settings':'客服设置',
+    'server':'服务器管理','client-releases':'客户端版本管理','lease-history':'授权租约记录',
+    'offline-activation':'离线授权签发','purchase':'选择适合你的授权期限。','activate':'澈知科技',
+}
+widths = (1440, 768, 390, 320)
+results = []
+with tempfile.TemporaryDirectory() as tmp:
+    env = {**os.environ, 'CHEZHI_MODE':'local', 'CHEZHI_STORAGE':'json', 'CHEZHI_LISTEN':'127.0.0.1:0'}
+    p = subprocess.Popen([str(binary), tmp], stdout=subprocess.PIPE, text=True, env=env)
+    try:
+        lines = [p.stdout.readline() for _ in range(5)]
+        url = lines[1].split('URL: ')[1].strip()
+        password = lines[3].split('Password: ')[1].strip()
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            page = browser.new_page()
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            def inspect(mode, name, heading, target, width):
+                page.set_viewport_size({'width':width,'height':900 if width>=768 else 844})
+                response = page.goto(target, wait_until='load', timeout=10000)
+                assert response.status == 200, (mode, name, response.status)
+                page.get_by_role('heading', name=heading, exact=True, level=1).wait_for()
+                layout = page.evaluate("""() => ({
+                    width: innerWidth, scroll: document.documentElement.scrollWidth,
+                    headings: document.querySelectorAll('h1').length,
+                    duplicates: [...document.querySelectorAll('[id]')].map(x=>x.id).filter((id,i,a)=>a.indexOf(id)!==i),
+                    brokenImages: [...document.images].filter(x=>!x.complete||x.naturalWidth===0).length
+                })""")
+                assert layout['scroll'] <= width + 1, (mode,name,width,layout)
+                assert layout['headings']==1 and not layout['duplicates'] and not layout['brokenImages'], (mode,name,width,layout)
+                if mode=='production-template':
+                    assert page.locator('.environment').count()==0
+                    assert '测试环境 · 请勿用于正式客户交易' not in page.locator('body').inner_text()
+                if width<=720 and page.locator('#admin-navigation').count():
+                    toggle=page.locator('#mobile-nav-toggle')
+                    assert toggle.is_visible() and toggle.get_attribute('aria-expanded')=='false'
+                    toggle.click()
+                    assert toggle.get_attribute('aria-expanded')=='true'
+                    assert page.locator('#admin-navigation .nav-link').last.is_visible()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+                    toggle.click()
+                    for cell in page.locator('.table-wrap td.empty').all():
+                        if cell.is_visible():
+                            rect=cell.bounding_box()
+                            assert rect['x']>=-1 and rect['x']+rect['width']<=width+1,(name,width,rect)
+                if name=='account':
+                    assert page.get_by_role('link',name='账户与安全',exact=True).is_visible()
+                assert not errors, errors
+                shot=None
+                if width in (1440,390):
+                    shot=f'{mode}-{name}-{width}.png'
+                    page.screenshot(path=str(output/shot),full_page=True,animations='disabled')
+                results.append({'mode':mode,'page':name,'width':width,'status':'PASS','screenshot':shot})
+                print('PASS UI', mode, name, width, flush=True)
+            try:
+                for width in widths:
+                    inspect('local','login','登录授权管理',url+'login',width)
+                page.locator('#password').fill(password)
+                page.get_by_role('button',name='登录',exact=True).click()
+                page.get_by_role('heading',name='概览',exact=True).wait_for()
+                for name,heading in views.items():
+                    if name in ('lease-history','offline-activation'):
+                        continue
+                    target=url+name if name in ('purchase','activate') else url+'?view='+name
+                    for width in widths:
+                        inspect('local',name,heading,target,width)
+                # Real HTML templates generated by Go tests, with the same actual
+                # JS asset and CSP as the app. This is not a production deployment.
+                def fixture_route(route):
+                    if route.request.method!='GET':
+                        route.abort()
+                        return
+                    name=route.request.url.split('ui-acceptance/')[-1]
+                    if name not in views:
+                        route.abort()
+                        return
+                    route.fulfill(status=200,content_type='text/html',
+                        body=(fixtures/(name+'.html')).read_text(),
+                        headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                page.route('**/ui-acceptance/*',fixture_route)
+                for name,heading in views.items():
+                    for width in widths:
+                        inspect('production-template',name,heading,url+'ui-acceptance/'+name,width)
+            finally:
+                (output/'matrix.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+                browser.close()
+    finally:
+        p.send_signal(signal.SIGINT)
+        p.wait(timeout=7)
+assert len(results)==(1+len(views)-2+len(views))*len(widths)
+print(f'PASS UI acceptance matrix {len(results)} checks')

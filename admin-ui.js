@@ -19,9 +19,25 @@ const all = document.getElementById('select-all');
 const items = Array.from(document.querySelectorAll('input[name="ids"][form="batch"]'));
 const count = document.getElementById('selected-count');
 if (all && count) {
- const sync = () => { const n = items.filter(x => x.checked).length; count.textContent = '已选 ' + n + ' 项'; all.checked = items.length > 0 && n === items.length; all.indeterminate = n > 0 && n < items.length; };
- all.addEventListener('change', () => { items.forEach(x => x.checked = all.checked); sync(); });
- items.forEach(x => x.addEventListener('change', sync)); sync();
+ const batch=document.getElementById('batch');
+ const clear=document.getElementById('clear-selection');
+ const buttons=Array.from(batch.querySelectorAll('button[name="action"]'));
+ const confirmation=batch.querySelector('[name="confirm_batch"]');
+ const sync = (selectionChanged=false) => {
+   const n=items.filter(x=>x.checked).length;
+   count.textContent='已选 '+n+' 项';
+   all.checked=items.length>0&&n===items.length;
+   all.indeterminate=n>0&&n<items.length;
+   all.disabled=items.length===0;
+   if(selectionChanged)confirmation.checked=false;
+   items.forEach(x=>{const row=x.closest('tr');if(row)row.dataset.selected=x.checked?'yes':'no';});
+   buttons.forEach(b=>{b.disabled=n===0;});
+   if(clear){clear.hidden=n===0;clear.disabled=n===0;}
+ };
+ all.addEventListener('change',()=>{items.forEach(x=>x.checked=all.checked);sync(true);});
+ items.forEach(x=>x.addEventListener('change',()=>sync(true)));
+ if(clear)clear.addEventListener('click',()=>{items.forEach(x=>x.checked=false);sync(true);all.focus();});
+ sync();
 }
 // Read-only trend display; exact figures remain available in the table.
 document.querySelectorAll('.trend-bar').forEach(el => { const n=Number(el.dataset.height); if(Number.isFinite(n)&&n>=0&&n<=100) el.style.height=n+'%'; });
@@ -83,4 +99,24 @@ if(preset && price){const suggest=()=>{if(preset.value!=='custom'){const p=prese
     drop.addEventListener('drop',e=>{e.preventDefault();delete drop.dataset.drag;file.value='';void importFile(e.dataTransfer.files);});
     request.addEventListener('input',()=>{file.value='';status.textContent='已手动编辑申请码，请核对后继续。';});
   }
+}
+
+// Mobile navigation is progressively enhanced: without JS, all links stay
+// visible. A real button exposes the expanded state to keyboard/AT users.
+{
+ const toggle=document.getElementById('mobile-nav-toggle');
+ const navigation=document.getElementById('admin-navigation');
+ if(toggle&&navigation){
+   const narrow=window.matchMedia('(max-width:720px)');
+   const setExpanded=(expanded)=>{
+     navigation.dataset.collapsed=expanded?'no':'yes';
+     toggle.setAttribute('aria-expanded',String(expanded));
+     toggle.textContent=expanded?'收起后台导航':'展开后台导航';
+   };
+   const adapt=()=>{toggle.hidden=!narrow.matches;setExpanded(!narrow.matches);};
+   toggle.addEventListener('click',()=>setExpanded(toggle.getAttribute('aria-expanded')!=='true'));
+   if(narrow.addEventListener)narrow.addEventListener('change',adapt);
+   else narrow.addListener(adapt);
+   adapt();
+ }
 }

@@ -12,16 +12,29 @@ with tempfile.TemporaryDirectory() as d:
             context=browser.new_context(viewport={'width':1440,'height':900})
             page=context.new_page(); errors=[]; page.on('pageerror',lambda e:errors.append(str(e)))
             r=page.goto(url+'login',timeout=10000); assert r.status==200
-            page.locator('#password').fill(pw);page.get_by_role('button',name='登录',exact=True).click();page.get_by_role('heading',name='概览',exact=True).wait_for();page.goto(url+'?view=issue')
+            page.locator('#password').fill(pw);page.get_by_role('button',name='登录',exact=True).click();page.get_by_role('heading',name='概览',exact=True).wait_for();assert page.locator('.environment').inner_text()=='测试环境';page.goto(url+'?view=issue')
             page.locator('#quantity').fill('2');page.locator('#amount').fill('9.90');assert page.locator('#amount-total').inner_text()=='¥19.80'
             page.locator('#sale_ref').fill('browser-test');page.locator('[name=confirmed]').check();page.get_by_role('button',name='生成卡密',exact=True).click();page.locator('#issue-result').wait_for();assert len(page.locator('#issue-result textarea').input_value().split())==2
             print('PASS browser issue form and amount preview')
-            page.goto(url+'?view=orders');assert page.get_by_text('browser-test',exact=True).count()==1;page.get_by_text('查看卡密',exact=True).click();page.get_by_role('button',name='吊销',exact=True).first.click();page.locator('#confirm-dialog').wait_for();page.locator('#confirm-cancel').click();assert page.get_by_text('未激活',exact=True).count()>=2
+            page.goto(url+'?view=orders');assert page.get_by_text('browser-test',exact=True).count()==1;page.get_by_text('查看卡密',exact=True).click();
+            assert page.locator('.status-shortcut').count()==6
+            assert page.locator('button[value=batch-revoke]').is_disabled()
+            page.locator('#select-all').check();assert page.locator('#selected-count').inner_text()=='已选 2 项'
+            assert page.locator('tr[data-selected=yes]').count()==2
+            page.locator('[name=confirm_batch]').check();page.locator('#clear-selection').click()
+            assert not page.locator('[name=confirm_batch]').is_checked() and page.locator('button[value=batch-revoke]').is_disabled()
+            page.locator('.status-shortcut').filter(has_text='未激活').click();assert page.locator('#q').input_value()=='browser-test'
+            assert page.locator('#status').input_value()=='未激活'
+            page.get_by_role('button',name='吊销',exact=True).first.click();page.locator('#confirm-dialog').wait_for();page.locator('#confirm-cancel').click();assert page.get_by_text('未激活',exact=True).count()>=2
             page.get_by_role('button',name='吊销',exact=True).first.click();page.locator('#confirm-ok').click();page.get_by_text('操作完成',exact=True).wait_for();assert page.locator('tbody .pill.已吊销').count()==1
             print('PASS browser cancellation and confirmed revocation')
             page.goto(url+'?view=overview');assert page.locator('.trend-day').count()==7;assert not errors, errors
             if len(sys.argv)>2: page.screenshot(path=sys.argv[2],full_page=True)
             page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth <= innerWidth');print('PASS overview mobile horizontal layout')
+            for view in ('cards','orders','devices'):
+                page.goto(url+'?view='+view);assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), view
+                assert page.locator('.list-summary').count()==1
+            print('PASS operational list navigation, selection reset and mobile layout')
             # Rendered Go template fixture, real embedded JS served by the local
             # application. No fixture signature is treated as a real grant.
             fixture=os.environ.get('CHEZHI_OFFLINE_BROWSER_FIXTURE')
@@ -41,6 +54,7 @@ with tempfile.TemporaryDirectory() as d:
                 page.route('**/?view=offline-activation',offline_route)
                 page.goto(url+'?view=offline-activation#card='+chosen)
                 expect(page.locator('#card')).to_have_value(chosen)
+                expect(page.locator('.steps [aria-current=step]')).to_contain_text('导入申请')
                 page.locator('#offline-file').set_input_files({'name':'device.czrequest','mimeType':'text/plain','buffer':payload.encode()})
                 expect(page.locator('#request')).to_have_value(payload)
                 page.locator('#offline-file').set_input_files({'name':'invalid.czrequest','mimeType':'text/plain','buffer':b'z'*468})

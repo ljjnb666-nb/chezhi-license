@@ -31,3 +31,6 @@ Use the existing R2 worker and the example Wrangler configuration. WorkersDev an
 ## Isolation checks
 
 The dedicated CI workflow tests PostgreSQL on an isolated fixture, Go race/vet, Android ARM64 server and gateways, collector privacy, alert transitions and desktop/mobile browser login/filter/stale rendering. CI fixture values are synthetic. They are never loaded into the real server data directory.
+## Operational UI refinement
+
+The owner-only read-only panel now distinguishes missing/stale/future snapshots, shows resource percentages only for valid current samples, and summarizes local services, public observations, certificates and backup/restore independently. A partial or missing probe cannot produce an all-normal summary. The certificate warning window is 14 days and the daily backup age advisory is 48 hours; neither modifies deployment policy. A historical restore marker is independent of current archive checks. No new routes, collector writes, service restart buttons or monitoring credentials are introduced. Actual phone telemetry and the manually imported independent public sample remain operational acceptance gates.

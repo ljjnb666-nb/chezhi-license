@@ -340,6 +340,19 @@ jobs:
           export CHEZHI_OFFLINE_BROWSER_FIXTURE="$RUNNER_TEMP/offline-preview.html"
           go test -run '^TestOfflineActivationPage$' -count=1 .
           timeout 180s .ci-venv/bin/python browser_e2e.py ./bin/chezhi-license-linux-amd64
+      - name: Full UI pre-deployment acceptance matrix
+        run: |
+          mkdir -p "$RUNNER_TEMP/ui-fixtures" "$RUNNER_TEMP/ui-evidence"
+          CHEZHI_UI_FIXTURE_DIR="$RUNNER_TEMP/ui-fixtures" go test -run '^TestAdminUIAcceptanceFixtures$' -count=1 .
+          timeout 300s .ci-venv/bin/python admin_ui_acceptance.py ./bin/chezhi-license-linux-amd64 "$RUNNER_TEMP/ui-fixtures" "$RUNNER_TEMP/ui-evidence"
+      - name: Upload synthetic UI screenshot evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: admin-ui-acceptance-${{ github.sha }}
+          path: ${{ runner.temp }}/ui-evidence
+          if-no-files-found: warn
+          retention-days: 14
 
   postgres:
     name: PostgreSQL persistence and HTTP

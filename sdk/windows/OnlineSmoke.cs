@@ -64,6 +64,66 @@ internal static class OnlineSmoke
                         coordinator.Dispose();
                         Check(!coordinator.CanStartProtectedOperation && coordinator.VerifyAsync(LicenseOperation.Validate)==null,"closed coordinator");
                     }
+                    Console.WriteLine("STEP native automatic lease");
+                    byte[] request,nonce,grant,id,cardHash;
+                    LicenseMetadata lease;
+                    Check(client.SupportsAutomaticLease,"lease capability");
+                    Check(client.CreateOfflineRequest(key,out request,out nonce)==LicenseStatus.Ok,"signed lease request");
+                    Check(client.AuthorizeWithLease(LicenseOperation.Renew,card,key,request,out meta,out grant)==LicenseStatus.Ok&&
+                        meta!=null&&grant!=null,"native lease exchange");
+                    using(SHA256 sha=SHA256.Create())cardHash=sha.ComputeHash(card);
+                    id=new byte[12];Buffer.BlockCopy(cardHash,0,id,0,id.Length);
+                    byte[] checkedId;
+                    Check(client.CheckOfflineGrantForRevalidation(grant,id,nonce,meta.Revision,key,cardHash,out checkedId,out lease)==LicenseStatus.Ok&&
+                        lease!=null&&lease.Revision==meta.Revision&&lease.IssuedAt==meta.IssuedAt&&
+                        lease.ExpiresAt-lease.IssuedAt==604800,"verified native lease metadata");
+                    byte[] altered=Encoding.ASCII.GetBytes("LEASE-TAMPER-FIXTURE");
+                    Check(client.AuthorizeWithLease(LicenseOperation.Validate,altered,key,request,out meta,out grant)==LicenseStatus.UntrustedResponse&&
+                        meta==null&&grant==null,"bad lease signature returned partial result");
+                    Check(systemRoots.AuthorizeWithLease(LicenseOperation.Validate,card,key,request,out meta,out grant)==LicenseStatus.UntrustedResponse&&
+                        meta==null&&grant==null,"lease accepted invalid TLS");
+                    Console.WriteLine("PASS native automatic lease dual signatures and fail-closed output");
+                    Console.WriteLine("STEP signed decision ABI");
+                    NativeLicenseClient.DenialReason reason;
+                    ulong denialRevision;
+                    Check(client.SupportsSignedDecision,"decision capability");
+                    Check(client.AuthorizeDecision(LicenseOperation.Validate,card,key,out meta,out reason,out denialRevision)==LicenseStatus.Ok&&
+                        meta!=null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"positive decision");
+                    byte[] expired=Encoding.ASCII.GetBytes("DECISION-EXPIRED-FIXTURE");
+                    Check(client.AuthorizeDecision(LicenseOperation.Validate,expired,key,out meta,out reason,out denialRevision)==LicenseStatus.Denied&&
+                        meta==null&&reason==NativeLicenseClient.DenialReason.CardExpired&&denialRevision==7,"verified expiry");
+                    byte[] forged=Encoding.ASCII.GetBytes("DECISION-TAMPER-FIXTURE");
+                    Check(client.AuthorizeDecision(LicenseOperation.Validate,forged,key,out meta,out reason,out denialRevision)==LicenseStatus.UntrustedResponse&&
+                        meta==null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"forged denial");
+                    byte[] unknown=Encoding.ASCII.GetBytes("DENIED-FIXTURE");
+                    Check(client.AuthorizeDecision(LicenseOperation.Validate,unknown,key,out meta,out reason,out denialRevision)==LicenseStatus.Denied&&
+                        meta==null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"generic denial");
+                    Check(systemRoots.AuthorizeDecision(LicenseOperation.Validate,expired,key,out meta,out reason,out denialRevision)==LicenseStatus.UntrustedResponse&&
+                        meta==null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"untrusted TLS decision");
+                    using(WindowsDeviceKey decisionKey=WindowsDeviceKey.Open(slot,DeviceKeyPolicy.Software,fingerprint))
+                    using(LicenseCoordinator decisionCoordinator=new LicenseCoordinator(client,decisionKey,expired,true))
+                    {
+                        Check(!Result(decisionCoordinator.VerifyAsync(LicenseOperation.Validate))&&
+                            decisionCoordinator.Phase==AuthorizationPhase.Denied&&
+                            decisionCoordinator.DenialReason==AuthorizationDenialReason.CardExpired&&
+                            decisionCoordinator.DenialRevision==7&&!decisionCoordinator.CanStartProtectedOperation,
+                            "verified denial lost at coordinator");
+                        decisionCoordinator.NetworkChanged(false);decisionCoordinator.NetworkChanged(true);
+                        Check(decisionCoordinator.DenialReason==AuthorizationDenialReason.CardExpired&&
+                            !decisionCoordinator.CanStartProtectedOperation,"network recovery erased signed denial");
+                    }
+                    Check(client.SupportsLeaseDecision,"signed lease capability");
+                    Check(client.CreateOfflineRequest(key,out request,out nonce)==LicenseStatus.Ok,"signed combined request");
+                    Check(client.AuthorizeWithLeaseDecision(LicenseOperation.Renew,card,key,request,out meta,out grant,out reason,out denialRevision)==LicenseStatus.Ok&&
+                        meta!=null&&grant!=null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"combined positive");
+                    Check(client.AuthorizeWithLeaseDecision(LicenseOperation.Renew,expired,key,request,out meta,out grant,out reason,out denialRevision)==LicenseStatus.Denied&&
+                        meta==null&&grant==null&&reason==NativeLicenseClient.DenialReason.CardExpired&&denialRevision==7,"combined precise expiry");
+                    Check(client.AuthorizeWithLeaseDecision(LicenseOperation.Renew,forged,key,request,out meta,out grant,out reason,out denialRevision)==LicenseStatus.UntrustedResponse&&
+                        meta==null&&grant==null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"combined forged denial");
+                    Check(client.AuthorizeWithLeaseDecision(LicenseOperation.Renew,unknown,key,request,out meta,out grant,out reason,out denialRevision)==LicenseStatus.Denied&&
+                        meta==null&&grant==null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"combined generic denial");
+                    Console.WriteLine("PASS signed lease decision ABI positive and negative separation");
+                    Console.WriteLine("PASS signed decision positive, precise expiry, generic denial, tampered signature and TLS");
                     Console.WriteLine("STEP reject invalid signing trust, denial and wrong nonce");
                     byte[] wrong=(byte[])pub.Clone();wrong[0]^=1;
                     NativeLicenseClient bad=new NativeLicenseClient(args[1],hash,cfg[0],scope,wrong,ca);

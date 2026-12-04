@@ -73,9 +73,20 @@ type View struct {
 	Credential           string
 	OwnerConfigured      bool
 	OfflineIssuance      bool
+	Production           bool
+	LeaseHistoryEnabled bool
+	LeaseHistory *leaseHistoryView
 	SnapshotUnavailable  bool
 	Ops                  *opsView
 	ClientReleases       []clientReleaseView
+}
+
+// Display mode is derived from trusted server configuration, never a
+// request parameter, hostname string, or browser header. Local and test
+// deployments retain an explicit non-production indicator.
+func productionUI(r *http.Request) bool {
+	settings,ok:=r.Context().Value(serverRequestKey{}).(serverRequest)
+	return ok && settings.config!=nil && settings.config.secure && settings.secure && !settings.config.demo
 }
 
 func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -130,6 +141,10 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		w.serveOps(rw, r, View{Section: "server", Principal: principal(r), Now: w.s.now().UTC()}, hasPrincipal)
 		return
 	}
+	if r.URL.Path == "/" && r.URL.Query().Get("view") == "lease-history" {
+		w.serveLeaseHistory(rw,r,hasPrincipal)
+		return
+	}
 	if r.URL.Path == "/" && r.URL.Query().Get("view") == "client-releases" {
 		w.serveClientReleases(rw, r, principal(r), hasPrincipal)
 		return
@@ -143,7 +158,7 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-	v := View{OwnerConfigured: principal(r).OwnerConfigured, CSRF: w.csrf, Now: w.s.now().UTC(), Section: adminSection(r.URL.Query()), Principal: principal(r)}
+	v := View{Production: productionUI(r), LeaseHistoryEnabled:w.leaseHistoryEnabled(r), OwnerConfigured: principal(r).OwnerConfigured, CSRF: w.csrf, Now: w.s.now().UTC(), Section: adminSection(r.URL.Query()), Principal: principal(r)}
 	if settings,ok:=r.Context().Value(serverRequestKey{}).(serverRequest);ok && v.Principal.Role=="owner" && settings.secure {
 		v.OfflineIssuance=offlineActivationAvailable(settings.config,w.s.pg)
 	}
@@ -279,7 +294,7 @@ func (w Web) activationCSRF() string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-type ActivationView struct{ QQ, CSRF, Message, Error, Expiry string }
+type ActivationView struct{ QQ, CSRF, Message, Error, Expiry string; Production bool }
 
 func (w Web) activate(rw http.ResponseWriter, r *http.Request) {
 	state, _, err := w.s.readView(r.Context(), false)
@@ -287,7 +302,7 @@ func (w Web) activate(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "service unavailable", 503)
 		return
 	}
-	v := ActivationView{QQ: state.QQ, CSRF: w.activationCSRF()}
+	v := ActivationView{QQ: state.QQ, CSRF: w.activationCSRF(), Production: productionUI(r)}
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(rw, r.Body, 8192)
 		if err := parseScalarForm(r); err != nil {

@@ -122,6 +122,9 @@ func allowedRoute(r *http.Request) bool {
 		if args.Get("view") == "client-releases" {
 			return r.URL.RawQuery == "view=client-releases"
 		}
+		if args.Get("view") == "lease-history" {
+			return r.Method == http.MethodGet && (r.URL.RawQuery == "view=lease-history" || r.URL.RawQuery == "view=lease-history&actor=admin" || r.URL.RawQuery == "view=lease-history&actor=automatic")
+		}
 		if args.Get("view") == "offline-activation" {
 			return r.URL.RawQuery == "view=offline-activation"
 		}

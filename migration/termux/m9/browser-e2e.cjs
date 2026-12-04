@@ -13,7 +13,8 @@ async function run() {
     await fs.mkdir(snapshotDir, { mode: 0o700 });
     const sample = new Date().toISOString();
     const snapshot = { schema: "chezhi.ops.v1", sampled_at: sample, model: "M9-LAB-SYNTHETIC",
-        local: { source: { status: "pass", http: 200 } },
+        cpuPercent: 30, memoryTotal: 400, memoryAvailable: 100, battery: 65,
+        local: { source: { status: "pass", http: 200 }, database: { status: "fail" } },
         events: [{ at: sample, service: "license", kind: "dns" },
                  { at: sample, service: "admin", kind: "network" }],
         unused: "M9_RAW_LOG_CANARY" };
@@ -47,6 +48,11 @@ async function run() {
         await page.getByRole("heading", { name: "服务器管理", exact: true }).waitFor();
         assert.match(await page.title(), /服务器管理/);
         assert.match(await page.locator("#ops-services").innerText(), /PostgreSQL/);
+        assert.equal(await page.locator(".ops-health-card").count(),4);
+        if (process.platform !== "win32") {
+            assert.match(await page.locator(".ops-health-card").first().innerText(),/存在异常/);
+            assert.equal(await page.locator("progress[aria-label=\"内存使用率\"]").getAttribute("value"),"75");
+        }
         assert.match(await page.locator("#ops-external").innerText(), /认证后的管理后台/);
         assert.doesNotMatch(await page.content(), /M9_RAW_LOG_CANARY/);
         const manifest = await page.request.get(url + "/server.webmanifest");
@@ -72,7 +78,10 @@ async function run() {
         assert.equal(post.status(), 405);
         await fs.writeFile(snapshotPath, JSON.stringify({ ...snapshot, sampled_at: "2020-01-01T00:00:00Z" }));
         await page.reload();
-        assert.match(await page.locator(".ops-sample").innerText(), /过期/);
+        assert.match(await page.locator(".ops-sample").innerText(), /过期|缺失/);
+        assert.equal(await page.locator(".ops-warning").count(),1);
+        assert.equal(await page.locator(".ops-resources progress").count(),0);
+        assert.equal(await page.locator(".ops-health-card .good").count(),0);
         assert.doesNotMatch(await page.content(), /M9-LAB-SYNTHETIC|M9_RAW_LOG_CANARY/);
         assert.deepEqual(errors, []);
         console.log("M9 browser: owner session, filters, manifest, read-only boundary, stale projection and responsive layout PASS");

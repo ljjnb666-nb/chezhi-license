@@ -23,7 +23,8 @@ func (w Web) purchase(rw http.ResponseWriter, r *http.Request) {
 	if err := purchasePage.Execute(rw, struct {
 		QQ    string
 		Plans []Plan
-	}{state.QQ, plans}); err != nil {
+		Production bool
+	}{state.QQ, plans, productionUI(r)}); err != nil {
 		return
 	}
 }

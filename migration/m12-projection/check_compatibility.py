@@ -190,11 +190,16 @@ def main():
             SELECT repeat('a',64),repeat('b',64),repeat('c',64),id,repeat('d',64),2,
                    1800000000,1800003600,repeat('e',64),'admin'
             FROM public.chezhi_cards ORDER BY position LIMIT 1""")
-        assert sql(SOURCE, "SELECT count(*) FROM chezhi_offline_activation.issuance") == "1"
+        sql(SOURCE, """INSERT INTO chezhi_offline_activation.issuance
+            (deployment,nonce,request_sha256,card_id,device,revision,issued_at,expires_at,grant_sha256,actor)
+            SELECT repeat('a',64),repeat('f',64),repeat('c',64),id,repeat('d',64),2,
+                   1800000000,1800604800,repeat('e',64),'automatic'
+            FROM public.chezhi_cards ORDER BY position LIMIT 1""")
+        assert sql(SOURCE, "SELECT count(*) FROM chezhi_offline_activation.issuance") == "2"
         before = business_rows(SOURCE)
         cmd(SOURCE, "postgres", "db-projection-install", SOURCE, RUNTIME)
         assert business_rows(SOURCE) == before
-        assert sql(SOURCE, "SELECT max(version) FROM public.chezhi_schema") == "10"
+        assert sql(SOURCE, "SELECT max(version) FROM public.chezhi_schema") == "11"
         verify(SOURCE)
         issue(SOURCE, scratch, password, "m12-after-projection", check_rollback=True)
         assert sql(SOURCE, "SELECT chezhi_perf_projection.matches_source()") == "t"
@@ -235,7 +240,7 @@ def main():
         assert sql(RESTORED, "SELECT chezhi_perf_projection.matches_source()") == "f"
         cmd(RESTORED, "postgres", "db-projection-rebuild", RESTORED, RUNTIME)
         cmd(RESTORED, RUNTIME, "db-check", "--projection")
-    print("M12_PROJECTION_V10_COMPATIBILITY_PASS offline_gate=pass legacy_issue=pass logical_restore=pass drift_isolated=pass trigger_rollback=pass")
+    print("M12_PROJECTION_V11_COMPATIBILITY_PASS offline_gate=pass legacy_issue=pass logical_restore=pass drift_isolated=pass trigger_rollback=pass")
 
 
 if __name__ == "__main__":

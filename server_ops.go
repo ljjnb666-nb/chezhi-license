@@ -64,7 +64,12 @@ type opsSnapshot struct {
 }
 type opsRow struct{ Name, Value, Detail, Tone string }
 type opsDisplayEvent struct{ Time, Service, Category, Advice string }
+type opsResource struct { Name, Value string; Percent int; Known bool }
+type opsSummary struct { Name, Value, Detail, Tone, Target string }
 type opsView struct {
+	Freshness, Age string
+	Summary []opsSummary
+	Resources []opsResource
 	Fresh                                                     bool
 	Sample, Hours, Category, History                          string
 	Device, Services, Network, Certificates, External, Backup []opsRow
@@ -174,6 +179,8 @@ func (w Web) serveOps(rw http.ResponseWriter, r *http.Request, v View, authentic
 	if home, err := os.UserHomeDir(); err == nil {
 		snapshot = readOpsSnapshot(filepath.Join(home, ".chezhi-m9", "snapshot.json"))
 	}
+	v.Production = productionUI(r)
+	v.LeaseHistoryEnabled = w.leaseHistoryEnabled(r)
 	v.Ops = opsPresentation(snapshot, v.Now, hours, kind)
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
@@ -212,8 +219,10 @@ func opsFlag(status string) (string, string) {
 		return "正常", "good"
 	case "fail", "down", "escalate":
 		return "异常", "bad"
-	case "disabled", "stopped":
-		return "已停止", "neutral"
+	case "disabled":
+		return "未启用", "neutral"
+	case "stopped":
+		return "已停止", "warn"
 	case "stale":
 		return "已过期", "warn"
 	case "waiting_for_network", "waiting_for_connector", "backoff", "local_dependency_failed", "probe_unavailable", "supervisor_unavailable", "maintenance_locked", "restart_requested", "restart_failed", "state_changed", "process_changed":
@@ -226,11 +235,62 @@ func opsStateRow(name, status, detail string) opsRow {
 	return opsRow{name, label, detail, tone}
 }
 
+// Resource percentages are display-only, with no invented fallback values.
+func opsResourcePercent(name string, n *int64) opsResource {
+	r:=opsResource{Name:name,Value:"未知"}
+	if n!=nil&&*n>=0&&*n<=100{r.Known=true;r.Percent=int(*n);r.Value=fmt.Sprintf("%d%%",*n)}
+	return r
+}
+
+func opsResourceUsed(name string, available,total *int64) opsResource {
+	if available==nil||total==nil||*total<=0||*total>1<<50||*available<0||*available>*total{return opsResourcePercent(name,nil)}
+	n:=100*(*total-*available)/ *total
+	return opsResourcePercent(name,&n)
+}
+
+// Group summaries describe observed checks, never overall system health.
+// A single failed check dominates; unknown and disabled are not success.
+func summarizeOps(name,target string,rows []opsRow) opsSummary {
+	var good,bad,warn,unknown int
+	for _,row:=range rows{switch row.Tone{case "good":good++;case "bad":bad++;case "warn":warn++;default:unknown++}}
+	out:=opsSummary{Name:name,Target:target,Tone:"neutral",Value:"待确认",
+		Detail:fmt.Sprintf("正常 %d · 异常 %d · 注意 %d · 未确认/未启用 %d",good,bad,warn,unknown)}
+	switch{case bad>0:out.Value="存在异常";out.Tone="bad"
+	case warn>0:out.Value="需要关注";out.Tone="warn"
+	case unknown>0||len(rows)==0:
+	default:out.Value="已采样检查正常";out.Tone="good"}
+	return out
+}
+
+func opsBackupAge(at,now time.Time) opsRow {
+	row:=opsRow{Name:"备份时效",Value:"未知",Detail:"每日备份；超过 48 小时提示检查",Tone:"neutral"}
+	if at.IsZero()||at.Year()<2000||at.After(now){return row}
+	if now.Sub(at)>48*time.Hour{row.Value="超过 48 小时";row.Tone="warn"}else{row.Value="48 小时以内";row.Tone="good"}
+	return row
+}
+
 func opsPresentation(s opsSnapshot, now time.Time, hours, kind string) *opsView {
 	v := &opsView{Fresh: !s.SampledAt.IsZero() && !s.SampledAt.After(now.Add(5*time.Second)) && now.Sub(s.SampledAt) <= 100*time.Second,
 		Sample: opsDate(s.SampledAt), Hours: hours, Category: kind, History: "未知"}
+	v.Freshness="快照缺失"
+	v.Age="未知"
+	switch{
+	case s.SampledAt.IsZero():
+	case s.SampledAt.After(now.Add(5*time.Second)):v.Freshness="采样时间异常"
+	case !v.Fresh:v.Freshness="快照已过期"
+	default:
+		v.Freshness="当前快照"
+		age:=now.Sub(s.SampledAt);if age<0{age=0}
+		v.Age=fmt.Sprintf("%d 秒前",int64(age/time.Second))
+	}
 	if !v.Fresh {
 		s = opsSnapshot{}
+	}
+	v.Resources=[]opsResource{
+		opsResourcePercent("CPU 使用率",s.CPUPercent),
+		opsResourceUsed("内存使用率",s.MemoryAvailable,s.MemoryTotal),
+		opsResourceUsed("存储使用率",s.DiskAvailable,s.DiskTotal),
+		opsResourcePercent("电池电量",s.Battery),
 	}
 	duration := func(n int64) string { return (time.Duration(n) * time.Second).String() }
 	pct := func(n int64) string { return fmt.Sprintf("%d%%", n) }
@@ -270,7 +330,14 @@ func opsPresentation(s opsSnapshot, now time.Time, hours, kind string) *opsView 
 		}
 		if service.key == "backup" {
 			status = s.Backup.Checksum
+			detail="归档摘要；不代表恢复成功"
+			age:=opsBackupAge(s.Backup.At,now)
+			if status=="pass"&&(age.Tone!="good"||s.Backup.Decode!="pass"){
+				if age.Tone=="warn"{status="stale"}else{status=""}
+			}
+			if s.Backup.Decode=="fail"{status="fail"}
 		}
+		if status==""{detail="暂无可确认的探测结果"}
 		if process := s.Processes[service.key]; process == "running" || process == "stopped" {
 			detail = strings.TrimSpace(detail + " · 进程 " + map[string]string{"running": "存在", "stopped": "未找到"}[process])
 		}
@@ -293,6 +360,15 @@ func opsPresentation(s opsSnapshot, now time.Time, hours, kind string) *opsView 
 		opsStateRow("归档解码", s.Backup.Decode, "pg_restore 解码"),
 		opsStateRow("恢复入库演练", s.Backup.Restore, opsDate(s.Backup.RestoreAt)),
 		{Name: "配置保留周期", Value: opsCount(s.Backup.Retention), Detail: "按最近完整日备份份数"},
+		opsBackupAge(s.Backup.At,now),
+	}
+	// Backup summary requires archive age, checksum, decode AND independent
+	// restore evidence; a checksum cannot prove an actual database restore.
+	v.Summary=[]opsSummary{
+		summarizeOps("本地服务","ops-services",v.Services),
+		summarizeOps("公网探测","ops-external",v.External),
+		summarizeOps("证书有效期","ops-network",v.Certificates),
+		summarizeOps("备份与恢复","ops-backup",[]opsRow{v.Backup[1],v.Backup[2],v.Backup[3],v.Backup[5]}),
 	}
 	v.History = opsDate(s.HistorySince)
 	h, _ := strconv.Atoi(hours)
@@ -350,11 +426,10 @@ func opsExternalRow(name string, probe opsExternal, now time.Time) opsRow {
 
 func opsCert(label string, t, now time.Time) opsRow {
 	status := ""
-	if !t.IsZero() {
+	if !t.IsZero() && t.Year()>=2000 && t.Year()<=2200 {
 		status = "pass"
-		if !t.After(now) {
-			status = "stale"
-		}
+		if !t.After(now) {return opsRow{label,"已到期",opsDate(t),"bad"}}
+		if t.Sub(now)<=14*24*time.Hour{return opsRow{label,"即将到期",opsDate(t),"warn"}}
 	}
 	return opsStateRow(label, status, opsDate(t))
 }

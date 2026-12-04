@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"time"
 
 	"chezhi.local/licenseprototype/internal/proof"
@@ -14,6 +15,13 @@ var errSecureProtocolRequired = errors.New("secure license protocol required")
 var errLegacyBinding = errors.New("existing legacy device must be unbound by an administrator")
 var errSecureBinding = errors.New("secure device binding denied")
 var errSecureBackup = errors.New("secure licenses require a native PostgreSQL backup")
+
+// Only business denials detected before any binding write may be signed.
+// Wrap the historical generic error so old endpoints retain their contract.
+var errCardRevoked = fmt.Errorf("%w: revoked", errSecureBinding)
+var errCardExpired = fmt.Errorf("%w: expired", errSecureBinding)
+var errDeviceMismatch = fmt.Errorf("%w: device mismatch", errSecureBinding)
+var errBindingRecovery = fmt.Errorf("%w: activation or recovery required", errSecureBinding)
 
 // All callers modifying security metadata MUST first lock the corresponding
 // chezhi_cards row. Rows in the secure table are never deleted by the app.
@@ -65,9 +73,8 @@ func lockSecureCard(ctx context.Context, tx *sql.Tx, cardHash proof.Digest, publ
 		return Card{}, 0, errDatabase
 	}
 	now = now.UTC()
-	if c.Revoked || (c.Expires != nil && !now.Before(*c.Expires)) {
-		return Card{}, 0, errSecureBinding
-	}
+	if c.Revoked { return Card{}, 0, errCardRevoked }
+	if c.Expires != nil && !now.Before(*c.Expires) { return Card{}, 0, errCardExpired }
 
 	encoded := hex.EncodeToString(public)
 	device := hex.EncodeToString(fingerprint[:])
@@ -80,7 +87,7 @@ func lockSecureCard(ctx context.Context, tx *sql.Tx, cardHash proof.Digest, publ
 			return Card{}, 0, errLegacyBinding
 		}
 		if !activate {
-			return Card{}, 0, errSecureBinding
+			return Card{}, 0, errBindingRecovery
 		}
 		revision = 1
 		if err := dbExec(ctx, tx, "INSERT INTO chezhi_secure_bindings(card_id,public_key,revision) VALUES ($1,$2,$3)", c.ID, encoded, revision); err != nil {
@@ -91,14 +98,17 @@ func lockSecureCard(ctx context.Context, tx *sql.Tx, cardHash proof.Digest, publ
 	case revision <= 0:
 		return Card{}, 0, errDatabase
 	case stored != "":
-		if stored != encoded || c.Device != device || c.Activated == nil {
-			return Card{}, 0, errSecureBinding
+		// Distinguish foreign key possession from inconsistent local rows.
+		storedPoint,e:=hex.DecodeString(stored)
+		_,storedFingerprint,verifyErr:=proof.DevicePublicKey(storedPoint)
+		if e!=nil || verifyErr!=nil || c.Device!=hex.EncodeToString(storedFingerprint[:]) || c.Activated==nil {
+			return Card{},0,errDatabase
 		}
+		if stored != encoded || c.Device != device {return Card{},0,errDeviceMismatch}
 		return c, uint64(revision), nil
 	default:
-		if !activate || c.Device != "" {
-			return Card{}, 0, errSecureBinding
-		}
+		if c.Device!="" {return Card{},0,errDatabase}
+		if !activate {return Card{},0,errBindingRecovery}
 		if err := tx.QueryRowContext(ctx, "UPDATE chezhi_secure_bindings SET public_key=$2,revision=revision+1 WHERE card_id=$1 RETURNING revision", c.ID, encoded).Scan(&revision); err != nil {
 			return Card{}, 0, errDatabase
 		}

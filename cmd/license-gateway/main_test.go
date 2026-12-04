@@ -49,10 +49,13 @@ func TestExactRoutesAndHeaderIsolation(t *testing.T) {
 		} else if delta!=0 { t.Fatalf("denied request reached upstream: %s",path) }
 	}
 	host:="license.example.invalid"
-	for _,p:=range []string{"challenge","activate","validate","renew"} {
+	for _,p:=range []string{"challenge","activate","validate","renew","lease/activate","lease/validate","lease/renew","decision/activate","decision/validate","decision/renew","decision/lease/activate","decision/lease/validate","decision/lease/renew"} {
+		// Isolate route coverage from the independent gateway burst budget.
+		g,err=newGateway(host,up.URL,roots)
+		if err!=nil {t.Fatal(err)}
 		test("POST","/api/v2/licenses/"+p,host,"{}",map[string]string{"X-Forwarded-For":"198.51.100.1","CF-Connecting-IP":"198.51.100.2","X-Original-URL":"/"},true,200)
 	}
-	for _,p:=range []string{"/","/login","/backup","/export","/purchase","/activate","/readyz","/healthz","/metrics","/admin-ui.js","/api/v1/licenses/activate","/api/demo/activate","/api/v2/licenses/unknown","/api/v2/licenses/renew/","/api/v2/licenses/%72enew","/api/v2/licenses//renew","/api/v2/licenses/../licenses/renew","/api/v2/licenses/renew?x=1","/api/v2/licenses/renew?"} {
+	for _,p:=range []string{"/","/login","/backup","/export","/purchase","/activate","/readyz","/healthz","/metrics","/admin-ui.js","/api/v1/licenses/activate","/api/demo/activate","/api/v2/licenses/unknown","/api/v2/licenses/decision/lease/challenge","/api/v2/licenses/decision/lease/%72enew","/api/v2/licenses/decision/lease/renew?x=1","/api/v2/licenses/decision/challenge","/api/v2/licenses/decision/unknown","/api/v2/licenses/decision/renew/","/api/v2/licenses/decision/%72enew","/api/v2/licenses/decision/renew?x=1","/api/v2/licenses/lease/challenge","/api/v2/licenses/lease/unknown","/api/v2/licenses/lease/renew/","/api/v2/licenses/lease/%72enew","/api/v2/licenses/lease/renew?x=1","/api/v2/licenses/renew/","/api/v2/licenses/%72enew","/api/v2/licenses//renew","/api/v2/licenses/../licenses/renew","/api/v2/licenses/renew?x=1","/api/v2/licenses/renew?"} {
 		test("POST",p,host,"{}",nil,true,404)
 	}
 	path:="/api/v2/licenses/renew"

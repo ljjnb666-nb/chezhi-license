@@ -43,7 +43,10 @@ var postgresV9 string
 //go:embed migration/offline-activation/ledger.sql
 var postgresV10 string
 
-var postgresMigrations = []string{postgresV1, postgresV2, postgresV3, postgresV4, postgresV5, postgresV6, postgresV7, postgresV8, postgresV9, postgresV10}
+//go:embed migration/offline-activation/automatic-actor-candidate.sql
+var postgresV11 string
+
+var postgresMigrations = []string{postgresV1, postgresV2, postgresV3, postgresV4, postgresV5, postgresV6, postgresV7, postgresV8, postgresV9, postgresV10, postgresV11}
 
 var errCommitUnknown = errors.New("database commit result unknown")
 
@@ -155,10 +158,19 @@ func (p *postgresStore) migrate(ctx context.Context) error {
 			return err
 		}
 		for version < len(postgresMigrations) {
+			// V11 changes a security-sensitive constraint. Do not silently
+			// repair or adopt a drifted V10 ledger. Check the original catalog
+			// under the same deployment lock and migration transaction.
+			if version == 10 {
+				if err := verifyPostgresCatalogVersion(ctx, tx, 10, true); err != nil { return err }
+			}
 			if err := dbExec(ctx, tx, postgresMigrations[version]); err != nil {
 				return fmt.Errorf("PostgreSQL migration %d failed: %w", version+1, err)
 			}
 			version++
+			if version == 11 {
+				if err := verifyPostgresCatalogVersion(ctx, tx, 11, true); err != nil { return err }
+			}
 			if err := dbExec(ctx, tx, "INSERT INTO chezhi_schema(version) VALUES ($1)", version); err != nil {
 				return err
 			}
