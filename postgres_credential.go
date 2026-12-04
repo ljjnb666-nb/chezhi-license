@@ -23,6 +23,15 @@ type signedCredential struct {
 func (p *postgresStore) authorizeProof(ctx context.Context, nonce proof.Digest, scope proof.Scope,
 	op proof.Operation, cardHash proof.Digest, public, signature []byte,
 	private ed25519.PrivateKey, ttl time.Duration) (signedCredential, error) {
+	return p.authorizeProofTransaction(ctx, nonce, scope, op, cardHash, public, signature, private, ttl, nil)
+}
+
+// The optional extension runs before commit with the same authenticated
+// card lock and consumed challenge. It may not perform external side effects.
+func (p *postgresStore) authorizeProofTransaction(ctx context.Context, nonce proof.Digest, scope proof.Scope,
+	op proof.Operation, cardHash proof.Digest, public, signature []byte,
+	private ed25519.PrivateKey, ttl time.Duration,
+	extend func(context.Context, *sql.Tx, signedCredential) error) (signedCredential, error) {
 	if len(private) != ed25519.PrivateKeySize || ttl < time.Second ||
 		ttl > proof.CredentialTTL || ttl%time.Second != 0 {
 		return signedCredential{}, proof.ErrInvalid
@@ -69,6 +78,9 @@ func (p *postgresStore) authorizeProof(ctx context.Context, nonce proof.Digest, 
 				return err
 			}
 			provisional = signedCredential{Claims: claims, Signature: sig}
+			if extend != nil {
+				return extend(ctx, tx, provisional)
+			}
 			return nil
 		})
 	if err != nil {

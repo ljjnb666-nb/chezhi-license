@@ -53,3 +53,7 @@ any HTTP route. Its unit tests cover bounded expiry, perpetual cards,
 different device, scope, altered decision/request, expired request/decision
 and signer mismatch. Passing tests do not establish atomic issuance, replay
 protection, end-to-end renewal, or readiness to release.
+
+## Transaction candidate (isolated test only)
+
+The internal authorizeProofAndAutomaticLease entry now consumes the online challenge, binds/validates the card, checks the current signing policy, builds the bounded lease, and records both manual and automatic nonces in the SAME ledger and transaction. A ledger collision or failed insert rolls back the challenge and card mutation; a failed/uncertain commit returns neither output. The candidate SQL changes only the actor CHECK, preserves existing rows and the shared primary key, and is used by the isolated PostgreSQL test. It is NOT registered in postgresMigrations and MUST NOT be applied to production: catalog, schema version, runtime role verification, backup/restore, deployment and migration compatibility still need coordinated V11 integration. No HTTP call site or production enablement exists. This is intentionally a staged transaction, not end-to-end automatic activation.
