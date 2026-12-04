@@ -261,6 +261,66 @@ namespace Chezhi.Licensing
             }
         }
 
+        internal bool SupportsLeaseDecision
+        {
+            get
+            {
+                lock(LoadGate)
+                {
+                    IntPtr v=GetProcAddress(module,"ChezhiLicenseLeaseDecisionABIVersion");
+                    IntPtr a=GetProcAddress(module,"ChezhiLicenseAuthorizeWithLeaseDecision");
+                    if(v==IntPtr.Zero&&a==IntPtr.Zero)return false;
+                    if(v==IntPtr.Zero||a==IntPtr.Zero||
+                        ((VersionFn)Marshal.GetDelegateForFunctionPointer(v,typeof(VersionFn)))()!=1)
+                        throw new InvalidOperationException("Unsupported signed lease decision SDK ABI.");
+                    return true;
+                }
+            }
+        }
+
+        internal LicenseStatus AuthorizeWithLeaseDecision(LicenseOperation operation,byte[] card,WindowsDeviceKey device,
+            byte[] request,out LicenseMetadata metadata,out byte[] grant,out DenialReason reason,out ulong denialRevision)
+        {
+            metadata=null;grant=null;reason=DenialReason.Unspecified;denialRevision=0;
+            if(card==null||card.Length==0||card.Length>100||device==null||
+                request==null||request.Length!=234||!SupportsLeaseDecision)return LicenseStatus.InvalidInput;
+            var output=new byte[312];var data=new byte[32];SignFn signer=device.SignCallback;
+            try
+            {
+                LeaseAuthorizeFn fn;
+                lock(LoadGate)fn=(LeaseAuthorizeFn)Resolve("ChezhiLicenseAuthorizeWithLeaseDecision",typeof(LeaseAuthorizeFn));
+                int status=fn(origin,(uint)origin.Length,scope,publicKey,card,(uint)card.Length,
+                    device.PublicPoint,signer,IntPtr.Zero,(uint)operation,request,(uint)request.Length,
+                    output,(uint)output.Length,root,root==null?0:(uint)root.Length);
+                byte code=output[303];ulong revision=0;
+                for(int i=304;i<312;i++)revision=(revision<<8)|output[i];
+                if(status==(int)LicenseStatus.Denied)
+                {
+                    for(int i=0;i<303;i++)if(output[i]!=0)return LicenseStatus.UntrustedResponse;
+                    if(code>4||(code==0)!=(revision==0)||revision>(ulong)Int64.MaxValue)
+                        return LicenseStatus.UntrustedResponse;
+                    reason=(DenialReason)code;denialRevision=revision;return LicenseStatus.Denied;
+                }
+                if(status!=0)return OfflineFailure(status,output);
+                if(code!=0||revision!=0)return LicenseStatus.UntrustedResponse;
+                Buffer.BlockCopy(output,0,data,0,data.Length);
+                try
+                {
+                    var m=LicenseMetadata.Decode(data);
+                    if(!m.IsValid(DateTimeOffset.UtcNow.ToUnixTimeSeconds()))return LicenseStatus.UntrustedResponse;
+                    var wire=new byte[271];Buffer.BlockCopy(output,32,wire,0,wire.Length);
+                    if(Array.TrueForAll(wire,b=>b==0))return LicenseStatus.UntrustedResponse;
+                    metadata=m;grant=wire;return LicenseStatus.Ok;
+                }
+                catch(ArgumentException){return LicenseStatus.UntrustedResponse;}
+            }
+            finally
+            {
+                GC.KeepAlive(signer);GC.KeepAlive(device);
+                Array.Clear(output,0,output.Length);Array.Clear(data,0,data.Length);
+            }
+        }
+
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate int OfflineRequestFn([In] byte[] deployment,[In] byte[] device,
             SignFn signer,IntPtr context,[In,Out] byte[] output,uint outputLen);

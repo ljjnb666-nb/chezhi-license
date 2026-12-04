@@ -112,6 +112,17 @@ internal static class OnlineSmoke
                         Check(decisionCoordinator.DenialReason==AuthorizationDenialReason.CardExpired&&
                             !decisionCoordinator.CanStartProtectedOperation,"network recovery erased signed denial");
                     }
+                    Check(client.SupportsLeaseDecision,"signed lease capability");
+                    Check(client.CreateOfflineRequest(key,out request,out nonce)==LicenseStatus.Ok,"signed combined request");
+                    Check(client.AuthorizeWithLeaseDecision(LicenseOperation.Renew,card,key,request,out meta,out grant,out reason,out denialRevision)==LicenseStatus.Ok&&
+                        meta!=null&&grant!=null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"combined positive");
+                    Check(client.AuthorizeWithLeaseDecision(LicenseOperation.Renew,expired,key,request,out meta,out grant,out reason,out denialRevision)==LicenseStatus.Denied&&
+                        meta==null&&grant==null&&reason==NativeLicenseClient.DenialReason.CardExpired&&denialRevision==7,"combined precise expiry");
+                    Check(client.AuthorizeWithLeaseDecision(LicenseOperation.Renew,forged,key,request,out meta,out grant,out reason,out denialRevision)==LicenseStatus.UntrustedResponse&&
+                        meta==null&&grant==null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"combined forged denial");
+                    Check(client.AuthorizeWithLeaseDecision(LicenseOperation.Renew,unknown,key,request,out meta,out grant,out reason,out denialRevision)==LicenseStatus.Denied&&
+                        meta==null&&grant==null&&reason==NativeLicenseClient.DenialReason.Unspecified&&denialRevision==0,"combined generic denial");
+                    Console.WriteLine("PASS signed lease decision ABI positive and negative separation");
                     Console.WriteLine("PASS signed decision positive, precise expiry, generic denial, tampered signature and TLS");
                     Console.WriteLine("STEP reject invalid signing trust, denial and wrong nonce");
                     byte[] wrong=(byte[])pub.Clone();wrong[0]^=1;

@@ -166,8 +166,16 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter,r *http.Request){
 		if r.URL.Path==prefix+name {operation=v}
 		if r.URL.Path==prefix+"lease/"+name {operation=v;lease=true}
 		if r.URL.Path==prefix+"decision/"+name {operation=v;decision=true}
+		if r.URL.Path==prefix+"decision/lease/"+name {operation=v;decision=true;lease=true}
 	}
 	if !ok||e!=nil||proof.VerifyChallenge(ch,f.scope,operation,hash,b,sig,now)!=nil{reply(w,403,nil);return}
+	if lease && decision {
+		raw,e:=hex.DecodeString(q.OfflineRequest)
+		if e!=nil {reply(w,400,nil);return}
+		request,rs,e:=proof.ParseOfflineRequest(raw,f.scope)
+		if e!=nil || proof.VerifyOfflineRequest(request,f.scope,rs,now)!=nil ||
+			sha256.Sum256(request.PublicKey[:])!=device || request.Nonce==ch.Nonce {reply(w,400,nil);return}
+	}
 	if operation==proof.Activate&&f.bound==(proof.Digest{}){f.bound=device}
 	mode,_:=os.ReadFile(filepath.Join(f.dir,"offline-mode"))
 	if decision && (f.bound!=device || string(mode)=="expired" || q.Key=="DECISION-EXPIRED-FIXTURE" || q.Key=="DECISION-TAMPER-FIXTURE") {
