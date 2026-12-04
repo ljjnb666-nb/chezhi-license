@@ -100,3 +100,23 @@ if(preset && price){const suggest=()=>{if(preset.value!=='custom'){const p=prese
     request.addEventListener('input',()=>{file.value='';status.textContent='已手动编辑申请码，请核对后继续。';});
   }
 }
+
+// Mobile navigation is progressively enhanced: without JS, all links stay
+// visible. A real button exposes the expanded state to keyboard/AT users.
+{
+ const toggle=document.getElementById('mobile-nav-toggle');
+ const navigation=document.getElementById('admin-navigation');
+ if(toggle&&navigation){
+   const narrow=window.matchMedia('(max-width:720px)');
+   const setExpanded=(expanded)=>{
+     navigation.dataset.collapsed=expanded?'no':'yes';
+     toggle.setAttribute('aria-expanded',String(expanded));
+     toggle.textContent=expanded?'收起后台导航':'展开后台导航';
+   };
+   const adapt=()=>{toggle.hidden=!narrow.matches;setExpanded(!narrow.matches);};
+   toggle.addEventListener('click',()=>setExpanded(toggle.getAttribute('aria-expanded')!=='true'));
+   if(narrow.addEventListener)narrow.addEventListener('change',adapt);
+   else narrow.addListener(adapt);
+   adapt();
+ }
+}

@@ -45,6 +45,18 @@ with tempfile.TemporaryDirectory() as tmp:
                 if mode=='production-template':
                     assert page.locator('.environment').count()==0
                     assert '测试环境 · 请勿用于正式客户交易' not in page.locator('body').inner_text()
+                if width<=720 and page.locator('#admin-navigation').count():
+                    toggle=page.locator('#mobile-nav-toggle')
+                    assert toggle.is_visible() and toggle.get_attribute('aria-expanded')=='false'
+                    toggle.click()
+                    assert toggle.get_attribute('aria-expanded')=='true'
+                    assert page.locator('#admin-navigation .nav-link').last.is_visible()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+                    toggle.click()
+                    for cell in page.locator('.table-wrap td.empty').all():
+                        if cell.is_visible():
+                            rect=cell.bounding_box()
+                            assert rect['x']>=-1 and rect['x']+rect['width']<=width+1,(name,width,rect)
                 if name=='account':
                     assert page.get_by_role('link',name='账户与安全',exact=True).is_visible()
                 assert not errors, errors
