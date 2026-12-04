@@ -263,3 +263,7 @@ and nonce replay. These are candidate checks, not evidence of live
 production operation. Keep the production setting unset on the phone
 until a reviewed merged artifact, migration/recovery rehearsal, ingress
 isolation and explicit maintenance approval are available.
+
+### Operator file selection
+
+The owner can find a card by prefix or order number in card management and select its offline issuance shortcut. The fragment is only a browser hint; the existing preview independently verifies the card, request signature, scope, expiry and device. The browser reads one exported .czrequest (V1: 468 lowercase hex characters), fills the existing scalar request field and sends the same form only on explicit preview. Manual paste remains available without JavaScript. No multipart upload, extra public route, request persistence, or change to the issuance transaction. An accepted file format is not a verified device signature.

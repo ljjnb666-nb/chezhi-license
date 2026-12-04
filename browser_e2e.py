@@ -22,6 +22,41 @@ with tempfile.TemporaryDirectory() as d:
             page.goto(url+'?view=overview');assert page.locator('.trend-day').count()==7;assert not errors, errors
             if len(sys.argv)>2: page.screenshot(path=sys.argv[2],full_page=True)
             page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth <= innerWidth');print('PASS overview mobile horizontal layout')
+            # Rendered Go template fixture, real embedded JS served by the local
+            # application. No fixture signature is treated as a real grant.
+            fixture=os.environ.get('CHEZHI_OFFLINE_BROWSER_FIXTURE')
+            if fixture:
+                from playwright.sync_api import expect
+                from urllib.parse import parse_qs
+                payload='a'*468
+                chosen='b'*24
+                submitted=[]
+                def offline_route(route):
+                    if route.request.method=='POST':
+                        submitted.append(parse_qs(route.request.post_data or ''))
+                        route.fulfill(status=200,content_type='text/plain',body='fixture preview')
+                    else:
+                        route.fulfill(status=200,content_type='text/html',body=Path(fixture).read_text(),
+                                      headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                page.route('**/?view=offline-activation',offline_route)
+                page.goto(url+'?view=offline-activation#card='+chosen)
+                expect(page.locator('#card')).to_have_value(chosen)
+                page.locator('#offline-file').set_input_files({'name':'device.czrequest','mimeType':'text/plain','buffer':payload.encode()})
+                expect(page.locator('#request')).to_have_value(payload)
+                page.locator('#offline-file').set_input_files({'name':'invalid.czrequest','mimeType':'text/plain','buffer':b'z'*468})
+                expect(page.locator('#offline-file-status')).to_contain_text('无法读取')
+                expect(page.locator('#request')).to_have_value('')
+                page.locator('#offline-file').set_input_files({'name':'oversize.czrequest','mimeType':'text/plain','buffer':b'a'*1025})
+                expect(page.locator('#offline-file-status')).to_contain_text('无法读取')
+                expect(page.locator('#request')).to_have_value('')
+                page.locator('#offline-file').set_input_files({'name':'device.czrequest','mimeType':'text/plain','buffer':payload.encode()})
+                expect(page.locator('#request')).to_have_value(payload)
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                page.locator('#offline-preview-submit').click()
+                assert len(submitted)==1 and submitted[0]['card_id']==[chosen] and submitted[0]['request']==[payload]
+                assert set(submitted[0])=={'csrf','action','card_id','request'}
+                assert not errors, errors
+                print('PASS offline file import, card hint, invalid file rejection and scalar form')
             browser.close()
     finally:
         p.send_signal(signal.SIGINT);p.wait(timeout=7)
