@@ -40,7 +40,8 @@ namespace Chezhi.Licensing
         // admissible. It may retain the initial verified metadata only
         // following a recorded transient failure (never a denial/trust error).
         internal delegate LicenseStatus VerifiedOnlineFollowup(NativeLicenseClient sdk,WindowsDeviceKey key,
-            byte[] cardBytes,LicenseMetadata verified,out LicenseMetadata result);
+            byte[] cardBytes,LicenseMetadata verified,out LicenseMetadata result,
+            out NativeLicenseClient.DenialReason reason,out ulong denialRevision);
 
         internal Task<bool> VerifyAsync(LicenseOperation operation,ulong minimumRevision=0,
             VerifiedOnlineFollowup followup=null)
@@ -65,7 +66,9 @@ namespace Chezhi.Licensing
                             if(status==LicenseStatus.Ok&&followup!=null&&state.CanFollowUp(ticket,result))
                             {
                                 LicenseMetadata initial=result;
-                                status=followup(client,device,card,initial,out result);
+                                status=followup(client,device,card,initial,out result,out reason,out negativeRevision);
+                                if(status==LicenseStatus.Denied&&negativeRevision!=0&&negativeRevision<initial.Revision)
+                                {status=LicenseStatus.UntrustedResponse;result=null;reason=NativeLicenseClient.DenialReason.Unspecified;negativeRevision=0;}
                                 if(status==LicenseStatus.Ok&&(result==null||result.Revision<initial.Revision))
                                 {status=LicenseStatus.UntrustedResponse;result=null;}
                             }
