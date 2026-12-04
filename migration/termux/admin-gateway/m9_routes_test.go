@@ -97,3 +97,17 @@ func TestOfflineIssuanceRouteRequiresExactQueryAndAccess(t *testing.T) {
 	}
 	if calls!=2{t.Fatalf("proxied %d requests",calls)}
 }
+
+func TestLeaseHistoryReadOnlyRoute(t *testing.T) {
+	for _,c:=range []struct{method,path string;want bool}{
+		{"GET","/?view=lease-history",true},
+		{"GET","/?view=lease-history&actor=admin",true},
+		{"GET","/?view=lease-history&actor=automatic",true},
+		{"POST","/?view=lease-history",false},
+		{"GET","/?view=lease-history&actor=admin&actor=automatic",false},
+		{"GET","/?view=lease-history&actor=unknown",false},
+		{"GET","/?view=lease-history&other=x",false},
+	} {
+		if got:=allowedRoute(httptest.NewRequest(c.method,c.path,nil));got!=c.want {t.Errorf("%s %s: %v",c.method,c.path,got)}
+	}
+}

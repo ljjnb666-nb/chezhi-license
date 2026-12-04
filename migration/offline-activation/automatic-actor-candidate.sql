@@ -10,3 +10,7 @@ ALTER TABLE chezhi_offline_activation.issuance
 -- Bounded indexed budget check under the existing card row lock.
 CREATE INDEX issuance_automatic_budget_idx ON chezhi_offline_activation.issuance
     (deployment, card_id, device, revision, issued_at) WHERE actor = 'automatic';
+
+-- Bound recent-history queries without scanning or sorting the whole ledger.
+CREATE INDEX issuance_recent_idx ON chezhi_offline_activation.issuance (deployment, issued_at DESC, nonce DESC);
+CREATE INDEX issuance_actor_recent_idx ON chezhi_offline_activation.issuance (deployment, actor, issued_at DESC, nonce DESC);

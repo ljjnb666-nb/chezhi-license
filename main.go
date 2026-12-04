@@ -74,6 +74,8 @@ type View struct {
 	OwnerConfigured      bool
 	OfflineIssuance      bool
 	Production           bool
+	LeaseHistoryEnabled bool
+	LeaseHistory *leaseHistoryView
 	SnapshotUnavailable  bool
 	Ops                  *opsView
 	ClientReleases       []clientReleaseView
@@ -139,6 +141,10 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		w.serveOps(rw, r, View{Section: "server", Principal: principal(r), Now: w.s.now().UTC()}, hasPrincipal)
 		return
 	}
+	if r.URL.Path == "/" && r.URL.Query().Get("view") == "lease-history" {
+		w.serveLeaseHistory(rw,r,hasPrincipal)
+		return
+	}
 	if r.URL.Path == "/" && r.URL.Query().Get("view") == "client-releases" {
 		w.serveClientReleases(rw, r, principal(r), hasPrincipal)
 		return
@@ -152,7 +158,7 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-	v := View{Production: productionUI(r), OwnerConfigured: principal(r).OwnerConfigured, CSRF: w.csrf, Now: w.s.now().UTC(), Section: adminSection(r.URL.Query()), Principal: principal(r)}
+	v := View{Production: productionUI(r), LeaseHistoryEnabled:w.leaseHistoryEnabled(r), OwnerConfigured: principal(r).OwnerConfigured, CSRF: w.csrf, Now: w.s.now().UTC(), Section: adminSection(r.URL.Query()), Principal: principal(r)}
 	if settings,ok:=r.Context().Value(serverRequestKey{}).(serverRequest);ok && v.Principal.Role=="owner" && settings.secure {
 		v.OfflineIssuance=offlineActivationAvailable(settings.config,w.s.pg)
 	}

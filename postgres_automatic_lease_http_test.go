@@ -109,4 +109,30 @@ func TestPostgresAutomaticLeaseHTTP(t *testing.T) {
 	count(4)
 	if _,err:=old.Authorize(ctx,proof.Validate,keys[0],device);err!=nil {t.Fatal("issuance limit blocked ordinary authorization",err)}
 	count(4)
+	scopeText:=hex.EncodeToString(policy.scope.Deployment[:])
+	history,err:=s.pg.readLeaseHistory(ctx,scopeText,"automatic")
+	if err!=nil||len(history.Rows)!=4||history.More {t.Fatal("automatic history",err)}
+	for _,row:=range history.Rows{
+		if row.Source!="自动签发"||row.Order!="automatic-http-fixture"||len(row.Device)!=12||row.Expires.Sub(row.Issued)>7*24*time.Hour {t.Fatal("history projection")}
+	}
+	manual,err:=s.pg.readLeaseHistory(ctx,scopeText,"admin")
+	if err!=nil||len(manual.Rows)!=0{t.Fatal("source filter",err)}
+	w:=Web{s:s,host:"example.invalid"}
+	for _,tc:=range []struct{method,path,role string;want int}{
+		{"GET","/?view=lease-history&actor=automatic","owner",200},
+		{"GET","/?view=lease-history","viewer",403},
+		{"POST","/?view=lease-history","owner",405},
+		{"GET","/?view=lease-history&actor=unknown","owner",400},
+	}{
+		req:=httptest.NewRequest(tc.method,"https://example.invalid"+tc.path,nil)
+		req=req.WithContext(context.WithValue(req.Context(),serverRequestKey{},serverRequest{config:&serverConfig{secure:true,demo:true,signer:signer},secure:true}))
+		req=withPrincipal(req,Principal{Name:"admin",Role:tc.role})
+		rec:=httptest.NewRecorder();w.ServeHTTP(rec,req)
+		if rec.Code!=tc.want{t.Fatal("history route",tc,rec.Code)}
+		if tc.want==200{
+			body:=rec.Body.String()
+			if !strings.Contains(body,"自动签发")||!strings.Contains(body,"automatic-http-fixture")||strings.Contains(body,keys[0])||strings.Contains(body,hex.EncodeToString(nonce[:])){t.Fatal("history exposure or rendering")}
+		}
+	}
+	count(4)
 }
