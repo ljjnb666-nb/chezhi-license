@@ -64,6 +64,8 @@ func (f *fixture) offlineMode() (int, error) {
 		return 0, err
 	}
 	switch string(mode) {
+	case "expired":
+		return 0,nil // signed decision only; legacy path unchanged
 	case "unavailable":
 		return http.StatusBadGateway, nil
 	case "denied":
@@ -167,7 +169,8 @@ func (f *fixture) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	}
 	if !ok||e!=nil||proof.VerifyChallenge(ch,f.scope,operation,hash,b,sig,now)!=nil{reply(w,403,nil);return}
 	if operation==proof.Activate&&f.bound==(proof.Digest{}){f.bound=device}
-	if decision && (f.bound!=device || q.Key=="DECISION-EXPIRED-FIXTURE" || q.Key=="DECISION-TAMPER-FIXTURE") {
+	mode,_:=os.ReadFile(filepath.Join(f.dir,"offline-mode"))
+	if decision && (f.bound!=device || string(mode)=="expired" || q.Key=="DECISION-EXPIRED-FIXTURE" || q.Key=="DECISION-TAMPER-FIXTURE") {
 		reason:=proof.CardExpired
 		if f.bound!=device {reason=proof.DeviceMismatch}
 		denial:=must(proof.NewDenial(ch,reason,now))
