@@ -1,0 +1,88 @@
+package main
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"chezhi.local/licenseprototype/internal/licenseclient"
+	"chezhi.local/licenseprototype/internal/proof"
+	"chezhi.local/licenseprototype/internal/sdk"
+)
+
+func TestPostgresAutomaticLeaseHTTP(t *testing.T) {
+	s,_:=postgresFixture(t)
+	pgInitialize(t,s)
+	ctx:=context.Background()
+	var name string
+	if err:=s.pg.db.QueryRow("SELECT current_database()").Scan(&name);err!=nil { t.Fatal(err) }
+	pub,priv,err:=ed25519.GenerateKey(rand.Reader)
+	if err!=nil { t.Fatal(err) }
+	if err:=s.pg.setSigningPolicy(ctx,name,"none",hex.EncodeToString(pub));err!=nil { t.Fatal(err) }
+	policy,err:=readSigningPolicy(ctx,s.pg.db)
+	if err!=nil||policy==nil { t.Fatal("policy",err) }
+	signer:=&serverSigner{policy:*policy,private:priv}
+	keys,err:=s.issue(30,1,100,"test","automatic-http-fixture")
+	if err!=nil||len(keys)!=1 { t.Fatal("card",err) }
+	device,err:=ecdsa.GenerateKey(elliptic.P256(),rand.Reader)
+	if err!=nil { t.Fatal(err) }
+	// Each server instance has immutable configuration.
+	start:=func(mode string)*httptest.Server {
+		config:=&serverConfig{secure:true,demo:true,signer:signer,automaticLease:mode,licenseRate:60,publicRate:240}
+		return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+			settings:=serverRequest{config:config,source:digestSecret("automatic-http"),id:"automatic-http",secure:r.TLS!=nil}
+			Web{s:s}.licenseV2(w,r.WithContext(context.WithValue(r.Context(),serverRequestKey{},settings)))
+		}))
+	}
+	off,on:=start(""),start("development")
+	defer off.Close();defer on.Close()
+	client:=func(server *httptest.Server)*licenseclient.Client {
+		t.Helper()
+		roots:=x509.NewCertPool();roots.AddCert(server.Certificate())
+		c,e:=licenseclient.New(server.URL,policy.scope,pub,roots)
+		if e!=nil { t.Fatal(e) }
+		return c
+	}
+	old,newClient:=client(off),client(on)
+	defer old.Close();defer newClient.Close()
+	request,nonce,err:=sdk.CreateOfflineRequest(policy.scope,device,time.Now().UTC())
+	if err!=nil { t.Fatal(err) }
+	claims,wire,err:=old.AuthorizeWithLease(ctx,proof.Activate,keys[0],device,request)
+	if err==nil||len(wire)!=0||claims.Revision!=0 { t.Fatal("disabled lease issued") }
+	count:=func(want int) {
+		t.Helper()
+		var n int
+		if e:=s.pg.db.QueryRow("SELECT count(*) FROM chezhi_offline_activation.issuance").Scan(&n);e!=nil||n!=want { t.Fatal("ledger",n,e) }
+	}
+	count(0)
+	claims,wire,err=newClient.AuthorizeWithLease(ctx,proof.Activate,keys[0],device,request)
+	if err!=nil||len(wire)!=271 { t.Fatal("lease exchange",err) }
+	grant,err:=sdk.CheckOfflineGrant(sdk.Config{Deployment:policy.scope.Deployment,TrustedKey:pub},wire,claims.License,nonce,claims.Revision,device,time.Now())
+	if err!=nil||grant.Revision!=claims.Revision { t.Fatal("lease verification",err) }
+	count(1)
+	if _,err:=old.Authorize(ctx,proof.Validate,keys[0],device);err!=nil { t.Fatal("legacy validation",err) }
+	if _,err:=newClient.Authorize(ctx,proof.Validate,keys[0],device);err!=nil { t.Fatal("enabled server changed legacy fields",err) }
+	count(1)
+	claims,wire,err=newClient.AuthorizeWithLease(ctx,proof.Renew,keys[0],device,request)
+	if err==nil||len(wire)!=0||claims.Revision!=0 { t.Fatal("replay issued") }
+	count(1)
+	for _,path:=range []string{"lease/renew?x=1","lease/unknown","lease/challenge"} {
+		res,e:=on.Client().Post(on.URL+"/api/v2/licenses/"+path,"application/json",strings.NewReader("{}"))
+		if e!=nil { t.Fatal(e) }
+		res.Body.Close()
+		if res.StatusCode!=404 { t.Fatal("unexpected route",path,res.StatusCode) }
+	}
+	fresh,_,err:=sdk.CreateOfflineRequest(policy.scope,device,time.Now())
+	if err!=nil { t.Fatal(err) }
+	if _,wire,err=newClient.AuthorizeWithLease(ctx,proof.Renew,keys[0],device,fresh);err!=nil||len(wire)!=271 { t.Fatal("renew",err) }
+	count(2)
+}

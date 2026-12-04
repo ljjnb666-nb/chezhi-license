@@ -180,6 +180,22 @@ func signDevice(key crypto.Signer, transcript []byte) ([]byte,error) {
 // The caller must deny protected operations after a failed refresh. No
 // offline cache or clock rollback resistance is provided here.
 func (c *Client) Authorize(ctx context.Context,op proof.Operation,card string,key crypto.Signer) (proof.Credential,error) {
+	return c.authorize(ctx,op,card,key,nil,nil)
+}
+
+// AuthorizeWithLease accepts a device-signed request whose pending nonce
+// must already be durably checkpointed by the caller before dispatch.
+// Both outputs are returned only after independent verification. It does
+// not cache authorization or automatically retry or downgrade.
+func (c *Client) AuthorizeWithLease(ctx context.Context,op proof.Operation,card string,key crypto.Signer,request []byte) (proof.Credential,[]byte,error) {
+	if len(request)!=234 { return proof.Credential{},nil,ErrInput }
+	var grant []byte
+	claims,err:=c.authorize(ctx,op,card,key,append([]byte(nil),request...),&grant)
+	if err!=nil { return proof.Credential{},nil,err }
+	return claims,grant,nil
+}
+
+func (c *Client) authorize(ctx context.Context,op proof.Operation,card string,key crypto.Signer,request []byte,grantOut *[]byte) (proof.Credential,error) {
 	empty:=proof.Credential{}
 	name:=opName(op)
 	if name=="" || len(card)==0 || len(card)>100 || key==nil { return empty,ErrInput }
@@ -195,6 +211,13 @@ func (c *Client) Authorize(ctx context.Context,op proof.Operation,card string,ke
 	copy(hash[:],hashBytes)
 	var id proof.LicenseID
 	copy(id[:],hashBytes[:12])
+	var pending proof.Digest
+	if grantOut!=nil {
+		q,qs,e:=proof.ParseOfflineRequest(request,c.scope)
+		if e!=nil || proof.VerifyOfflineRequest(q,c.scope,qs,time.Now())!=nil ||
+			sha256.Sum256(q.PublicKey[:])!=fp { return empty,ErrInput }
+		pending=q.Nonce
+	}
 	public:=hex.EncodeToString(point)
 	raw,e:=c.post(ctx,"challenge",map[string]string{"key":card,"public_key":public,"operation":name})
 	if e!=nil { return empty,e }
@@ -214,9 +237,18 @@ func (c *Client) Authorize(ctx context.Context,op proof.Operation,card string,ke
 	if e!=nil { return empty,e }
 	// Ensure the local signer actually holds the requested key.
 	if proof.VerifyChallenge(ch,c.scope,op,hash,point,sig,now)!=nil { return empty,ErrInput }
-	raw,e=c.post(ctx,name,map[string]string{"key":card,"public_key":public,"nonce":cr.Nonce,"signature":hex.EncodeToString(sig)})
+	body:=map[string]string{"key":card,"public_key":public,"nonce":cr.Nonce,"signature":hex.EncodeToString(sig)}
+	fields:=[]string{"valid","license_id","device","key_id","nonce","deployment","product","revision","issued_at","expires_at","license_expires_at","transcript","signature"}
+	if grantOut!=nil {
+		if pending==ch.Nonce { return empty,ErrResponse }
+		name="lease/"+name
+		body["offline_request"]=hex.EncodeToString(request)
+		fields=append(fields,"offline_grant")
+	}
+	raw,e=c.post(ctx,name,body)
 	if e!=nil { return empty,e }
-	if _,e=exactObject(raw,"valid","license_id","device","key_id","nonce","deployment","product","revision","issued_at","expires_at","license_expires_at","transcript","signature");e!=nil { return empty,e }
+	response,e:=exactObject(raw,fields...)
+	if e!=nil { return empty,e }
 	var rr credentialReply
 	keyID:=sha256.Sum256(c.trusted)
 	if json.Unmarshal(raw,&rr)!=nil || !rr.Valid || rr.License!=hex.EncodeToString(id[:]) ||
@@ -231,5 +263,16 @@ func (c *Client) Authorize(ctx context.Context,op proof.Operation,card string,ke
 		claims.ExpiresAt-claims.IssuedAt>int64(maxCredentialTTL/time.Second) { return empty,ErrResponse }
 	sig,ok=canonicalHex(rr.Signature,ed25519.SignatureSize)
 	if !ok || proof.VerifyCredential(claims,c.scope,id,fp,c.trusted,sig,time.Now())!=nil { return empty,ErrResponse }
+	if grantOut!=nil {
+		var encoded string
+		if json.Unmarshal(response["offline_grant"],&encoded)!=nil { return empty,ErrResponse }
+		wire,valid:=canonicalHex(encoded,271)
+		if !valid { return empty,ErrResponse }
+		lease,ls,e:=proof.ParseOfflineGrant(wire,c.scope)
+		if e!=nil || proof.VerifyOfflineGrant(lease,c.scope,id,fp,pending,claims.Revision,c.trusted,ls,time.Now())!=nil ||
+			lease.Revision!=claims.Revision || lease.IssuedAt!=claims.IssuedAt ||
+			lease.LicenseExpiresAt!=claims.LicenseExpiresAt { return empty,ErrResponse }
+		*grantOut=wire
+	}
 	return claims,nil
 }

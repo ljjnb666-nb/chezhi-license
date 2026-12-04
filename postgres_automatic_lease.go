@@ -16,8 +16,8 @@ type signedAuthorizationWithLease struct {
 	Offline []byte
 }
 
-// Candidate internal transaction. No public call site until migration,
-// explicit issuance policy, and the versioned SDK contract are reviewed.
+// Atomic transaction used only by the explicit automatic lease route.
+// The server transport separately enforces its opt-in and rate budget.
 // In V10 the actor constraint rejects the insert and the entire exchange
 // rolls back. It must never silently fall back to the administrator actor.
 func (p *postgresStore) authorizeProofAndAutomaticLease(ctx context.Context, nonce proof.Digest,
