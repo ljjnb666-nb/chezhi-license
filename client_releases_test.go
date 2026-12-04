@@ -118,3 +118,25 @@ func TestClientReleaseOutcomesRenderImportedCounts(t *testing.T) {
 		}
 	}
 }
+
+func TestClientReleasePageChineseAndUnconfiguredGuidance(t *testing.T) {
+    for _, tc := range []struct {
+        name string
+        rows []clientReleaseView
+        want []string
+    }{
+        {"unconfigured", []clientReleaseView{{Channel:"stable",State:"无有效签名清单"},{Channel:"internal",State:"无有效签名清单"}}, []string{"正式发布","内部测试","版本与签名状态","版本草稿暂不可用","保存版本草稿","没有分发回执不能视为已发布"}},
+        {"empty-configured", []clientReleaseView{{Channel:"stable",State:"无有效签名清单",Draft:&releaseDraft{}}}, []string{"尚未创建版本草稿","保存草稿","保存不会发布更新"}},
+        {"missing-root", nil, []string{"版本管理尚未配置"}},
+    } {
+        t.Run(tc.name,func(t *testing.T) {
+            var rendered strings.Builder
+            if err:=page.Execute(&rendered,View{Section:"client-releases",Principal:Principal{Role:"owner"},ClientReleases:tc.rows});err!=nil{t.Fatal(err)}
+            body:=rendered.String()
+            for _, want:=range tc.want {if !strings.Contains(body,want){t.Fatalf("missing Chinese guidance: %q",want)}}
+            for _, forbidden:=range []string{">stable</h2>",">internal</h2>"} {if strings.Contains(body,forbidden){t.Fatalf("raw channel label: %q",forbidden)}}
+            if tc.name=="unconfigured" && strings.Contains(body,"value=\"save\">保存草稿"){t.Fatal("unconfigured directory exposed save action")}
+            if tc.name=="empty-configured" && !strings.Contains(body,"name=\"channel\" value=\"stable\""){t.Fatal("wire channel changed")}
+        })
+    }
+}
