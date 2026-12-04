@@ -154,3 +154,30 @@ func AuthorizeWithLease(ctx context.Context,c Config,op proof.Operation,card str
 	if len(grant)!=LeaseGrantSize { return Result{},nil,UntrustedResponse }
 	return Result{claims.Revision,claims.IssuedAt,claims.ExpiresAt,claims.LicenseExpiresAt},grant,OK
 }
+
+
+// Decision carries either an online Result or verified negative metadata.
+// Generic HTTP denials never populate Reason or DenialRevision. Existing
+// ABI status values and Authorize/AuthorizeWithLease stay unchanged.
+type Decision struct {
+	Online Result
+	Reason proof.DenialReason
+	DenialRevision uint64
+}
+
+func AuthorizeDecision(ctx context.Context,c Config,op proof.Operation,card string,device crypto.Signer)(Decision,Status){
+	if ctx==nil||device==nil||len(c.Origin)>2048||len(card)==0||len(card)>100||
+		(op!=proof.Activate&&op!=proof.Validate&&op!=proof.Renew){return Decision{},InvalidInput}
+	ctx,cancel:=context.WithTimeout(ctx,RequestTimeout)
+	defer cancel()
+	if ctx.Err()!=nil{return Decision{},classify(ctx,ctx.Err())}
+	client,err:=licenseclient.New(c.Origin,proof.Scope{Deployment:c.Deployment,Product:"chezhi"},c.TrustedKey,c.Roots)
+	if err!=nil{return Decision{},classify(ctx,err)}
+	defer client.Close()
+	claims,err:=client.AuthorizeDecision(ctx,op,card,device)
+	if ctx.Err()!=nil{return Decision{},classify(ctx,ctx.Err())}
+	var denied *licenseclient.VerifiedDenial
+	if errors.As(err,&denied){return Decision{Reason:denied.Reason,DenialRevision:denied.Revision},Denied}
+	if err!=nil{return Decision{},classify(ctx,err)}
+	return Decision{Online:Result{claims.Revision,claims.IssuedAt,claims.ExpiresAt,claims.LicenseExpiresAt}},OK
+}

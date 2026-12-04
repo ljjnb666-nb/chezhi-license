@@ -27,6 +27,7 @@ import (
 type serverConfig struct {
 	offlineActivation string
 	automaticLease string
+	signedDecision string
 	demo                                               bool
 	signer *serverSigner
 	listen, diagnostics, origin, host, csrf            string
@@ -125,6 +126,10 @@ func loadServerConfig(mode string) (serverConfig, error) {
 	c.automaticLease = os.Getenv("CHEZHI_AUTOMATIC_LEASE")
 	if !validOfflineActivationMode(c.automaticLease, mode, c.secure) {
 		return c, errors.New("invalid CHEZHI_AUTOMATIC_LEASE for server mode or transport")
+	}
+	c.signedDecision = os.Getenv("CHEZHI_SIGNED_DECISION")
+	if !validOfflineActivationMode(c.signedDecision,mode,c.secure) {
+		return c,errors.New("invalid CHEZHI_SIGNED_DECISION for server mode or transport")
 	}
 	c.host = u.Host
 	c.origin = u.Scheme + "://" + u.Host
@@ -486,6 +491,7 @@ func serveIndependent(ctx context.Context, c serverConfig, p *postgresStore) err
 	if err != nil { return err }
 	if signer != nil && !c.secure { return errors.New("secure signing requires HTTPS") }
 	c.signer = signer
+	if c.signedDecision!="" && signer==nil {return errors.New("signed decisions require the configured signing policy")}
 	if c.offlineActivation != "" || c.automaticLease != "" {
 		if signer == nil { return errors.New("offline issuance requires the configured signing policy") }
 		if err := p.transaction(ctx, &sql.TxOptions{ReadOnly:true}, verifyPostgresCatalog); err != nil {

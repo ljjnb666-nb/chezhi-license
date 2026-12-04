@@ -72,7 +72,12 @@ func (w Web) licenseV2(rw http.ResponseWriter,r *http.Request) {
 	if err!=nil || media!="application/json" { fail(415,"json_required");return }
 	challenge:=r.URL.Path=="/api/v2/licenses/challenge"
 	action:=strings.TrimPrefix(r.URL.Path,"/api/v2/licenses/")
-	lease:=strings.HasPrefix(action,"lease/")
+	decision:=strings.HasPrefix(action,"decision/")
+	if decision {
+		action=strings.TrimPrefix(action,"decision/")
+		if !signedDecisionAvailable(settings.config,w.s.pg) || r.URL.Path!="/api/v2/licenses/decision/"+action || r.URL.RawPath!="" || r.URL.RawQuery!="" || r.URL.ForceQuery {fail(404,"not_found");return}
+	}
+	lease:=!decision&&strings.HasPrefix(action,"lease/")
 	if lease {
 		action=strings.TrimPrefix(action,"lease/")
 		if !automaticLeaseAvailable(settings.config,w.s.pg) ||
@@ -80,7 +85,7 @@ func (w Web) licenseV2(rw http.ResponseWriter,r *http.Request) {
 			r.URL.RawQuery!="" || r.URL.ForceQuery { fail(404,"not_found");return }
 	}
 	op,validOp:=proofOperation(action)
-	if !challenge && (!validOp || !lease && r.URL.Path!="/api/v2/licenses/"+action) { fail(404,"not_found");return }
+	if !challenge && (!validOp || !lease && !decision && r.URL.Path!="/api/v2/licenses/"+action) { fail(404,"not_found");return }
 	if !w.consumeLicenseBudget(rw,r,fail) { return }
 	r.Body=http.MaxBytesReader(rw,r.Body,4096)
 	body,err:=io.ReadAll(r.Body)
@@ -148,6 +153,20 @@ func (w Web) licenseV2(rw http.ResponseWriter,r *http.Request) {
 			writeProofFailure(fail,e);return
 		}
 		result,grant=pair.Online,pair.Offline
+	} else if decision {
+		var denied signedDenial
+		result,denied,err=w.s.pg.authorizeProofDecision(r.Context(),nonce,signer.policy.scope,op,hash,public,signature,signer.private,onlineCredentialTTL)
+		if err!=nil {writeProofFailure(fail,err);return}
+		if len(denied.Signature)!=0 {
+			d:=denied.Claims
+			// An authenticated negative result is a successfully exchanged
+			// receipt, not a successful license. Strictly distinct field set.
+			writeV2(rw,200,id,map[string]any{"valid":false,
+				"reason":d.Reason,"challenge_hash":hex.EncodeToString(d.ChallengeHash[:]),
+				"issued_at":d.IssuedAt,"expires_at":d.ExpiresAt,
+				"signature":hex.EncodeToString(denied.Signature)},"")
+			return
+		}
 	} else {
 		result,err=w.s.pg.authorizeProof(r.Context(),nonce,signer.policy.scope,op,hash,public,signature,signer.private,onlineCredentialTTL)
 		if err!=nil { writeProofFailure(fail,err);return }
@@ -185,4 +204,10 @@ func automaticLeaseAvailable(c *serverConfig,p *postgresStore) bool {
 	return c!=nil && p!=nil && c.secure && c.signer!=nil &&
 		(c.automaticLease=="development" && c.demo ||
 		 c.automaticLease=="production" && !c.demo && p.deployment!=nil && p.deployment.binding.mode=="server")
+}
+
+func signedDecisionAvailable(c *serverConfig,p *postgresStore) bool {
+	return c!=nil&&p!=nil&&c.secure&&c.signer!=nil&&
+		(c.signedDecision=="development"&&c.demo||
+		c.signedDecision=="production"&&!c.demo&&p.deployment!=nil&&p.deployment.binding.mode=="server")
 }

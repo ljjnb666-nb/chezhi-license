@@ -36,7 +36,8 @@ var dnsName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]
 func allowed(path string) bool {
 	switch path {
 	case "/api/v2/licenses/challenge", "/api/v2/licenses/activate", "/api/v2/licenses/validate", "/api/v2/licenses/renew",
-		"/api/v2/licenses/lease/activate", "/api/v2/licenses/lease/validate", "/api/v2/licenses/lease/renew":
+		"/api/v2/licenses/lease/activate", "/api/v2/licenses/lease/validate", "/api/v2/licenses/lease/renew",
+		"/api/v2/licenses/decision/activate", "/api/v2/licenses/decision/validate", "/api/v2/licenses/decision/renew":
 		return true
 	}
 	return false
