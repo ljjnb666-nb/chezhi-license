@@ -1,4 +1,5 @@
 {
     "constraint/issuance/issuance_actor_check": "[true, \"CHECK ((actor = ANY (ARRAY['admin'::text, 'automatic'::text])))\"]",
-    "constraint/issuance/issuance_automatic_ttl_check": "[true, \"CHECK (((actor <> 'automatic'::text) OR ((expires_at - issued_at) <= 604800)))\"]"
+    "constraint/issuance/issuance_automatic_ttl_check": "[true, \"CHECK (((actor <> 'automatic'::text) OR ((expires_at - issued_at) <= 604800)))\"]",
+    "index/issuance/issuance_automatic_budget_idx": "[true, true, true, \"CREATE INDEX issuance_automatic_budget_idx ON chezhi_offline_activation.issuance USING btree (deployment, card_id, device, revision, issued_at) WHERE (actor = 'automatic'::text)\"]"
 }

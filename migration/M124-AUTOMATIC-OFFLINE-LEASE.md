@@ -75,3 +75,7 @@ Three exact paths /api/v2/licenses/lease/{activate,validate,renew} reuse the exi
 ## Native SDK candidate
 
 Added independent lease ABI 1 and managed optional capability bridge. No change to existing online/offline exports. Exactly 303 output bytes on double-verification success; failures zero the output. Real Windows fixture plus PostgreSQL SDK roundtrip tests added. Client pin and local pending-request/atomic promotion are still outstanding; production disabled.
+
+## Durable automatic issuance budget candidate
+
+Per deployment/card/device/revision, at most four automatic issuances per rolling hour. Same card row lock serializes check and insert across server instances; replay is rejected independently. The bounded indexed lookup is added to the still-unmerged V11 candidate and catalog manifest, not to any deployed migration. Four allows limited recovery of lost delivery, while normal clients refresh daily. The fifth returns 429 with conservative Retry-After 3600; ordinary online validation stays independent. Manual issuance is not counted. Real PostgreSQL HTTP/SDK tests exercise the boundary and no partial output. This bounds per-context issuance, not total database growth; production capacity and archiving remain separate.

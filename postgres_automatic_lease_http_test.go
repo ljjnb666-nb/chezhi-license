@@ -95,4 +95,18 @@ func TestPostgresAutomaticLeaseHTTP(t *testing.T) {
 	meta,wire,status=sdk.AuthorizeWithLease(ctx,config,proof.Renew,keys[0],device,fresh)
 	if status==sdk.OK||meta!=(sdk.Result{})||len(wire)!=0 {t.Fatal("SDK replay returned output",status)}
 	count(3)
+	// The fourth issuance within one hour is allowed (lost response,
+	// reinstall/recovery tolerance); the fifth is durably rate-limited.
+	fresh,_,err=sdk.CreateOfflineRequest(policy.scope,device,time.Now())
+	if err!=nil {t.Fatal(err)}
+	meta,wire,status=sdk.AuthorizeWithLease(ctx,config,proof.Renew,keys[0],device,fresh)
+	if status!=sdk.OK||len(wire)!=sdk.LeaseGrantSize {t.Fatal("fourth issue",status)}
+	count(4)
+	fresh,_,err=sdk.CreateOfflineRequest(policy.scope,device,time.Now())
+	if err!=nil {t.Fatal(err)}
+	meta,wire,status=sdk.AuthorizeWithLease(ctx,config,proof.Renew,keys[0],device,fresh)
+	if status!=sdk.RetryLater||meta!=(sdk.Result{})||len(wire)!=0 {t.Fatal("lease budget",status)}
+	count(4)
+	if _,err:=old.Authorize(ctx,proof.Validate,keys[0],device);err!=nil {t.Fatal("issuance limit blocked ordinary authorization",err)}
+	count(4)
 }

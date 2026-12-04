@@ -141,6 +141,10 @@ func (w Web) licenseV2(rw http.ResponseWriter,r *http.Request) {
 		pair,e:=w.s.pg.authorizeProofAndAutomaticLease(r.Context(),nonce,signer.policy.scope,op,hash,public,signature,raw,signer)
 		if e!=nil {
 			if errors.Is(e,errOfflineReplay)||errors.Is(e,proof.ErrInvalid) { fail(400,"invalid_lease_request");return }
+			if errors.Is(e,errAutomaticLeaseBudget) {
+				rw.Header().Set("Retry-After","3600")
+				fail(429,"lease_rate_limited");return
+			}
 			writeProofFailure(fail,e);return
 		}
 		result,grant=pair.Online,pair.Offline

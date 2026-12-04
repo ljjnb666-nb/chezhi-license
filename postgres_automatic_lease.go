@@ -11,6 +11,12 @@ import (
 	"chezhi.local/licenseprototype/internal/proof"
 )
 
+// A separate durable issuance budget, not the normal validation budget.
+const automaticLeaseHourlyLimit = 4
+const automaticLeaseWindowSeconds = 3600
+
+var errAutomaticLeaseBudget = errors.New("automatic lease issuance budget exhausted")
+
 type signedAuthorizationWithLease struct {
 	Online signedCredential
 	Offline []byte
@@ -46,13 +52,30 @@ func (p *postgresStore) authorizeProofAndAutomaticLease(ctx context.Context, non
 			if err != nil { return err }
 			reqDigest, grantDigest := sha256.Sum256(raw), sha256.Sum256(wire)
 			nonceText := hex.EncodeToString(grant.Nonce[:])
+			deployment := hex.EncodeToString(scope.Deployment[:])
+			cardID := hex.EncodeToString(grant.License[:])
+			device := hex.EncodeToString(grant.Device[:])
+			// All contenders for this card hold the same authoritative card
+			// row lock through commit. Count committed issuance, not requests;
+			// a failed or ambiguous response can recover with a fresh nonce.
+			var replay, exhausted bool
+			err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+				SELECT 1 FROM chezhi_offline_activation.issuance WHERE deployment=$1 AND nonce=$2),
+				EXISTS(SELECT 1 FROM chezhi_offline_activation.issuance
+				WHERE deployment=$1 AND card_id=$3 AND device=$4 AND revision=$5
+				AND actor='automatic' AND issued_at>$6 OFFSET $7 LIMIT 1)`,
+				deployment,nonceText,cardID,device,grant.Revision,
+				now.Unix()-automaticLeaseWindowSeconds,automaticLeaseHourlyLimit-1).Scan(&replay,&exhausted)
+			if err!=nil { return errDatabase }
+			if replay { return errOfflineReplay }
+			if exhausted { return errAutomaticLeaseBudget }
 			var inserted string
 			err = tx.QueryRowContext(ctx, `INSERT INTO chezhi_offline_activation.issuance
 				(deployment,nonce,request_sha256,card_id,device,revision,issued_at,expires_at,grant_sha256,actor)
 				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'automatic')
 				ON CONFLICT (deployment,nonce) DO NOTHING RETURNING nonce`,
-				hex.EncodeToString(scope.Deployment[:]), nonceText, hex.EncodeToString(reqDigest[:]),
-				hex.EncodeToString(grant.License[:]), hex.EncodeToString(grant.Device[:]), grant.Revision,
+				deployment, nonceText, hex.EncodeToString(reqDigest[:]),
+				cardID, device, grant.Revision,
 				grant.IssuedAt, grant.ExpiresAt, hex.EncodeToString(grantDigest[:])).Scan(&inserted)
 			if errors.Is(err, sql.ErrNoRows) { return errOfflineReplay }
 			if err != nil || inserted != nonceText { return errDatabase }
