@@ -10,6 +10,9 @@ namespace Chezhi.Licensing
     internal enum LicenseStatus { Ok=0, InvalidInput=1, Unavailable=2, Denied=3,
         RetryLater=4, UntrustedResponse=5, InternalFailure=6, Cancelled=7,
         OfflineGrantExpired=8, OfflineGrantClock=9 }
+    // Verified negative metadata is independent of transient status and online grants.
+    internal enum AuthorizationDenialReason : byte
+    { Unspecified=0, CardExpired=1, CardRevoked=2, DeviceMismatch=3, DeviceRecoveryRequired=4 }
     internal enum AuthorizationPhase
     {
         NeedsVerification, Checking, Authorized, NetworkUnavailable, RetryLater,
@@ -77,7 +80,8 @@ namespace Chezhi.Licensing
         private AuthorizationAttempt inFlight;
         private bool invalidated, knownOffline, terminal;
         private long lastMono, retryAt, deadline, issued, expires;
-        private ulong highestRevision;
+        private ulong highestRevision, denialRevision;
+        private AuthorizationDenialReason denialReason;
 
         internal AuthorizationState() : this(new AuthorizationClock()) {}
         internal AuthorizationState(IAuthorizationClock source)
@@ -123,6 +127,10 @@ namespace Chezhi.Licensing
             get {lock(gate){Refresh(ReadMonotonic(),clock.UnixSeconds);return phase;}}
         }
         internal bool Busy {get {lock(gate){return inFlight!=null;}}}
+        internal AuthorizationDenialReason DenialReason
+        {get {lock(gate){return phase==AuthorizationPhase.Denied?denialReason:AuthorizationDenialReason.Unspecified;}}}
+        internal ulong DenialRevision
+        {get {lock(gate){return phase==AuthorizationPhase.Denied?denialRevision:0;}}}
 
         // This is the admission check immediately before each protected
         // operation. It does not authorize cleanup, which must always be
@@ -152,6 +160,7 @@ namespace Chezhi.Licensing
                 // previous success. Only the current verified result does.
                 ClearGrant();
                 invalidated=false;
+                denialReason=AuthorizationDenialReason.Unspecified;denialRevision=0;
                 inFlight=new AuthorizationAttempt(op,now,minimumRevision);
                 phase=AuthorizationPhase.Checking;
                 return inFlight;
@@ -179,7 +188,8 @@ namespace Chezhi.Licensing
             }
         }
 
-        internal bool Complete(AuthorizationAttempt attempt,LicenseStatus status,LicenseMetadata data)
+        internal bool Complete(AuthorizationAttempt attempt,LicenseStatus status,LicenseMetadata data,
+            AuthorizationDenialReason reason=AuthorizationDenialReason.Unspecified,ulong negativeRevision=0)
         {
             lock(gate)
             {
@@ -188,6 +198,13 @@ namespace Chezhi.Licensing
                 inFlight=null;
                 if(terminal || invalidated || knownOffline) return false;
                 ClearGrant();
+                // Exact reasons must be paired with a verified, non-rollback epoch.
+                // A generic denial has neither a reason nor an epoch.
+                if((reason!=AuthorizationDenialReason.Unspecified||negativeRevision!=0)&&
+                    (status!=LicenseStatus.Denied||data!=null||(byte)reason<1||(byte)reason>4||
+                     negativeRevision==0||negativeRevision>(ulong)Int64.MaxValue||
+                     negativeRevision<highestRevision||negativeRevision<attempt.MinimumRevision))
+                {phase=AuthorizationPhase.SecurityError;return false;}
                 switch(status)
                 {
                     case LicenseStatus.Ok:
@@ -208,7 +225,10 @@ namespace Chezhi.Licensing
                         retryAt=AddBounded(now,5000);phase=AuthorizationPhase.NetworkUnavailable;break;
                     case LicenseStatus.RetryLater:
                         retryAt=AddBounded(now,60000);phase=AuthorizationPhase.RetryLater;break;
-                    case LicenseStatus.Denied: phase=AuthorizationPhase.Denied;break;
+                    case LicenseStatus.Denied:
+                        denialReason=reason;denialRevision=negativeRevision;
+                        if(negativeRevision>highestRevision)highestRevision=negativeRevision;
+                        phase=AuthorizationPhase.Denied;break;
                     case LicenseStatus.UntrustedResponse: phase=AuthorizationPhase.SecurityError;break;
                     case LicenseStatus.Cancelled: phase=AuthorizationPhase.NeedsVerification;break;
                     default: phase=AuthorizationPhase.LocalError;break;
