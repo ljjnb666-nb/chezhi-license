@@ -64,3 +64,7 @@ V10 产生新写入后不能直接用 V9 程序或旧快照覆盖，应采用向
 经批准的数据对账恢复。本引擎不自动执行数据库结构迁移。
 隔离备份恢复逐表比较纳入 `chezhi_offline_activation.issuance`；
 未知 COPY 数据表格式拒绝，不得静默忽略。正式手机部署仍需现场验收。
+
+## M13 / V11 deployment boundary
+
+V11 is now integrated into main; the same-schema M10 program-only switch is still NOT a database migration engine. Both V9→V11 and V10→V11 require a separate controlled maintenance procedure and verified recovery point. Do not bypass candidate_schema_incompatible_requires_maintenance or apply an unreviewed SQL snippet. See [M13 V11 deployment readiness](../M13-V11-DEPLOYMENT.md). Production remains HOLD until actual device evidence, signed package authorization and migration/restore gates are satisfied.
