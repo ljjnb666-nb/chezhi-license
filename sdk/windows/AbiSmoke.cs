@@ -36,6 +36,14 @@ internal static class AbiSmoke
         IntPtr trusted,IntPtr card,UInt32 cardLen,IntPtr device,SignCallback signer,IntPtr context,UInt32 operation,
         IntPtr request,UInt32 requestLen,[In,Out] byte[] output,UInt32 outputLen,IntPtr ca,UInt32 caLen);
 
+    [DllImport("chezhi_license_sdk.dll", CallingConvention=CallingConvention.Cdecl, ExactSpelling=true)]
+    internal static extern UInt32 ChezhiLicenseDecisionABIVersion();
+
+    [DllImport("chezhi_license_sdk.dll", CallingConvention=CallingConvention.Cdecl, ExactSpelling=true)]
+    internal static extern Int32 ChezhiLicenseAuthorizeDecision(IntPtr origin,UInt32 originLen,IntPtr deployment,
+        IntPtr trusted,IntPtr card,UInt32 cardLen,IntPtr device,SignCallback signer,IntPtr context,UInt32 operation,
+        [In,Out] byte[] output,UInt32 outputLen,IntPtr ca,UInt32 caLen);
+
     private static bool Cleared(byte[] bytes)
     {
         foreach(byte b in bytes)if(b!=0)return false;
@@ -63,7 +71,12 @@ internal static class AbiSmoke
         for(int i=0;i<pair.Length;i++)pair[i]=0xA5;
         if(ChezhiLicenseAuthorizeWithLease(IntPtr.Zero,0,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,0,
             IntPtr.Zero,null,IntPtr.Zero,1,IntPtr.Zero,0,pair,303,IntPtr.Zero,0)!=1||!Cleared(pair))return 8;
-        Console.WriteLine("PASS Windows x64 ABI version, invalid input and output clearing (online, offline and automatic lease)");
+        if(ChezhiLicenseDecisionABIVersion()!=1)return 9;
+        byte[] decision=new byte[41];
+        for(int i=0;i<decision.Length;i++)decision[i]=0xA5;
+        if(ChezhiLicenseAuthorizeDecision(IntPtr.Zero,0,IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,0,
+            IntPtr.Zero,null,IntPtr.Zero,1,decision,41,IntPtr.Zero,0)!=1||!Cleared(decision))return 10;
+        Console.WriteLine("PASS Windows x64 ABI version, invalid input and output clearing (online, offline, lease and signed decision)");
         return 0;
     }
 }
