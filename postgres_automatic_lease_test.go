@@ -105,7 +105,7 @@ func TestPostgresAutomaticLeaseTransactionCandidate(t *testing.T) {
 	// Keep the existing manual row throughout the remaining transaction tests.
 	if _,e:=s.pg.db.Exec(`INSERT INTO chezhi_offline_activation.issuance
 		(deployment,nonce,request_sha256,card_id,device,revision,issued_at,expires_at,grant_sha256,actor)
-		SELECT deployment,repeat('9',64),request_sha256,card_id,device,revision,issued_at,issued_at+86401,grant_sha256,'automatic'
+		SELECT deployment,repeat('9',64),request_sha256,card_id,device,revision,issued_at,issued_at+604801,grant_sha256,'automatic'
 		FROM chezhi_offline_activation.issuance WHERE actor='admin'`);e==nil { t.Fatal("SQL accepted excess automatic TTL") }
 	count(0)
 	pgExec(t,s,"ALTER TABLE chezhi_offline_activation.issuance ADD CONSTRAINT reject_automatic_fixture CHECK (false) NOT VALID")
@@ -119,7 +119,7 @@ func TestPostgresAutomaticLeaseTransactionCandidate(t *testing.T) {
 	if err:=proof.VerifyCredential(online,policy.scope,online.License,online.Device,pub,result.Online.Signature,time.Now().UTC());err!=nil { t.Fatal(err) }
 	grant,err:=sdk.CheckOfflineGrant(sdk.Config{Deployment:policy.scope.Deployment,TrustedKey:pub},result.Offline,online.License,nonce,online.Revision,device,time.Now().UTC())
 	if err!=nil || grant.Revision!=online.Revision || grant.LicenseExpiresAt!=online.LicenseExpiresAt ||
-		grant.ExpiresAt-grant.IssuedAt!=86400 { t.Fatal("verified lease",err) }
+		grant.ExpiresAt-grant.IssuedAt!=604800 { t.Fatal("verified lease",err) }
 	var actor, stored string
 	sum:=sha256.Sum256(result.Offline)
 	if err:=s.pg.db.QueryRow("SELECT actor,grant_sha256 FROM chezhi_offline_activation.issuance WHERE actor='automatic'").Scan(&actor,&stored);err!=nil ||
@@ -144,9 +144,9 @@ func TestPostgresAutomaticLeaseTransactionCandidate(t *testing.T) {
 	if err!=nil || result.Online.Claims.Revision!=online.Revision { t.Fatal("renew",err) }
 	count(2)
 	if err:=s.change(hex.EncodeToString(hashes[0][:12]),"revoke");err!=nil { t.Fatal(err) }
-	after:=newChallenge(0,proof.Renew)
+	afterRevocation:=newChallenge(0,proof.Renew)
 	newRaw,_,err:=sdk.CreateOfflineRequest(policy.scope,device,time.Now().UTC())
 	if err!=nil { t.Fatal(err) }
-	result,err=issue(after,0,proof.Renew,newRaw)
+	result,err=issue(afterRevocation,0,proof.Renew,newRaw)
 	reject(result,err);count(2)
 }

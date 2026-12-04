@@ -5,4 +5,4 @@
 ALTER TABLE chezhi_offline_activation.issuance
     DROP CONSTRAINT issuance_actor_check,
     ADD CONSTRAINT issuance_actor_check CHECK (actor = ANY (ARRAY['admin'::text, 'automatic'::text])),
-    ADD CONSTRAINT issuance_automatic_ttl_check CHECK (actor <> 'automatic'::text OR expires_at - issued_at <= 86400);
+    ADD CONSTRAINT issuance_automatic_ttl_check CHECK (actor <> 'automatic'::text OR expires_at - issued_at <= 604800);

@@ -34,7 +34,7 @@ func TestAutomaticOfflineLeaseBoundaries(t *testing.T) {
 		if e != nil { t.Fatal(e) }
 		return signedCredential{Claims:c, Signature:sig}
 	}
-	for _, expiry := range []int64{0, now.Add(2*time.Hour).Unix(), now.Add(48*time.Hour).Unix()} {
+	for _, expiry := range []int64{0, now.Add(2*time.Hour).Unix(), now.Add(14*24*time.Hour).Unix()} {
 		c := claims
 		c.LicenseExpiresAt = expiry
 		online := sign(c)
@@ -42,7 +42,7 @@ func TestAutomaticOfflineLeaseBoundaries(t *testing.T) {
 		if e != nil { t.Fatal(e) }
 		g, sig, e := proof.ParseOfflineGrant(wire, scope)
 		if e != nil { t.Fatal(e) }
-		want := now.Add(24*time.Hour).Unix()
+		want := now.Add(7*24*time.Hour).Unix()
 		if expiry != 0 && expiry < want { want = expiry }
 		if g.IssuedAt != now.Unix() || g.ExpiresAt != want || g.LicenseExpiresAt != expiry ||
 			g.Nonce != nonce || g.Revision != c.Revision || g.License != c.License || g.Device != c.Device {

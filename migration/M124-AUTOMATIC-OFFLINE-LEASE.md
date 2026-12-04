@@ -10,8 +10,8 @@ constraint, misattribute automatic issuance, or alter an installed migration.
 
 - Online activation/validation/renewal remains unchanged for older clients.
 - New clients explicitly request a device-bound automatic lease after a valid
-  online decision. Proposed TTL 24 hours, capped by the paid expiry. Perpetual
-  cards still get bounded leases. The 24-hour window bounds offline revocation
+  online decision. Proposed TTL 7 days, capped by the paid expiry. Perpetual
+  cards still get bounded leases. The seven-day window bounds offline revocation
   exposure and is a proposed product default, not unlimited offline admission.
 - Do not accept a raw saved card or an expired/revoked lease as authority to
   launch a protected operation. Campus operator authentication is independent.
@@ -60,6 +60,10 @@ The internal authorizeProofAndAutomaticLease entry now consumes the online chall
 
 ## Registered V11 migration candidate
 
-The candidate now registers V11 in db-init. Migration checks the exact V10 catalog before replacing the actor constraint, verifies the V11 catalog before recording version 11, and uses the existing stopped-deployment lock. It retains existing manual rows, ACLs, ledger primary key and foreign key, and enforces a separate automatic TTL of at most 86400 seconds in SQL. The PostgreSQL test exercises drift rejection, real V10-to-V11 upgrade, repeat migration, old row retention, catalog verification and rollback. Projection compatibility expects version 11. Earlier notes describing an unregistered candidate are superseded by this section. No HTTP issuance route has been enabled; no production migration is authorized by this PR. Deployment/backup compatibility requires CI and isolated restore rehearsal before any production rollout.
+The candidate now registers V11 in db-init. Migration checks the exact V10 catalog before replacing the actor constraint, verifies the V11 catalog before recording version 11, and uses the existing stopped-deployment lock. It retains existing manual rows, ACLs, ledger primary key and foreign key, and enforces a separate automatic TTL of at most 604800 seconds in SQL. The PostgreSQL test exercises drift rejection, real V10-to-V11 upgrade, repeat migration, old row retention, catalog verification and rollback. Projection compatibility expects version 11. Earlier notes describing an unregistered candidate are superseded by this section. No HTTP issuance route has been enabled; no production migration is authorized by this PR. Deployment/backup compatibility requires CI and isolated restore rehearsal before any production rollout.
 
-The pre/post migration catalog check is scoped to the issuance ledger so that unrelated legacy-schema drift is not inadvertently repaired by V11. The ordinary db-check still verifies the full catalog, data and role privileges. The logical-restore fixture now compares both admin and automatic actor rows; the SQL gate rejects an automatic lease exceeding 24 hours.
+The pre/post migration catalog check is scoped to the issuance ledger so that unrelated legacy-schema drift is not inadvertently repaired by V11. The ordinary db-check still verifies the full catalog, data and role privileges. The logical-restore fixture now compares both admin and automatic actor rows; the SQL gate rejects an automatic lease exceeding 7 days.
+
+## Approved lifecycle policy revision
+
+Maximum automatic lease is seven days and never exceeds paid expiry. A successful online decision does not imply a new lease issuance. Proposed scheduling: online revalidation every two minutes when active; separate lease refresh no more often than daily under normal healthy operation, including first enrollment and changed authorization revision. Immediate revalidation on actual connectivity recovery, with single-flight and bounded jittered retry. A signed expiry or confirmed denial cannot be used to start a protected operation. Recovery of official campus access remains independent. No runtime route is enabled by this change. Seven days is the maximum offline revocation exposure, not a guarantee that all users may remain offline for seven days.

@@ -1,4 +1,4 @@
 {
     "constraint/issuance/issuance_actor_check": "[true, \"CHECK ((actor = ANY (ARRAY['admin'::text, 'automatic'::text])))\"]",
-    "constraint/issuance/issuance_automatic_ttl_check": "[true, \"CHECK (((actor <> 'automatic'::text) OR ((expires_at - issued_at) <= 86400)))\"]"
+    "constraint/issuance/issuance_automatic_ttl_check": "[true, \"CHECK (((actor <> 'automatic'::text) OR ((expires_at - issued_at) <= 604800)))\"]"
 }

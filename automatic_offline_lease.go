@@ -16,7 +16,7 @@ import (
 // automatic issuance policy and insert an immutable ledger row before
 // returning any bytes. A previously issued credential is NOT sufficient
 // to authorize a new lease outside that transaction.
-const automaticOfflineLeaseTTL = 24 * time.Hour
+const automaticOfflineLeaseTTL = proof.OfflineGrantTTL
 
 func buildAutomaticOfflineLease(online signedCredential, raw []byte, scope proof.Scope,
 	private ed25519.PrivateKey, now time.Time) ([]byte, error) {

@@ -193,7 +193,7 @@ def main():
         sql(SOURCE, """INSERT INTO chezhi_offline_activation.issuance
             (deployment,nonce,request_sha256,card_id,device,revision,issued_at,expires_at,grant_sha256,actor)
             SELECT repeat('a',64),repeat('f',64),repeat('c',64),id,repeat('d',64),2,
-                   1800000000,1800086400,repeat('e',64),'automatic'
+                   1800000000,1800604800,repeat('e',64),'automatic'
             FROM public.chezhi_cards ORDER BY position LIMIT 1""")
         assert sql(SOURCE, "SELECT count(*) FROM chezhi_offline_activation.issuance") == "2"
         before = business_rows(SOURCE)
