@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -84,5 +86,39 @@ func TestIssueAmountDecimal(t *testing.T) {
 	}
 	if got, err := parseIssueAmount(url.Values{"amount": {"990"}}); got != 990 || err != nil {
 		t.Fatal("legacy amount", got, err)
+	}
+}
+
+func TestOperationalUIMode(t *testing.T) {
+	r:=httptest.NewRequest("GET","https://example.invalid/?production=true",nil)
+	if productionUI(r) {t.Fatal("query changed display mode")}
+	for _,caseData:=range []struct{demo,secure,requestSecure,want bool}{
+		{true,true,true,false},{false,false,true,false},{false,true,false,false},{false,true,true,true},
+	} {
+		req:=r.WithContext(context.WithValue(r.Context(),serverRequestKey{},serverRequest{
+			config:&serverConfig{demo:caseData.demo,secure:caseData.secure},secure:caseData.requestSecure}))
+		if productionUI(req)!=caseData.want {t.Fatal("display mode",caseData)}
+	}
+	for _,production:=range []bool{false,true} {
+		var b bytes.Buffer
+		for _,section:=range []string{"overview","issue","client-releases"} {
+			b.Reset()
+			v:=View{Production:production,Section:section,Principal:Principal{Name:"admin",Role:"owner"}}
+			if err:=page.Execute(&b,v);err!=nil {t.Fatal(section,err)}
+			body:=b.String()
+			if strings.Contains(body,">测试环境</span>")==production ||
+				strings.Contains(body,"测试环境 · 请勿用于正式客户交易")==production {
+				t.Fatal("incorrect admin environment",section,production)
+			}
+			if section=="issue" && strings.Contains(body,"请选择登记方式")!=production {
+				t.Fatal("incorrect payment default")
+			}
+		}
+		b.Reset()
+		if err:=purchasePage.Execute(&b,struct{QQ string;Plans []Plan;Production bool}{"----------",nil,production});err!=nil {t.Fatal(err)}
+		if strings.Contains(b.String(),"测试环境，不用于正式订单或收款。")==production {t.Fatal("purchase display mode")}
+		b.Reset()
+		if err:=activationPage.Execute(&b,ActivationView{Production:production});err!=nil {t.Fatal(err)}
+		if strings.Contains(b.String(),"test-device-A")==production {t.Fatal("activation fixture device leaked")}
 	}
 }

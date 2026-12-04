@@ -174,6 +174,7 @@ func (w Web) serveOps(rw http.ResponseWriter, r *http.Request, v View, authentic
 	if home, err := os.UserHomeDir(); err == nil {
 		snapshot = readOpsSnapshot(filepath.Join(home, ".chezhi-m9", "snapshot.json"))
 	}
+	v.Production = productionUI(r)
 	v.Ops = opsPresentation(snapshot, v.Now, hours, kind)
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")

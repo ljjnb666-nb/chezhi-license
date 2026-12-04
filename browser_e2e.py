@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as d:
             context=browser.new_context(viewport={'width':1440,'height':900})
             page=context.new_page(); errors=[]; page.on('pageerror',lambda e:errors.append(str(e)))
             r=page.goto(url+'login',timeout=10000); assert r.status==200
-            page.locator('#password').fill(pw);page.get_by_role('button',name='登录',exact=True).click();page.get_by_role('heading',name='概览',exact=True).wait_for();page.goto(url+'?view=issue')
+            page.locator('#password').fill(pw);page.get_by_role('button',name='登录',exact=True).click();page.get_by_role('heading',name='概览',exact=True).wait_for();assert page.locator('.environment').inner_text()=='测试环境';page.goto(url+'?view=issue')
             page.locator('#quantity').fill('2');page.locator('#amount').fill('9.90');assert page.locator('#amount-total').inner_text()=='¥19.80'
             page.locator('#sale_ref').fill('browser-test');page.locator('[name=confirmed]').check();page.get_by_role('button',name='生成卡密',exact=True).click();page.locator('#issue-result').wait_for();assert len(page.locator('#issue-result textarea').input_value().split())==2
             print('PASS browser issue form and amount preview')
