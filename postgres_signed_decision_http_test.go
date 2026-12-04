@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"chezhi.local/licenseprototype/internal/license"
 	"chezhi.local/licenseprototype/internal/licenseclient"
@@ -28,7 +29,14 @@ func TestPostgresSignedDecisionHTTP(t *testing.T){
 	if err=s.pg.setSigningPolicy(ctx,name,"none",hex.EncodeToString(pub));err!=nil{t.Fatal(err)}
 	policy,err:=readSigningPolicy(ctx,s.pg.db);if err!=nil||policy==nil{t.Fatal("policy",err)}
 	signer:=&serverSigner{policy:*policy,private:priv}
-	keys,err:=s.issue(30,2,100,"test","decision-http-fixture");if err!=nil||len(keys)!=2{t.Fatal("cards",err)}
+	// Issue historical fixtures using the store clock so their order/card
+	// creation timestamps allow a later expired activation without violating
+	// the foreign key or the paid-duration invariant. Restore real time before HTTP.
+	fixtureNow:=time.Now().UTC().Truncate(time.Second)
+	s.now=func() time.Time{return fixtureNow.Add(-31*24*time.Hour)}
+	keys,err:=s.issue(30,2,100,"test","decision-http-fixture")
+	s.now=time.Now
+	if err!=nil||len(keys)!=2{t.Fatal("cards",err)}
 	key,err:=ecdsa.GenerateKey(elliptic.P256(),rand.Reader);if err!=nil{t.Fatal(err)}
 	other,err:=ecdsa.GenerateKey(elliptic.P256(),rand.Reader);if err!=nil{t.Fatal(err)}
 	start:=func(mode string)*httptest.Server{
@@ -64,7 +72,11 @@ func TestPostgresSignedDecisionHTTP(t *testing.T){
 		if card.Hash!=""&&card.Hash==license.HashKey(keys[1]){cardID=card.ID}
 	}
 	if cardID==""{t.Fatal("fixture card identity")}
-	if _,err=s.pg.db.Exec("UPDATE chezhi_cards SET activated=floor(extract(epoch FROM clock_timestamp()))::bigint-86400,expires=floor(extract(epoch FROM clock_timestamp()))::bigint-1,auth_epoch=auth_epoch+1 WHERE id=$1",cardID);err!=nil{t.Fatal(err)}
+	// Persist canonical chezhi_instant values, not Unix seconds. Preserve
+	// expires = activated + days*86400 and activated >= created.
+	expiredAt:=fixtureNow.Add(-time.Minute)
+	activatedAt:=expiredAt.Add(-30*24*time.Hour)
+	if _,err=s.pg.db.Exec("UPDATE chezhi_cards SET activated=$2,expires=$3,auth_epoch=auth_epoch+1 WHERE id=$1",cardID,sqlTime(activatedAt),sqlTime(expiredAt));err!=nil{t.Fatal(err)}
 	check(keys[1],key,proof.CardExpired)
 	if err=s.change(cardID,"revoke");err!=nil{t.Fatal(err)}
 	check(keys[1],key,proof.CardRevoked)
