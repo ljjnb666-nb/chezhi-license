@@ -121,3 +121,25 @@ func TestOpsExternalRejectsInconsistentStatistics(t *testing.T) {
 		t.Fatalf("unknown sample lost its coverage: %+v", row)
 	}
 }
+
+func TestOpsOperationalSummary(t *testing.T){
+	now:=time.Date(2026,1,1,6,0,0,0,time.UTC)
+	n:=func(v int64)*int64{return &v}
+	s:=opsSnapshot{SampledAt:now,CPUPercent:n(30),MemoryTotal:n(400),MemoryAvailable:n(100),
+		DiskTotal:n(100),DiskAvailable:n(101),Battery:n(65),
+		Local:map[string]opsProbe{"source":{Status:"pass"},"database":{Status:"fail"}},
+		Backup:opsBackup{At:now.Add(-49*time.Hour),Checksum:"pass",Decode:"pass"},
+		Certificates:map[string]time.Time{"license":now.Add(7*24*time.Hour),"admin":now.Add(-time.Second)}}
+	v:=opsPresentation(s,now,"24","")
+	if v.Freshness!="当前快照"||v.Age!="0 秒前"||v.Summary[0].Tone!="bad"||v.Summary[1].Tone!="neutral"||v.Summary[2].Tone!="bad"||v.Summary[3].Tone!="warn"{t.Fatalf("summary %+v",v.Summary)}
+	if !v.Resources[0].Known||v.Resources[0].Percent!=30||v.Resources[1].Percent!=75||v.Resources[2].Known||v.Resources[3].Percent!=65{t.Fatalf("resources %+v",v.Resources)}
+	if v.Certificates[0].Value!="即将到期"||v.Certificates[1].Value!="已到期"{t.Fatal("certificate deadlines")}
+	if v.Backup[3].Value!="未知"||v.Backup[5].Tone!="warn"{t.Fatal("backup inferred restore or missed age")}
+	for _,tc:=range []struct{sample time.Time;want string}{{time.Time{},"快照缺失"},{now.Add(-101*time.Second),"快照已过期"},{now.Add(6*time.Second),"采样时间异常"}}{
+		s.SampledAt=tc.sample;v=opsPresentation(s,now,"24","")
+		if v.Fresh||v.Freshness!=tc.want{t.Fatal("snapshot reason",v.Freshness)}
+		for _,r:=range v.Resources{if r.Known{t.Fatal("stale resource")}}
+		for _,r:=range v.Summary{if r.Tone!="neutral"{t.Fatal("stale summary")}}
+	}
+	if s:=summarizeOps("x","y",[]opsRow{{Tone:"good"},{Tone:"neutral"}});s.Tone!="neutral"{t.Fatal("partial evidence advertised as healthy")}
+}
