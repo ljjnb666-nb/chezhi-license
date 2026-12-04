@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/x509"
+	"encoding/binary"
 	"errors"
 	"time"
 	"unsafe"
@@ -249,6 +250,61 @@ func ChezhiLicenseAuthorizeWithLease(origin *C.uint8_t,originLen C.uint32_t,
 	if len(grant)!=sdk.LeaseGrantSize {return C.int32_t(sdk.UntrustedResponse)}
 	result.Encode(out[:sdk.ResultSize]);copy(out[sdk.ResultSize:],grant)
 	return C.int32_t(sdk.OK)
+}
+
+// Independent decision ABI v1: 32 bytes online result, one reason byte,
+// and 8 bytes big-endian denial revision. Only OK carries online metadata.
+// Only a verified precise Denied carries negative metadata. All other
+// outcomes (including generic Denied) leave the entire buffer zero.
+const decisionOutputSize = sdk.ResultSize + 1 + 8
+
+//export ChezhiLicenseDecisionABIVersion
+func ChezhiLicenseDecisionABIVersion() C.uint32_t { return 1 }
+
+//export ChezhiLicenseAuthorizeDecision
+func ChezhiLicenseAuthorizeDecision(origin *C.uint8_t,originLen C.uint32_t,
+	deployment *C.uint8_t,trusted *C.uint8_t,card *C.uint8_t,cardLen C.uint32_t,
+	device *C.uint8_t,signer C.chezhi_sign_fn,userContext unsafe.Pointer,
+	operation C.uint32_t,output *C.uint8_t,outputLen C.uint32_t,
+	ca *C.uint8_t,caLen C.uint32_t)(status C.int32_t) {
+	if output==nil || outputLen!=decisionOutputSize { return C.int32_t(sdk.InvalidInput) }
+	out:=unsafe.Slice((*byte)(unsafe.Pointer(output)),decisionOutputSize)
+	clear(out)
+	defer func(){if recover()!=nil {clear(out);status=C.int32_t(sdk.InternalFailure)}}()
+	if origin==nil || originLen==0 || originLen>2048 || deployment==nil || trusted==nil ||
+		card==nil || cardLen==0 || cardLen>100 || device==nil || signer==nil ||
+		operation<1 || operation>3 || (ca==nil)!=(caLen==0) || caLen>16384 {
+		return C.int32_t(sdk.InvalidInput)
+	}
+	var roots *x509.CertPool
+	if caLen!=0 {
+		cert,err:=x509.ParseCertificate(C.GoBytes(unsafe.Pointer(ca),C.int(caLen)))
+		if err!=nil || !cert.IsCA || !cert.BasicConstraintsValid || cert.KeyUsage&x509.KeyUsageCertSign==0 {
+			return C.int32_t(sdk.InvalidInput)
+		}
+		roots=x509.NewCertPool();roots.AddCert(cert)
+	}
+	var scope proof.Digest
+	copy(scope[:],C.GoBytes(unsafe.Pointer(deployment),32))
+	provider,err:=offlineProvider(device,signer,userContext)
+	if err!=nil {return C.int32_t(sdk.InvalidInput)}
+	d,s:=sdk.AuthorizeDecision(context.Background(),sdk.Config{
+		Origin:string(C.GoBytes(unsafe.Pointer(origin),C.int(originLen))),Deployment:scope,
+		TrustedKey:ed25519.PublicKey(C.GoBytes(unsafe.Pointer(trusted),32)),Roots:roots,
+	},proof.Operation(operation),string(C.GoBytes(unsafe.Pointer(card),C.int(cardLen))),provider)
+	switch s {
+	case sdk.OK:
+		if d.Reason!=0 || d.DenialRevision!=0 {return C.int32_t(sdk.UntrustedResponse)}
+		d.Online.Encode(out[:sdk.ResultSize])
+	case sdk.Denied:
+		if d.Online!=(sdk.Result{}) {return C.int32_t(sdk.UntrustedResponse)}
+		if d.Reason==0 && d.DenialRevision==0 {return C.int32_t(sdk.Denied)}
+		if d.Reason<proof.CardExpired || d.Reason>proof.DeviceRecoveryRequired ||
+			d.DenialRevision==0 || d.DenialRevision>1<<63-1 {return C.int32_t(sdk.UntrustedResponse)}
+		out[sdk.ResultSize]=byte(d.Reason)
+		binary.BigEndian.PutUint64(out[sdk.ResultSize+1:],d.DenialRevision)
+	}
+	return C.int32_t(s)
 }
 
 func main() {}
