@@ -1,0 +1,55 @@
+# M12.4 Automatic offline lease candidate
+
+Status: cryptographic foundation only; no public route or deployment enablement.
+Baseline: service 0b9d71a; desktop PR #7. The existing V2 online credential lasts
+at most five minutes; V1 offline grants at most seven days and never beyond the
+card expiry. V10 issuance actor is constrained to admin. Do not bypass that
+constraint, misattribute automatic issuance, or alter an installed migration.
+
+## Target contract
+
+- Online activation/validation/renewal remains unchanged for older clients.
+- New clients explicitly request a device-bound automatic lease after a valid
+  online decision. Proposed TTL 24 hours, capped by the paid expiry. Perpetual
+  cards still get bounded leases. The 24-hour window bounds offline revocation
+  exposure and is a proposed product default, not unlimited offline admission.
+- Do not accept a raw saved card or an expired/revoked lease as authority to
+  launch a protected operation. Campus operator authentication is independent.
+- A reachable service's authoritative denial stops new admission immediately.
+  Preserve safe cleanup, official client restoration and exit. Do not
+  misclassify TLS failure, HTTP 530, timeout, or a five-minute proof deadline
+  as paid card expiry.
+- Automatic lease construction reuses the existing signed grant wire and a
+  fresh signed offline request whose nonce is different from the online
+  challenge. The Windows pending-request checkpoint must be persisted before
+  dispatch; do not erase a still-valid active grant merely to request renewal.
+- For exact expiry/revocation/device mismatch wording, add an authenticated
+  versioned decision envelope bound to the outstanding request, scope, card,
+  device and revision. Keep generic denial for missing card/unproven device,
+  never trust arbitrary proxy error text. Older ABI and V2 JSON stay intact.
+
+## Remaining implementation gates
+
+1. Explicit versioned request/response and gateway allowlist; do not widen
+   existing routes or weaken strict JSON/size/rate policies.
+2. V11 reviewed migration or separate durable automatic issuance ledger with
+   a truthful actor and unique nonces, restricted runtime role, catalog
+   validation, backup/restore comparison and V10 to V11 recovery rehearsal.
+3. In the existing consumeProofChallenge transaction lock the card, verify
+   device proof and request, derive the post-mutation epoch, sign both outputs,
+   insert the automatic issuance ledger row, and return neither on failed
+   or ambiguous commit. Never authorize via a prior cached positive decision.
+4. SDK optional new ABI entry point and managed client counterpart. Verify
+   online signature, offline signature, expected full card hash correlation,
+   request nonce, scope, device and revision. Atomically promote the verified
+   lease with rollback/denial checkpoints. Older clients keep working.
+5. Renewal/backoff and cold startup tests on Windows, PostgreSQL 17/18,
+   negative/replay/concurrency/expiry/clock rollback tests, revalidation
+   after network availability, real authorized campus tests and production
+   deployment only after explicit approval.
+
+The new helper buildAutomaticOfflineLease is intentionally not connected to
+any HTTP route. Its unit tests cover bounded expiry, perpetual cards,
+different device, scope, altered decision/request, expired request/decision
+and signer mismatch. Passing tests do not establish atomic issuance, replay
+protection, end-to-end renewal, or readiness to release.
