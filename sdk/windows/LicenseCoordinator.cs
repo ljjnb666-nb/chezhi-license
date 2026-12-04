@@ -31,7 +31,15 @@ namespace Chezhi.Licensing
         internal void NetworkChanged(bool reachable) {state.NetworkChanged(reachable);}
         internal void CancelAttempt() {state.CancelAttempt();}
 
-        internal Task<bool> VerifyAsync(LicenseOperation operation,ulong minimumRevision=0)
+        // Optional application-owned durable lease exchange. It runs in
+        // the same physical native slot, before the online decision becomes
+        // admissible. It may retain the initial verified metadata only
+        // following a recorded transient failure (never a denial/trust error).
+        internal delegate LicenseStatus VerifiedOnlineFollowup(NativeLicenseClient sdk,WindowsDeviceKey key,
+            byte[] cardBytes,LicenseMetadata verified,out LicenseMetadata result);
+
+        internal Task<bool> VerifyAsync(LicenseOperation operation,ulong minimumRevision=0,
+            VerifiedOnlineFollowup followup=null)
         {
             lock(gate)
             {
@@ -44,8 +52,18 @@ namespace Chezhi.Licensing
                     {
                         LicenseStatus status=LicenseStatus.InternalFailure;
                         LicenseMetadata result=null;
-                        try {status=client.Authorize(operation,card,device,out result);}
-                        catch(Exception) {status=LicenseStatus.InternalFailure;}
+                        try
+                        {
+                            status=client.Authorize(operation,card,device,out result);
+                            if(status==LicenseStatus.Ok&&followup!=null&&state.CanFollowUp(ticket,result))
+                            {
+                                LicenseMetadata initial=result;
+                                status=followup(client,device,card,initial,out result);
+                                if(status==LicenseStatus.Ok&&(result==null||result.Revision<initial.Revision))
+                                {status=LicenseStatus.UntrustedResponse;result=null;}
+                            }
+                        }
+                        catch(Exception) {status=LicenseStatus.InternalFailure;result=null;}
                         lock(gate)
                         {
                             try {return state.Complete(ticket,status,result);}

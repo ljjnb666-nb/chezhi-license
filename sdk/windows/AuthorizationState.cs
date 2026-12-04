@@ -166,6 +166,19 @@ namespace Chezhi.Licensing
         // Every successfully started native call must complete exactly
         // once, including exceptions. Invalidation doesn't release the
         // physical in-flight slot until this callback arrives.
+        // No follow-up exchange after invalidation, rollback or an expired
+        // online decision. This check does not complete the ticket.
+        internal bool CanFollowUp(AuthorizationAttempt attempt,LicenseMetadata data)
+        {
+            lock(gate)
+            {
+                long now=ReadMonotonic(),utc=clock.UnixSeconds;
+                return attempt!=null&&Object.ReferenceEquals(attempt,inFlight)&&!terminal&&!invalidated&&!knownOffline&&
+                    data!=null&&data.IsValid(utc)&&data.Revision>=highestRevision&&data.Revision>=attempt.MinimumRevision&&
+                    now<AddBounded(attempt.StartedAt,(data.ExpiresAt-data.IssuedAt)*1000);
+            }
+        }
+
         internal bool Complete(AuthorizationAttempt attempt,LicenseStatus status,LicenseMetadata data)
         {
             lock(gate)
