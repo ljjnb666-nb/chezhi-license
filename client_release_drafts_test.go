@@ -297,3 +297,46 @@ func TestPostgresClientReleaseDraftRejectsRevokedSharedSession(t *testing.T) {
 		t.Fatalf("revoked session changed draft: %+v %v", draft, err)
 	}
 }
+
+func TestPublishReleaseDraftRejectsConcurrentReplacement(t *testing.T) {
+	dir := t.TempDir()
+	final := filepath.Join(dir, "revision.json")
+	ready := make(chan struct{})
+	type result struct {
+		data string
+		err  error
+	}
+	done := make(chan result, 2)
+	for _, data := range []string{"first", "second"} {
+		staged := filepath.Join(dir, data+".stage")
+		if err := os.WriteFile(staged, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			<-ready
+			done <- result{data, publishReleaseDraft(staged, final)}
+		}()
+	}
+	close(ready)
+
+	var winner string
+	conflicts := 0
+	for range 2 {
+		result := <-done
+		switch {
+		case result.err == nil:
+			if winner != "" {
+				t.Fatal("both writers published the same draft revision")
+			}
+			winner = result.data
+		case errors.Is(result.err, os.ErrExist):
+			conflicts++
+		default:
+			t.Fatalf("unexpected publication error: %v", result.err)
+		}
+	}
+	body, err := os.ReadFile(final)
+	if err != nil || string(body) != winner || conflicts != 1 {
+		t.Fatalf("winning revision was not retained: winner=%q body=%q conflicts=%d err=%v", winner, body, conflicts, err)
+	}
+}
