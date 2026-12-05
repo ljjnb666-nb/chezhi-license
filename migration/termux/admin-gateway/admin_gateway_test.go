@@ -150,3 +150,34 @@ func TestTranslatedBrowserRequestKeepsOnlyAppSession(t *testing.T) {
 		t.Fatal("external redirect accepted")
 	}
 }
+
+func TestReleaseDraftConfirmationRedirectStaysOnItsExactRoute(t *testing.T) {
+	proxy := sourceProxy(x509.NewCertPool())
+	const workspace = "/?view=client-releases"
+	tests := []struct {
+		name, method, path, location string
+		status                       int
+		allowed                      bool
+	}{
+		{"committed draft", http.MethodPost, workspace, workspace, http.StatusSeeOther, true},
+		{"other request", http.MethodPost, "/?view=cards", workspace, http.StatusSeeOther, false},
+		{"unexpected query", http.MethodPost, workspace + "&extra=1", workspace, http.StatusSeeOther, false},
+		{"GET response", http.MethodGet, workspace, workspace, http.StatusSeeOther, false},
+		{"wrong redirect code", http.MethodPost, workspace, workspace, http.StatusTemporaryRedirect, false},
+		{"extra destination query", http.MethodPost, workspace, workspace + "&extra=1", http.StatusSeeOther, false},
+		{"external destination", http.MethodPost, workspace, "//outside.invalid/" + workspace, http.StatusSeeOther, false},
+		{"missing request", "", "", workspace, http.StatusSeeOther, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			r := &http.Response{Header: make(http.Header), StatusCode: test.status}
+			r.Header.Set("Location", test.location)
+			if test.method != "" {
+				r.Request = httptest.NewRequest(test.method, "https://"+sourceHost+test.path, nil)
+			}
+			if err := proxy.ModifyResponse(r); (err == nil) != test.allowed {
+				t.Fatalf("redirect allowed = %t, want %t (error %v)", err == nil, test.allowed, err)
+			}
+		})
+	}
+}

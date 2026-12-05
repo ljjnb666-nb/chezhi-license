@@ -281,8 +281,12 @@ func sourceProxy(roots *x509.CertPool) *httputil.ReverseProxy {
 		},
 		ModifyResponse: func(r *http.Response) error {
 			r.Header.Set("Cache-Control", "private, no-store, max-age=0")
-			if location := r.Header.Get("Location"); location != "" {
-				if location != "/" && location != "/login" {
+			if location := r.Header.Get("Location"); location != "" && location != "/" && location != "/login" {
+				request := r.Request
+				// The draft POST uses a 303 back to its own workspace after the revision commits.
+				if location != "/?view=client-releases" || r.StatusCode != http.StatusSeeOther ||
+					request == nil || request.Method != http.MethodPost ||
+					request.URL.Path != "/" || request.URL.RawQuery != "view=client-releases" {
 					return errors.New("unexpected upstream redirect")
 				}
 			}
