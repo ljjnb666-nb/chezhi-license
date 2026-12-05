@@ -62,12 +62,14 @@ aside nav[aria-label="用户服务"]{flex-wrap:wrap;overflow:visible}
 <label>构建提交 <input name="commit" value="{{.Draft.Commit}}" maxlength="40" required></label>
 <label>更新策略 <select name="policy"><option value="normal">普通更新</option><option value="recommended" {{if eq .Draft.Policy "recommended"}}selected{{end}}>推荐更新</option></select></label>
 <label>灰度比例（%） <input type="number" name="rollout_percent" min="1" max="100" step="1" value="{{if .Draft.RolloutPercent}}{{.Draft.RolloutPercent}}{{end}}" placeholder="100"></label>
-<label>最低支持版本（全量时可填） <input name="minimum_version" value="{{.Draft.MinimumVersion}}" maxlength="17"></label>
+<label>最低支持版本（全量时可填） <input name="minimum_version" value="{{.Draft.MinimumVersion}}" maxlength="17" autocomplete="off"></label>
 <label>更新日志 <textarea name="notes" rows="4" maxlength="8192">{{.Draft.Notes}}</textarea></label>
+<input type="text" name="username" value="{{$.Principal.Name}}" autocomplete="username" hidden>
 <label>管理员密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
 <button name="action" value="save">保存草稿</button></form>
 {{if and .Draft.Revision .Digest .Active}}<form method="post" action="/?view=client-releases">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="channel" value="{{.Channel}}"><input type="hidden" name="revision" value="{{.Draft.Revision}}"><input type="hidden" name="manifest_digest" value="{{.Digest}}">
+<input type="text" name="username" value="{{$.Principal.Name}}" autocomplete="username" hidden>
 <label>管理员密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
 {{if .Release}}<button name="action" value="review">审核签名清单</button>{{else}}<button name="action" value="review-withdrawal">审核撤回清单</button>{{end}}</form>{{end}}
 {{else}}<p><strong>版本草稿暂不可用</strong></p><p class="muted">草稿目录未配置或暂不可用。请联系部署维护人员检查服务账号私有版本目录、访问权限及草稿完整性。配置完成后重新打开本页。</p><p class="caption">登记草稿不要求先开通更新域名，也不会向用户推送安装包。</p>{{end}}</div></section>

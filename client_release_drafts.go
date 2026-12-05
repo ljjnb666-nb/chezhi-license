@@ -97,8 +97,8 @@ func readReleaseDraft(root, channel string) (releaseDraft, error) {
 	return readDraftRevision(root, channel, revisions[len(revisions)-1])
 }
 
-// Commit the edit and its audit metadata in one immutable file. Linking
-// provides optimistic concurrency across processes without a stale lockfile.
+// Commit the edit and its audit metadata in one immutable file.
+// Publishing without replacement arbitrates concurrent editors across processes.
 func appendReleaseDraft(root, channel string, draft releaseDraft) error {
 	f, err := os.CreateTemp(root, ".release-draft-")
 	if err != nil {
@@ -108,7 +108,7 @@ func appendReleaseDraft(root, channel string, draft releaseDraft) error {
 	if err := errors.Join(json.NewEncoder(f).Encode(draft), f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	err = os.Link(f.Name(), filepath.Join(root, draftName(channel, draft.Revision)))
+	err = publishReleaseDraft(f.Name(), filepath.Join(root, draftName(channel, draft.Revision)))
 	if errors.Is(err, os.ErrExist) {
 		return errDraftConflict
 	}
