@@ -31,3 +31,5 @@ The worker is scheduled only. workers.dev and previews are disabled. Use an onbo
 ## Validation gates
 
 On Linux install runit and run python3 migration/termux/m87-r2/test_recovery.py -v. The fixture creates two actual runsv processes and two loopback listeners, keeps one at HTTP 503 across samples, exercises the real sv restart path and verifies the peer's process identity. It also covers operation locks, offline/dependency gates, interrupted restart, invalid ledger and stale snapshots. Logical time is accelerated in the fixture. Run node --test migration/termux/m87-r2/test_external.mjs for contract, perimeter scope, availability and notification transitions. Neither suite uses the phone, public ingress mutation or credentials.
+
+A running connector with an unavailable readiness endpoint enters `probe_unavailable_escalate` after six consecutive samples. Check the local connector and external probe; this state never authorizes an automatic restart. The watch snapshot and status output report `journal: degraded` if a journal write fails; status exits nonzero and the next sample retries without advancing the journal watermark.

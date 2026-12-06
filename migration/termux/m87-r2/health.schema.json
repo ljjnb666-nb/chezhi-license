@@ -40,7 +40,8 @@
           "admin": { "$ref": "#/$defs/probe" }
         }
       },
-      "wan_tcp_7844": { "type": ["boolean", "null"] }
+      "wan_tcp_7844": { "type": ["boolean", "null"] },
+      "journal": { "enum": ["ok", "degraded"] }
     }
   },
   "$defs": {

@@ -59,11 +59,16 @@ func TestPostgresServerProjectionParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock = now
+	if _, err := s.issue(30, 1, 75, "wechat", "Case-Sales-Suffix"); err != nil {
+		t.Fatal(err)
+	}
 	state := pgSnapshot(t, s)
 	// A legal order row without cards must not enter counts or pagination.
 	pgExec(t, s, "INSERT INTO chezhi_orders(ref,channel,cents,days,created) VALUES ('empty-order','wechat',10,30,$1)", sqlTime(now))
 	for _, test := range []struct{ section, raw string }{
 		{"overview", ""}, {"cards", "q=cASE&channel=wechat&page=2"},
+		{"cards", "order_ref=Case-Sales"}, {"cards", "order_ref=Case-Sales&page=2"},
+		{"cards", "order_ref=case-sales"}, {"cards", "order_ref=Case-Sales&channel=alipay"},
 		{"cards", "status=已过期"}, {"cards", "status=已解绑"}, {"cards", "status=已吊销"},
 		{"orders", "oc=wechat&oq=cASE"}, {"orders", "op=99"}, {"orders", ""}, {"orders", "oc=wechat"},
 		{"devices", "ds=已吊销"}, {"devices", "ds=已激活"}, {"devices", "ds=已过期"},

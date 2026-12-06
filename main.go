@@ -62,6 +62,7 @@ type Web struct {
 	token, csrf, host string
 }
 type View struct {
+	IssueDraft *issueDraft
 	Dashboard            Dashboard
 	Operations           Operations
 	Section              string
@@ -166,6 +167,13 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, "权限不足", 403)
 		return
 	}
+	if r.URL.Query().Has("order_ref") {
+		values := r.URL.Query()["order_ref"]
+		if len(values) != 1 || !validOrderRef(values[0]) {
+			http.Error(rw, "订单编号无效", http.StatusBadRequest)
+			return
+		}
+	}
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(rw, r.Body, 8192)
 		if e := parseScalarForm(r); e != nil {
@@ -214,6 +222,8 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			}
 			if e == nil {
 				v.Message = "已生成，请立即复制卡密。"
+			} else {
+				v.IssueDraft = makeIssueDraft(r.PostForm)
 			}
 		case "revoke", "unbind":
 			v.Section = "cards"
