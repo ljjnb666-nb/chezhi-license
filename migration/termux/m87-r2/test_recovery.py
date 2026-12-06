@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -136,6 +137,28 @@ class IncidentJournalTests(unittest.TestCase):
         records = [json.loads(path.read_text()) for path in files]
         self.assertEqual([entry["boottime"] for entry in records], [11, 10, 9, 8])
 
+    def test_sigterm_logs_stop_but_sigkill_leaves_only_last_sample(self):
+        for stop_signal, expected_last in ((signal.SIGTERM, "monitor_stopped"),
+                                           (signal.SIGKILL, "health_changed")):
+            directory = self.root / stop_signal.name
+            directory.mkdir()
+            path = directory / "incident.jsonl"
+            process = subprocess.Popen([sys.executable, __file__, "fixture-monitor", str(directory)],
+                                       stdout=subprocess.DEVNULL)
+            try:
+                wait_for(lambda: path.exists() and "health_changed" in path.read_text())
+                process.send_signal(stop_signal)
+                self.assertEqual(process.wait(timeout=10),
+                                 0 if stop_signal == signal.SIGTERM else -signal.SIGKILL)
+                events = [json.loads(line)["event"] for line in path.read_text().splitlines()]
+                self.assertEqual(events[0], "monitor_started")
+                self.assertEqual(events[-1], expected_last)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+
 
 class RecoveryTests(unittest.TestCase):
     def setUp(self):
@@ -245,6 +268,12 @@ class RecoveryTests(unittest.TestCase):
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "fixture":
         serve(int(sys.argv[2]), Path(sys.argv[3]))
+    elif len(sys.argv) > 1 and sys.argv[1] == "fixture-monitor":
+        os.umask(0o077)
+        root = Path(sys.argv[2])
+        recovery = watch.Recovery(root, Lab(root), "fixture")
+        recovery.load()
+        sys.exit(watch.run_monitor(recovery, "watch"))
     else:
         assert shutil.which("runsv") and shutil.which("sv"), "runit is required"
         unittest.main()
