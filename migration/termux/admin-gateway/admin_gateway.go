@@ -140,13 +140,22 @@ func allowedRoute(r *http.Request) bool {
 			return true // The origin validates the enumerated filters and owner role.
 		}
 		for name, values := range args {
+			if name == "order_ref" {
+				if (args.Get("view") != "" && args.Get("view") != "cards") ||
+					len(values) != 1 || len(values[0]) == 0 || len(values[0]) > 80 ||
+					strings.TrimSpace(values[0]) != values[0] || strings.ContainsRune(values[0], 0) {
+					return false
+				}
+				continue
+			}
 			if !filterNames[name] || len(values) != 1 || len(values[0]) > 128 {
 				return false
 			}
 		}
 		view := args.Get("view")
 		if r.Method == http.MethodPost {
-			return len(args) == 1 && (view == "issue" || view == "cards" || view == "plans" || view == "settings")
+			return len(args) == 1 && (view == "issue" || view == "cards" || view == "plans" || view == "settings") ||
+				len(args) == 2 && view == "cards" && args.Has("order_ref")
 		}
 		return view == "" || adminViews[view]
 	default:

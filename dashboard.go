@@ -40,7 +40,7 @@ type Dashboard struct {
 	Cards                                                 []Card
 	Audits                                                []Audit
 	QQ                                                    string
-	Q, Status, Channel                                    string
+	Q, Status, Channel, OrderRef                          string
 	Count, Page, Pages, AuditCount, AuditPage, AuditPages int
 	Prev, Next, AuditPrev, AuditNext                      string
 }
@@ -60,7 +60,7 @@ func pageNum(s string, n int) (int, int) {
 	return p, pages
 }
 func dashboardFilters(qq string, q url.Values) Dashboard {
-	d := Dashboard{QQ: qq, Q: strings.TrimSpace(q.Get("q")), Status: q.Get("status"), Channel: q.Get("channel")}
+	d := Dashboard{QQ: qq, Q: strings.TrimSpace(q.Get("q")), Status: q.Get("status"), Channel: q.Get("channel"), OrderRef: q.Get("order_ref")}
 	if len(d.Q) > 80 {
 		d.Q = ""
 	}
@@ -101,7 +101,7 @@ func buildDashboard(s State, now time.Time, q url.Values) Dashboard {
 			orders[c.SaleRef] = true
 			d.Stats.ManualCents += int64(c.AmountCents)
 		}
-		if d.Status != "" && st != d.Status || d.Channel != "" && c.Channel != d.Channel {
+		if d.OrderRef != "" && c.SaleRef != d.OrderRef || d.Status != "" && st != d.Status || d.Channel != "" && c.Channel != d.Channel {
 			continue
 		}
 		if d.Q != "" && !strings.Contains(strings.ToLower(c.Prefix), strings.ToLower(d.Q)) && !strings.Contains(strings.ToLower(c.SaleRef), strings.ToLower(d.Q)) {
@@ -127,6 +127,9 @@ func buildDashboard(s State, now time.Time, q url.Values) Dashboard {
 func (d *Dashboard) addLinks() {
 	link := func(p, ap int) string {
 		v := url.Values{"view": {"cards"}, "q": {d.Q}, "status": {d.Status}, "channel": {d.Channel}, "page": {strconv.Itoa(p)}, "ap": {strconv.Itoa(ap)}}
+		if d.OrderRef != "" {
+			v.Set("order_ref", d.OrderRef)
+		}
 		return "/?" + v.Encode()
 	}
 	if d.Page > 1 {
@@ -149,7 +152,7 @@ func adminSection(q url.Values) string {
 	case "overview", "issue", "cards", "audit", "settings", "orders", "devices", "plans", "account", "members", "backup":
 		return q.Get("view")
 	}
-	if q.Has("q") || q.Has("status") || q.Has("channel") || q.Has("page") {
+	if q.Has("order_ref") || q.Has("q") || q.Has("status") || q.Has("channel") || q.Has("page") {
 		return "cards"
 	}
 	if q.Has("ap") {
@@ -220,9 +223,9 @@ func adminError(err error) string {
 	case "invalid payment channel":
 		return "请选择有效的付款方式。"
 	case "sale reference required (max 80 bytes)":
-		return "请输入订单编号，或缩短过长的编号。"
+		return "请输入不超过 80 个 UTF-8 字节的订单编号（常用汉字最多约 26 个）。"
 	case "sale reference already issued":
-		return "该订单已生成卡密，请前往卡密管理查看。"
+		return "该订单已生成卡密，原文无法再次查看。请核对原订单的交付情况，不要更改订单编号重复发卡。"
 	case "confirm receipt / test before issuing":
 		return "请先确认订单信息。"
 	case "key collision; retry":

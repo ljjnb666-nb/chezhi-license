@@ -128,6 +128,39 @@ class IncidentJournalTests(unittest.TestCase):
         self.assertEqual(entries[-1]["connectors"]["admin"]["ready_http"], 503)
         self.assertEqual(entries[-1]["local"]["database"], "fail")
 
+    def test_failed_journal_reports_degraded_and_retries_same_sample(self):
+        device = Lab(self.root)
+        recovery = watch.Recovery(self.root, device, "test-boot", lambda: 1000)
+        recovery.load()
+        journal = self.journal()
+        path = self.root / "incident.jsonl"
+        path.mkdir()  # Open/rotation must fail independent of the test user's mode.
+        self.assertEqual(recovery.sample(False, journal)["journal"], "degraded")
+        self.assertIsNone(journal.last_written)
+        self.assertEqual(recovery.status()["journal"], "degraded")
+        path.rmdir()
+        self.assertEqual(recovery.sample(False, journal)["journal"], "ok")
+        entries = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual([entry["event"] for entry in entries], ["health_changed"])
+
+    def test_missing_probe_escalates_without_restart_and_recovers(self):
+        device = Lab(self.root)
+        recovery = watch.Recovery(self.root, device, "test-boot", lambda: 1000)
+        recovery.load()
+        current = {name: ("running", (i + 1, 1), 200)
+                   for i, name in enumerate(watch.TUNNELS)}
+        device.connector = current.__getitem__
+        device.restart = lambda _: self.fail("missing probe must never restart connector")
+        current["license"] = ("running", (1, 1), None)
+        for _ in range(watch.TRIGGER - 1):
+            self.assertEqual(recovery.sample(True)["connectors"]["license"]["state"], "probe_unavailable")
+        self.assertEqual(recovery.sample(True)["connectors"]["license"]["state"], "probe_unavailable_escalate")
+        self.assertEqual(recovery.status()["connectors"]["license"]["state"], "probe_unavailable_escalate")
+        current["license"] = ("running", (1, 1), 200)
+        self.assertEqual(recovery.sample(True)["connectors"]["license"]["state"], "ready")
+        current["license"] = ("running", (1, 1), None)
+        self.assertEqual(recovery.sample(True)["connectors"]["license"]["state"], "probe_unavailable")
+
     def test_rotation_bounds_log_and_retains_latest_events(self):
         journal = self.journal(max_bytes=180)
         for tick in range(12):

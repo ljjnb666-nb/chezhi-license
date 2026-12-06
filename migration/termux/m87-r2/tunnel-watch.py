@@ -178,6 +178,7 @@ class Recovery:
         self.ledger = {}
         self.failures = dict.fromkeys(TUNNELS, 0)
         self.good = dict.fromkeys(TUNNELS, 0)
+        self.missing_probe = dict.fromkeys(TUNNELS, 0)
         self.identities = dict.fromkeys(TUNNELS)
         self.next_turn = 0
 
@@ -233,7 +234,7 @@ class Recovery:
     def dependencies(name, local):
         return all(local[layer]["status"] == "pass" for layer in ("source", "database", name+"_gateway"))
 
-    def sample(self, allow_restart):
+    def sample(self, allow_restart, journal=None):
         local = self.device.local()
         samples = {name: self.device.connector(name) for name in TUNNELS}
         wan = self.device.wan() if any(mode == "running" and code == 503
@@ -244,7 +245,9 @@ class Recovery:
             record = self.ledger[name]
             if self.identities[name] != identity:
                 self.identities[name] = identity
-                self.failures[name] = self.good[name] = 0
+                self.failures[name] = self.good[name] = self.missing_probe[name] = 0
+            if mode != "running" or code in (200, 503):
+                self.missing_probe[name] = 0
             if mode != "running" or code != 200:
                 self.good[name] = 0
             if mode != "running" or code != 503 or not wan or not self.dependencies(name, local):
@@ -258,7 +261,9 @@ class Recovery:
                     record.update(attempts=0, retry_at=0, result="none")
                     self.persist()
             elif code != 503:
-                state = "probe_unavailable"
+                self.missing_probe[name] = min(self.missing_probe[name] + 1, TRIGGER)
+                state = ("probe_unavailable_escalate" if self.missing_probe[name] >= TRIGGER
+                         else "probe_unavailable")
             elif not self.dependencies(name, local):
                 state = "local_dependency_failed"
             elif not wan:
@@ -288,6 +293,8 @@ class Recovery:
                     "connectors": connectors, "local": local, "wan_tcp_7844": wan,
                     "public": {"license_contract": outcome("unknown", "external_probe_required"),
                                "admin": outcome("unknown", "authenticated_probe_required")}}
+        if journal is not None:
+            snapshot["journal"] = "ok" if journal.observe(snapshot) else "degraded"
         write_json(self.base / "health.json", snapshot)
         return snapshot
 
@@ -317,9 +324,21 @@ class Recovery:
         return data
 
 
+class ObservableRotatingHandler(RotatingFileHandler):
+    def handleError(self, record):
+        # The stdlib handles write and rollover errors internally. Expose failure
+        # to the caller without printing paths, exception data or probe payload.
+        self.failed = True
+
+    def write(self, record):
+        self.failed = False
+        self.emit(record)
+        return not self.failed
+
+
 class IncidentJournal:
     def __init__(self, base, boot, max_bytes=256 * 1024):
-        self.handler = RotatingFileHandler(base / "incident.jsonl", maxBytes=max_bytes,
+        self.handler = ObservableRotatingHandler(base / "incident.jsonl", maxBytes=max_bytes,
                                            backupCount=3, encoding="utf-8", delay=True)
         self.boot = boot
         self.previous = None
@@ -328,7 +347,7 @@ class IncidentJournal:
     def record(self, event, boottime, **fields):
         entry = {"utc": time.strftime("%FT%TZ", time.gmtime()), "boot": self.boot,
                  "boottime": boottime, "event": event, **fields}
-        self.handler.emit(logging.makeLogRecord({"msg": json.dumps(entry, allow_nan=False)}))
+        return self.handler.write(logging.makeLogRecord({"msg": json.dumps(entry, allow_nan=False)}))
 
     def observe(self, data):
         # Persist only the outcomes produced by probes, never subprocess output,
@@ -349,9 +368,11 @@ class IncidentJournal:
         elif boottime - self.last_written >= JOURNAL_HEARTBEAT:
             event = "heartbeat"
         else:
-            return
-        self.record(event, boottime, **state)
+            return True
+        if not self.record(event, boottime, **state):
+            return False
         self.previous, self.last_written = state, boottime
+        return True
 
 
 def run_monitor(recovery, command):
@@ -369,9 +390,9 @@ def run_monitor(recovery, command):
         journal.record("monitor_started", recovery.clock())
         previous = {}
         while not stopped.is_set():
-            data = recovery.sample(True)
-            journal.observe(data)
+            data = recovery.sample(True, journal)
             states = {k: v["state"] for k, v in data["connectors"].items()}
+            states["journal"] = data["journal"]
             if states != previous:
                 print(data["sample_utc"], json.dumps(states), flush=True)
                 previous = states
@@ -396,7 +417,7 @@ def main(command):
     if command == "--status":
         data = recovery.status()
         print(json.dumps(data))
-        return 0 if (data["monitor"] == "fresh" and all(x["state"] == "ready" for x in data["connectors"].values())
+        return 0 if (data["monitor"] == "fresh" and data.get("journal") != "degraded" and all(x["state"] == "ready" for x in data["connectors"].values())
                      and all(x["status"] == "pass" for x in data["local"].values())) else 1
     if command not in ("watch", "--once"):
         return 2
