@@ -83,6 +83,60 @@ def serve(port, directory):
     HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
+class IncidentJournalTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def journal(self, max_bytes=256 * 1024):
+        journal = watch.IncidentJournal(self.root, "test-boot", max_bytes=max_bytes)
+        self.addCleanup(journal.handler.close)
+        return journal
+
+    def test_health_changes_heartbeat_and_probe_detail_exclusion(self):
+        journal = self.journal()
+        sample = {
+            "connectors": {
+                name: {"state": "ready", "ready_http": 200, "attempts": 0,
+                       "last_attempt_result": "none", "raw_output": "sensitive"}
+                for name in watch.TUNNELS
+            },
+            "local": {name: watch.outcome("pass", "sensitive")
+                      for name in ("source", "database", "license_gateway", "admin_gateway")},
+            "wan_tcp_7844": None,
+            "boottime": 1,
+        }
+        journal.observe(sample)
+        sample["boottime"] = 31
+        journal.observe(sample)
+        sample["boottime"] = watch.JOURNAL_HEARTBEAT + 1
+        journal.observe(sample)
+        sample["boottime"] += 30
+        sample["local"]["database"]["status"] = "fail"
+        sample["connectors"]["admin"].update(state="local_dependency_failed", ready_http=503)
+        journal.observe(sample)
+
+        content = (self.root / "incident.jsonl").read_text()
+        self.assertNotIn("sensitive", content)
+        entries = [json.loads(line) for line in content.splitlines()]
+        self.assertEqual([entry["event"] for entry in entries],
+                         ["health_changed", "heartbeat", "health_changed"])
+        self.assertEqual(entries[0]["boot"], "test-boot")
+        self.assertEqual(entries[0]["connectors"]["admin"]["ready_http"], 200)
+        self.assertEqual(entries[-1]["connectors"]["admin"]["ready_http"], 503)
+        self.assertEqual(entries[-1]["local"]["database"], "fail")
+
+    def test_rotation_bounds_log_and_retains_latest_events(self):
+        journal = self.journal(max_bytes=180)
+        for tick in range(12):
+            journal.record("monitor_started", tick)
+        files = sorted(self.root.glob("incident.jsonl*"))
+        self.assertEqual(len(files), 4)
+        records = [json.loads(path.read_text()) for path in files]
+        self.assertEqual([entry["boottime"] for entry in records], [11, 10, 9, 8])
+
+
 class RecoveryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
