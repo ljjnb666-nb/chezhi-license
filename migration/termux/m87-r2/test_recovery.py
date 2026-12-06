@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -81,6 +82,82 @@ def serve(port, directory):
     if poison.exists():
         poison.unlink()
     HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+
+
+class IncidentJournalTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def journal(self, max_bytes=256 * 1024):
+        journal = watch.IncidentJournal(self.root, "test-boot", max_bytes=max_bytes)
+        self.addCleanup(journal.handler.close)
+        return journal
+
+    def test_health_changes_heartbeat_and_probe_detail_exclusion(self):
+        journal = self.journal()
+        sample = {
+            "connectors": {
+                name: {"state": "ready", "ready_http": 200, "attempts": 0,
+                       "last_attempt_result": "none", "raw_output": "sensitive"}
+                for name in watch.TUNNELS
+            },
+            "local": {name: watch.outcome("pass", "sensitive")
+                      for name in ("source", "database", "license_gateway", "admin_gateway")},
+            "wan_tcp_7844": None,
+            "boottime": 1,
+        }
+        journal.observe(sample)
+        sample["boottime"] = 31
+        journal.observe(sample)
+        sample["boottime"] = watch.JOURNAL_HEARTBEAT + 1
+        journal.observe(sample)
+        sample["boottime"] += 30
+        sample["local"]["database"]["status"] = "fail"
+        sample["connectors"]["admin"].update(state="local_dependency_failed", ready_http=503)
+        journal.observe(sample)
+
+        content = (self.root / "incident.jsonl").read_text()
+        self.assertNotIn("sensitive", content)
+        entries = [json.loads(line) for line in content.splitlines()]
+        self.assertEqual([entry["event"] for entry in entries],
+                         ["health_changed", "heartbeat", "health_changed"])
+        self.assertEqual(entries[0]["boot"], "test-boot")
+        self.assertEqual(entries[0]["connectors"]["admin"]["ready_http"], 200)
+        self.assertEqual(entries[-1]["connectors"]["admin"]["ready_http"], 503)
+        self.assertEqual(entries[-1]["local"]["database"], "fail")
+
+    def test_rotation_bounds_log_and_retains_latest_events(self):
+        journal = self.journal(max_bytes=180)
+        for tick in range(12):
+            journal.record("monitor_started", tick)
+        files = sorted(self.root.glob("incident.jsonl*"))
+        self.assertEqual(len(files), 4)
+        records = [json.loads(path.read_text()) for path in files]
+        self.assertEqual([entry["boottime"] for entry in records], [11, 10, 9, 8])
+
+    def test_sigterm_logs_stop_but_sigkill_leaves_only_last_sample(self):
+        for stop_signal, expected_last in ((signal.SIGTERM, "monitor_stopped"),
+                                           (signal.SIGKILL, "health_changed")):
+            directory = self.root / stop_signal.name
+            directory.mkdir()
+            path = directory / "incident.jsonl"
+            process = subprocess.Popen([sys.executable, __file__, "fixture-monitor", str(directory)],
+                                       stdout=subprocess.DEVNULL)
+            try:
+                wait_for(lambda: path.exists() and "health_changed" in path.read_text())
+                process.send_signal(stop_signal)
+                self.assertEqual(process.wait(timeout=10),
+                                 0 if stop_signal == signal.SIGTERM else -signal.SIGKILL)
+                events = [json.loads(line)["event"] for line in path.read_text().splitlines()]
+                self.assertEqual(events[0], "monitor_started")
+                self.assertEqual(events[-1], expected_last)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
 
 
 class RecoveryTests(unittest.TestCase):
@@ -191,6 +268,12 @@ class RecoveryTests(unittest.TestCase):
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "fixture":
         serve(int(sys.argv[2]), Path(sys.argv[3]))
+    elif len(sys.argv) > 1 and sys.argv[1] == "fixture-monitor":
+        os.umask(0o077)
+        root = Path(sys.argv[2])
+        recovery = watch.Recovery(root, Lab(root), "fixture")
+        recovery.load()
+        sys.exit(watch.run_monitor(recovery, "watch"))
     else:
         assert shutil.which("runsv") and shutil.which("sv"), "runit is required"
         unittest.main()

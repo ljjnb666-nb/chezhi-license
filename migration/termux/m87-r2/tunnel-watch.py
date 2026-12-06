@@ -4,14 +4,18 @@ import contextlib
 import fcntl
 import http.client
 import json
+import logging
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 TUNNELS = ("license", "admin")
@@ -20,6 +24,7 @@ TRIGGER = 6
 BACKOFF = (300, 600, 1200)
 MAX_AGE = 100
 SCHEMA = "chezhi.health.v1"
+JOURNAL_HEARTBEAT = 300
 
 
 def now():
@@ -312,6 +317,76 @@ class Recovery:
         return data
 
 
+class IncidentJournal:
+    def __init__(self, base, boot, max_bytes=256 * 1024):
+        self.handler = RotatingFileHandler(base / "incident.jsonl", maxBytes=max_bytes,
+                                           backupCount=3, encoding="utf-8", delay=True)
+        self.boot = boot
+        self.previous = None
+        self.last_written = None
+
+    def record(self, event, boottime, **fields):
+        entry = {"utc": time.strftime("%FT%TZ", time.gmtime()), "boot": self.boot,
+                 "boottime": boottime, "event": event, **fields}
+        self.handler.emit(logging.makeLogRecord({"msg": json.dumps(entry, allow_nan=False)}))
+
+    def observe(self, data):
+        # Persist only the outcomes produced by probes, never subprocess output,
+        # endpoint URLs, headers, or response bodies.
+        state = {
+            "connectors": {
+                name: {field: data["connectors"][name][field]
+                       for field in ("state", "ready_http", "attempts", "last_attempt_result")}
+                for name in TUNNELS
+            },
+            "local": {name: data["local"][name]["status"]
+                      for name in ("source", "database", "license_gateway", "admin_gateway")},
+            "wan_tcp_7844": data["wan_tcp_7844"],
+        }
+        boottime = data["boottime"]
+        if state != self.previous:
+            event = "health_changed"
+        elif boottime - self.last_written >= JOURNAL_HEARTBEAT:
+            event = "heartbeat"
+        else:
+            return
+        self.record(event, boottime, **state)
+        self.previous, self.last_written = state, boottime
+
+
+def run_monitor(recovery, command):
+    if command == "--once":
+        data = recovery.sample(False)
+        states = {k: v["state"] for k, v in data["connectors"].items()}
+        print(data["sample_utc"], json.dumps(states), flush=True)
+        return 0
+
+    journal = IncidentJournal(recovery.base, recovery.boot)
+    stopped = threading.Event()
+    handlers = {sig: signal.signal(sig, lambda *_: stopped.set())
+                for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        journal.record("monitor_started", recovery.clock())
+        previous = {}
+        while not stopped.is_set():
+            data = recovery.sample(True)
+            journal.observe(data)
+            states = {k: v["state"] for k, v in data["connectors"].items()}
+            if states != previous:
+                print(data["sample_utc"], json.dumps(states), flush=True)
+                previous = states
+            stopped.wait(INTERVAL)
+        journal.record("monitor_stopped", recovery.clock())
+    except Exception:
+        journal.record("monitor_failed", recovery.clock())
+        raise
+    finally:
+        journal.handler.close()
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+    return 0
+
+
 def main(command):
     os.umask(0o077)
     base = Path.home() / ".chezhi-r2"
@@ -333,16 +408,7 @@ def main(command):
         except (ValueError, TypeError, KeyError):
             print("invalid recovery ledger; operator review required", file=sys.stderr)
             return 4
-        previous = {}
-        while True:
-            data = recovery.sample(command == "watch")
-            states = {k: v["state"] for k, v in data["connectors"].items()}
-            if states != previous:
-                print(data["sample_utc"], json.dumps(states), flush=True)
-                previous = states
-            if command == "--once":
-                return 0
-            time.sleep(INTERVAL)
+        return run_monitor(recovery, command)
 
 
 if __name__ == "__main__":
