@@ -647,7 +647,8 @@ func (p *postgresStore) serverReady(ctx context.Context) bool {
 	err := p.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM chezhi_owner)
       AND EXISTS(SELECT FROM chezhi_config)
       AND to_regclass('public.chezhi_sessions') IS NOT NULL
-      AND to_regclass('public.chezhi_rate_limits') IS NOT NULL`).Scan(&ready)
+      AND to_regclass('public.chezhi_rate_limits') IS NOT NULL
+      AND (to_regnamespace('chezhi_card_recovery') IS NOT NULL) = $1`, p.cardVault != nil).Scan(&ready)
 	if err != nil || !ready { return false }
 	if p.cardVault != nil {
 		return p.transaction(ctx,&sql.TxOptions{ReadOnly:true},p.cardVault.checkPolicy)==nil
