@@ -35,6 +35,7 @@ func TestPostgresCardRecoveryStartupRestrictedRole(t *testing.T) {
 	s,dsn:=postgresFixture(t)
 	pgInitialize(t,s)
 	ctx:=context.Background()
+	if err:=s.pg.initializeOwner(ctx,"isolated recovery readiness owner password");err!=nil {t.Fatal(err)}
 	var name string
 	if err:=s.pg.db.QueryRow("SELECT current_database()").Scan(&name);err!=nil {t.Fatal(err)}
 	if err:=s.pg.offlineSecurity(ctx,name,"test");err!=nil {t.Fatal(err)}
@@ -83,6 +84,7 @@ func TestPostgresCardRecoveryStartupRestrictedRole(t *testing.T) {
 	release,err:=p.attachDeployment(ctx,"test")
 	if err!=nil {t.Fatal(err)}
 	defer release()
+	if p.serverReady(ctx) {t.Fatal("readiness accepted registered recovery schema without a vault")}
 	c:=serverConfig{demo:true,secure:true,cardRecoveryMode:"development",cardRecoveryActive:newFile,cardRecoveryRetained:[]string{oldFile}}
 	if err:=p.configureCardRecovery(ctx,serverConfig{demo:true});err==nil {t.Fatal("registered schema disabled")}
 	bad:=c
@@ -100,6 +102,11 @@ func TestPostgresCardRecoveryStartupRestrictedRole(t *testing.T) {
 	pgExec(t,s,"REVOKE SELECT ON chezhi_card_recovery.reveal_audit FROM PUBLIC")
 	if err:=p.configureCardRecovery(ctx,c);err!=nil {t.Fatal("valid restricted startup rejected",err)}
 	if p.cardVault==nil {t.Fatal("vault not configured")}
+	if !p.serverReady(ctx) {t.Fatal("valid configured recovery server not ready")}
+	pgExec(t,s,`UPDATE chezhi_card_recovery.policy SET active_key_id=$1 WHERE singleton`,oldID[:])
+	if p.serverReady(ctx) {t.Fatal("readiness accepted mismatched active key policy")}
+	pgExec(t,s,`UPDATE chezhi_card_recovery.policy SET active_key_id=$1 WHERE singleton`,newID[:])
+	if !p.serverReady(ctx) {t.Fatal("readiness did not recover after policy restoration")}
 	// Use the real restricted connection for the issuance transaction.
 	if keys,err:=(&Store{pg:p,now:s.now}).issue(30,1,0,"test","restricted-startup-issue","admin");err!=nil||len(keys)!=1 {t.Fatal("restricted issuance failed",err)}
 	for _,q:=range []string{
