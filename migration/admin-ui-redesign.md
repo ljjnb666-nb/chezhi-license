@@ -13,8 +13,9 @@ existing Go templates rather than embedding the 137 static mock snapshots.
 - Offline issuance remains a separate real server-rendered workflow, with
   matched palette, steps, responsive content/guide layout and right-aligned actions.
 - No new frontend runtime, CDN, synthetic metrics, storage or database migration.
-- Existing routes and pagination remain authoritative. True new member/lease
-  pagination and the secure card reveal dialog remain follow-up work.
+- Existing routes and pagination remain authoritative. Member/lease and
+  release history pagination are now implemented; the secure card reveal
+  dialog remains follow-up work.
   Native per-card disclosure menus and progressive section navigation are
   implemented for operations, release channels, members and account security.
   Section navigation uses fragment links; it is presentation-only, not a
@@ -79,3 +80,15 @@ cards and account views, and progressive no-JavaScript fallback. No real
 credentials or production data are used. The visual design is an adaptation,
 not a pixel-level comparison with every approved preview snapshot. PostgreSQL
 lease browser coverage and production deployment acceptance are separate.
+
+## Populated lease browser acceptance
+
+The existing empty production-template matrix now also exercises populated
+lease pages rendered by the actual Go template (20/6 automatic records,
+2 manual records), full 80-byte order text, real pagination links, source
+selection, refresh, an out-of-range empty page and the 503 error projection
+at seven widths including the 1120/1121 responsive boundary. Screenshots
+are synthetic, contain no real secrets, and are included in the existing
+CI evidence artifact. These are rendered-template browser checks, not a live
+PostgreSQL browser session; the separate PostgreSQL HTTP test checks actual
+query paging and authorization. Production acceptance remains outstanding.

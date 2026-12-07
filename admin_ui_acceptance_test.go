@@ -31,12 +31,47 @@ func TestAdminUIAcceptanceFixtures(t *testing.T) {
 		switch section{
 		case "server":v.Ops=opsPresentation(opsSnapshot{},now,"24","")
 		case "client-releases":v.ClientReleases=[]clientReleaseView{{Channel:"stable",State:"无有效签名清单"},{Channel:"internal",State:"无有效签名清单"}}
-		case "lease-history":v.LeaseHistory=&leaseHistoryView{}
+		case "lease-history":v.LeaseHistory=&leaseHistoryView{Page:1}
 		}
 		var b bytes.Buffer
 		if err:=page.Execute(&b,v);err!=nil{t.Fatal(section,err)}
 		if strings.Count(b.String(),`aria-current="page"`)!=1{t.Fatal("selected navigation",section)}
 		save(section,&b)
+	}
+	// Use the actual view projection and route link builder, not hand-written
+	// HTML. These are synthetic display records, not signed grants.
+	const longOrder = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZAB"
+	leaseRows:=func(start,count int,source string)[]leaseHistoryRow{
+		rows:=make([]leaseHistoryRow,0,count)
+		for i:=start;i<start+count;i++{
+			state:="账本期限内，未确认客户端状态"
+			switch i%5{
+			case 1:state="卡密已吊销"
+			case 2:state="卡密已过期"
+			case 3:state="授权版本或绑定已变化"
+			case 4:state="租约已到期"
+			}
+			issued:=now.Add(-time.Duration(i)*time.Hour)
+			rows=append(rows,leaseHistoryRow{Prefix:"ABCDE",Order:longOrder,Source:source,Device:"abcdef123456",State:state,Revision:int64(i+1),Issued:issued,Expires:issued.Add(7*24*time.Hour)})
+		}
+		return rows
+	}
+	for _,item:=range []struct{name,actor string;number int;rows []leaseHistoryRow;more bool;failure bool}{
+		{"lease-auto-1","automatic",1,leaseRows(0,20,"自动签发"),true,false},
+		{"lease-auto-2","automatic",2,leaseRows(20,6,"自动签发"),false,false},
+		{"lease-auto-3","automatic",3,nil,false,false},
+		{"lease-admin-1","admin",1,leaseRows(0,2,"人工签发"),false,false},
+		{"lease-error","automatic",2,nil,false,true},
+	}{
+		v:=base;v.Section="lease-history"
+		history:=leaseHistoryView{Actor:item.actor,Page:item.number,Rows:item.rows,More:item.more}
+		if item.number>1&&!item.failure{history.Prev=leaseHistoryLink(item.actor,item.number-1)}
+		if item.more{history.Next=leaseHistoryLink(item.actor,item.number+1)}
+		v.LeaseHistory=&history
+		if item.failure{v.Error="暂时无法读取租约记录，请稍后刷新。"}
+		var rendered bytes.Buffer
+		if err:=page.Execute(&rendered,v);err!=nil{t.Fatal(item.name,err)}
+		save(item.name,&rendered)
 	}
 	var b bytes.Buffer
 	if err:=purchasePage.Execute(&b,struct{QQ string;Plans []Plan;Production bool}{"----------",defaultPlans(),true});err!=nil{t.Fatal(err)}
