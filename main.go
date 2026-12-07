@@ -376,6 +376,7 @@ func run(ctx context.Context, args []string) error {
 				fmt.Println("CheZhi License: run without arguments for the configured mode, or pass a local JSON data directory.")
 				fmt.Println("Commands: health-probe, license-key-generate, db-init, db-check, db-import, db-owner-init, db-owner-reset, db-set-mode, db-recover-security, db-set-signing-key, db-signing-info.")
 				fmt.Println("Dashboard projection maintenance: db-projection-install, db-projection-rebuild, db-projection-disable, db-check --projection.")
+				fmt.Println("Card recovery maintenance: db-card-recovery-status, db-card-recovery-migrate, db-card-recovery-export, db-card-recovery-restore.")
 				fmt.Println("See migration/SERVER.md for standalone configuration.")
 				return nil
 			}
@@ -392,6 +393,8 @@ func run(ctx context.Context, args []string) error {
 				return errors.New("usage: license-key-generate <new-protected-file>")
 			}
 			return generateSigningKey(args[1])
+		case "db-card-recovery-status":
+			return cardRecoveryStatusCommand(ctx,args)
 		case "db-card-recovery-migrate":
 			return cardRecoveryMigrationCommand(ctx, args)
 		case "db-card-recovery-export", "db-card-recovery-restore":

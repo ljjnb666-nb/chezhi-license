@@ -83,5 +83,7 @@ func cardRecoveryMigrationCommand(ctx context.Context,args []string) error {
 	p,err:=openPostgres(ctx,dsn)
 	if err!=nil { return err }
 	defer p.db.Close()
-	return p.migrateCardRecoveryMode(ctx,args[1],args[2],ring,mode)
+	err=p.migrateCardRecoveryMode(ctx,args[1],args[2],ring,mode)
+	if errors.Is(err,errCommitUnknown) { return errors.New("V12 migration commit outcome unknown; keep service stopped and run db-card-recovery-status with the same target, role and key") }
+	return err
 }

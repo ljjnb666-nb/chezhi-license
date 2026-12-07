@@ -221,3 +221,19 @@ refused. Production rollout and rollback rehearsal remain required.
 ## Upgrade and rollback fence
 
 M10's legacy program-only upgrade, rollback and restore-test must hold on V12 or any unregistered recovery schema. It does not coordinate vault archives with native business backups. Its ordinary dump excludes sealed table data and rejects recovery-schema archive TOCs. Do not bypass the existing candidate schema check. Before migration, a verified V11 binary/config pair can be retained; after V12 commits, use forward recovery, not automatic schema downgrade or stale snapshot replacement. A separate reviewed stopped-maintenance and paired backup procedure is required before actual deployment.
+
+## Interrupted migration classification
+
+Keep all origin instances and cooperating supervisors stopped. Run the exact
+candidate binary's `db-card-recovery-status <database-name> <runtime-role>`
+with the same explicit mode and protected key files. It obtains an exclusive
+deployment lock and reads committed migration history, catalog, deployment
+identity, data, policy, available ciphertext authentication and role grants
+without changing rows. `V11_UNMIGRATED` means no V12 registration or schema;
+`V12_REGISTERED` means the checked V12 structures and keys match. Any other
+result is HOLD. Neither success marker authorizes restart or rollback, nor
+proves a restored archive contains every expected sealed row. A commit-unknown
+migration error explicitly directs the operator to this classification instead
+of retrying DDL. After V12 registration use forward recovery; never drop V12
+or restore a stale backup automatically. Final paired backup and actual
+stopped-maintenance rehearsal remain mandatory.
