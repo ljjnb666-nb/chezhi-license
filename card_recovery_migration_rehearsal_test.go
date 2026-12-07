@@ -77,7 +77,7 @@ func TestPostgresCardRecoveryV12MigrationRehearsal(t *testing.T) {
 			if fail {
 				return injected
 			}
-			return nil
+			return verifyCardRecoveryCatalog(ctx, tx)
 		})
 	}
 
@@ -126,6 +126,17 @@ func TestPostgresCardRecoveryV12MigrationRehearsal(t *testing.T) {
 		t.Fatal("offline migration rehearsal failed", err)
 	}
 	assertState(true)
+	checkCatalog := func() error {
+		return s.pg.runTransaction(ctx, &sql.TxOptions{ReadOnly:true}, verifyCardRecoveryCatalog)
+	}
+	if err := checkCatalog(); err != nil { t.Fatal("valid recovery catalog rejected", err) }
+	pgExec(t,s,"ALTER TABLE chezhi_card_recovery.sealed DROP CONSTRAINT sealed_key_id_nonce_key")
+	if err := checkCatalog(); err == nil { t.Fatal("missing nonce uniqueness accepted") }
+	pgExec(t,s,"ALTER TABLE chezhi_card_recovery.sealed ADD CONSTRAINT sealed_key_id_nonce_key UNIQUE(key_id,nonce)")
+	pgExec(t,s,"ALTER TABLE chezhi_card_recovery.policy ADD COLUMN unexpected text")
+	if err := checkCatalog(); err == nil { t.Fatal("unexpected column accepted") }
+	pgExec(t,s,"ALTER TABLE chezhi_card_recovery.policy DROP COLUMN unexpected")
+	if err := checkCatalog(); err != nil { t.Fatal("restored catalog rejected", err) }
 	var policies, sealed, reveals int
 	if err := s.pg.db.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM chezhi_card_recovery.policy WHERE namespace=$1 AND active_key_id=$2),

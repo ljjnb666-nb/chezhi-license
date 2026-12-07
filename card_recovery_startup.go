@@ -71,6 +71,7 @@ func (p *postgresStore) configureCardRecovery(ctx context.Context,c serverConfig
 	check,cancel:=context.WithTimeout(ctx,2*time.Minute)
 	defer cancel()
 	err=p.runTransaction(check,&sql.TxOptions{ReadOnly:true,Isolation:sql.LevelRepeatableRead},func(ctx context.Context,tx *sql.Tx)error{
+		if err:=verifyCardRecoveryCatalog(ctx,tx);err!=nil{return err}
 		if err:=verifyCardRecoveryRuntime(ctx,tx);err!=nil{return err}
 		var namespace []byte
 		if err:=tx.QueryRowContext(ctx,`SELECT namespace FROM chezhi_card_recovery.policy WHERE singleton`).Scan(&namespace);err!=nil||len(namespace)!=len(adapter.namespace){return errDatabase}
