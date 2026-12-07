@@ -48,10 +48,13 @@ key ID, with a foreign key from sealed rows to that namespace. Each issue
 and reveal checks the configured ring against database policy. The internal
 single-card reveal operation requires the shared owner session, current
 account revision, current owner credential revision and unexpired session;
-it locks the session and commits a metadata-only audit before returning
+it holds the existing shared account lock against logout and credential
+changes and commits a metadata-only audit before returning
 plaintext. Errors including missing historical rows, wrong policy, invalid
 session and failed audit return no plaintext. Runtime activation, HTTP/CSRF,
 privilege rehearsal, backup and authenticated startup checks remain pending.
+The candidate grant script separates policy SELECT, sealed SELECT/INSERT,
+and audit INSERT. It is not included in the normal grant script.
 The policy is provisioned and rotated only inside the isolated fixture;
 production offline maintenance commands are not implemented.
 

@@ -105,13 +105,13 @@ func (p *postgresStore) revealCard(ctx context.Context, cardID string) (string, 
 		if _, err := lockAccountRevision(ctx, tx, false); err != nil {
 			return err
 		}
-		// Lock the actual session row against concurrent logout. Also verify
-		// its current owner credential revision, not only the supplied role.
+		// The account shared lock serializes login/logout and credential changes.
+		// Avoid a session row lock requiring additional UPDATE privileges.
 		var principal string
 		if err := tx.QueryRowContext(ctx, `SELECT s.principal FROM public.chezhi_sessions s
 			JOIN public.chezhi_owner o ON o.singleton AND o.revision=s.revision
 			WHERE s.token_digest=$1 AND s.principal='admin' AND s.role='owner'
-			  AND s.expires>clock_timestamp() FOR SHARE OF s`, session).Scan(&principal); err != nil || principal != "admin" {
+			  AND s.expires>clock_timestamp()`, session).Scan(&principal); err != nil || principal != "admin" {
 			return errSessionInvalid
 		}
 		if err := p.cardVault.checkPolicy(ctx, tx); err != nil {
