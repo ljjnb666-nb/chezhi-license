@@ -60,10 +60,13 @@ async function run() {
         assert.equal(manifest.headers()["cache-control"], "no-store");
         if (process.env.M9_SCREENSHOTS)
             await page.screenshot({ path: path.join(process.env.M9_SCREENSHOTS, "desktop.png"), fullPage: true });
+        await page.locator('.ops-tabs a[href="#ops-events"]').click();
+        await page.locator("#ops-events").waitFor({state:"visible"});
         await page.getByLabel("时间范围").selectOption("1");
         await page.getByLabel("事件类型").selectOption("dns");
         await page.getByRole("button", { name: "筛选", exact: true }).click();
         await page.waitForURL(/ops_event=dns/);
+        await page.locator("#ops-events").waitFor({state:"visible"});
         if (process.platform !== "win32") {
             assert.match(await page.locator(".ops-events").innerText(), /DNS/);
             assert.doesNotMatch(await page.locator(".ops-events").innerText(), /网络不可达/);

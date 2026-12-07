@@ -163,6 +163,19 @@ document.querySelectorAll('[data-section-tabs]').forEach(nav=>{
    if(all)allLink.setAttribute('aria-current','true');
    else allLink.removeAttribute('aria-current');
  };
+ // Handle clicks synchronously; hashchange remains necessary for back/forward.
+ nav.addEventListener('click',event=>{
+   const link=event.target.closest('a[href^="#"]');
+   if(!link||!links.includes(link)||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+   event.preventDefault();
+   if(location.hash!==link.hash)history.pushState(null,'',link.hash);
+   choose();
+ });
  window.addEventListener('hashchange',choose);
+ window.addEventListener('popstate',choose);
+ // A server-side diagnostic filter should reopen its panel after submit.
+ if(!location.hash&&nav.classList.contains('ops-tabs')&&new URLSearchParams(location.search).has('ops_hours')){
+   history.replaceState(null,'','#ops-events');
+ }
  choose();
 });

@@ -330,7 +330,7 @@ func (g *adminGateway) handleMembers(rw http.ResponseWriter, r *http.Request, s 
 		return
 	}
 	credential, e := g.updateMemberContext(r.Context(), r.PostForm.Get("name"), r.PostForm.Get("role"), r.PostForm.Get("action"), s.name)
-	v := View{Section: "members", CSRF: s.csrf, Principal: Principal{Name: s.name, Role: s.role, Members: g.memberList()}, Credential: credential}
+	v := View{Section: "members", CSRF: s.csrf, Principal: Principal{Name: s.name, Role: s.role, Members: g.memberList()}, Credential: credential, Production: productionUI(r), LeaseHistoryEnabled: g.w.leaseHistoryEnabled(r)}
 	if e != nil {
 		v.Error = e.Error()
 	} else {

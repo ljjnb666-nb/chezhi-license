@@ -31,7 +31,74 @@ const maxFormSize = 32768
 
 var teamName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 var appAudience = regexp.MustCompile(`^[a-f0-9]{64}$`)
-var sessionValue = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var sessionValue = regexp.MustCompile(`^[a-f0-9]{64}package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"flag"
+	"io"
+	"log"
+	"mime"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+)
+
+const edgeHost = "admin.082515.online"
+const sourceHost = "127.0.0.1:18443"
+const sessionName = "__Host-chezhi_admin"
+const maxFormSize = 32768
+
+var teamName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+var appAudience = regexp.MustCompile(`^[a-f0-9]{64}$`)
+)
+var leaseHistoryRoute = regexp.MustCompile(`^view=lease-history(&actor=(admin|automatic))?(&page=([1-9][0-9]{0,3}|10000))?package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"flag"
+	"io"
+	"log"
+	"mime"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+)
+
+const edgeHost = "admin.082515.online"
+const sourceHost = "127.0.0.1:18443"
+const sessionName = "__Host-chezhi_admin"
+const maxFormSize = 32768
+
+var teamName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+var appAudience = regexp.MustCompile(`^[a-f0-9]{64}$`)
+)
 var adminViews = map[string]bool{
 	"overview": true, "issue": true, "cards": true, "orders": true, "devices": true,
 	"plans": true, "members": true, "audit": true, "account": true, "settings": true, "backup": true,
@@ -123,7 +190,7 @@ func allowedRoute(r *http.Request) bool {
 			return r.URL.RawQuery == "view=client-releases"
 		}
 		if args.Get("view") == "lease-history" {
-			return r.Method == http.MethodGet && (r.URL.RawQuery == "view=lease-history" || r.URL.RawQuery == "view=lease-history&actor=admin" || r.URL.RawQuery == "view=lease-history&actor=automatic")
+			return r.Method == http.MethodGet && leaseHistoryRoute.MatchString(r.URL.RawQuery)
 		}
 		if args.Get("view") == "offline-activation" {
 			return r.URL.RawQuery == "view=offline-activation"
