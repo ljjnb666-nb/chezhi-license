@@ -26,6 +26,21 @@ File custody, registered policy, authenticated startup checks, offline
 rotation authorization and backup inventory remain required before enabling
 production. No automatic retirement or production activation is implemented.
 
+## Protected key-file loading candidate
+
+The isolated loader accepts absolute paths in a trusted, access-controlled
+directory, exactly 32 raw bytes per independently generated key, and explicit
+active/retained files. It rejects final-component symlinks/reparse points,
+multiply linked files, wrong lengths, broad permissions and duplicate keys.
+POSIX files must belong to the service account. Windows checks file ownership
+and DACL through the existing owner-recovery policy. POSIX uses no-follow and
+nonblocking open; Windows denies concurrent writers and opens reparse points
+without following them. Parent-directory custody remains an operator
+prerequisite. Errors do not include file paths or secret bytes. Buffers are
+cleared after ring construction (not a guarantee of full process-memory
+erasure). No key generation command, environment setting, startup activation,
+or database policy binding is introduced in this candidate.
+
 ## Storage and issue path
 
 - Design a new, narrowly scoped PostgreSQL schema with one append-only sealed
