@@ -144,14 +144,21 @@ case "$1" in
         openssl x509 -in "$root/tls-cert" -noout -fingerprint -sha256
         ;;
     backup)
+# Ordinary authorization backups must never carry recoverable card ciphertext.
+# The TOC is checked independently of dump options; a failed listing is fatal.
+ordinary_archive() {
+    pg_restore --list "$1" | awk '
+        $4=="TABLE" && $5=="DATA" && $6=="chezhi_card_recovery" && $7=="sealed" { forbidden=1 }
+        END { exit forbidden ? 1 : 0 }'
+}
         configured
         mkdir -p -m 700 "$root/backups"
         # Never publish partial dumps or overwrite an existing backup.
         work="$(mktemp -d "$root/backups/backup.XXXXXXXX")"
         trap 'printf "Incomplete backup directory: %s\n" "$work" >&2' EXIT
         pg_dump -w -h 127.0.0.1 -p "$port" -U chezhi_migrator -d chezhi \
-            -Fc --no-owner --no-acl -f "$work/database.partial"
-        pg_restore --list "$work/database.partial" >/dev/null
+            -Fc --no-owner --no-acl --exclude-table-data='chezhi_card_recovery.sealed' -f "$work/database.partial"
+        ordinary_archive "$work/database.partial" || die 'Ordinary backup contains card recovery data.'
         mv -- "$work/database.partial" "$work/database.dump"
         (cd "$work" && sha256sum database.dump > SHA256SUMS)
         printf '%s\n' 'logical database only; not restore-verified' > "$work/NOTICE"

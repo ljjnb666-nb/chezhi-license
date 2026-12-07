@@ -134,3 +134,21 @@ schema. This is not a production upgrade or rollback procedure. Candidate
 schema installation, rotation and grants are still rehearsal-only; normal
 backup exclusions, formal catalog/migration integration and restore policy
 must be finished before production can be enabled.
+
+## Ordinary backup isolation (candidate)
+
+The Termux managed daily and manual logical dump commands explicitly exclude
+TABLE DATA for chezhi_card_recovery.sealed. The ordinary dump verifier and
+age export/receive paths independently reject that TOC entry, even when the
+archive checksum and age authentication are valid. Existing incompatible
+archives are preserved, not silently deleted or rewritten. The PG18/age
+fixture creates an opaque synthetic sealed row, checks the exclusion, rejects
+full archives through ordinary export/receive, and verifies the restored
+ordinary archive has an empty sealed table with normal fixture rows intact.
+The original source row remains untouched. The checks apply to archives
+created by the supported dump tools, not arbitrary hostile SQL archives.
+Schema, recovery policy and metadata-only reveal audit can remain in ordinary
+backups; they do not contain AES secret keys or recoverable ciphertext.
+Ordinary recovery is authorization-only; the dedicated restore/enablement
+procedure for a missing vault, separate encrypted recovery archive and
+independent key custody is still pending. Production startup remains fenced.
