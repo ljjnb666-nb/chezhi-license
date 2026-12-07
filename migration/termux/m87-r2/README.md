@@ -16,6 +16,10 @@ A separate recovery ledger is locked before loading and fsynced before any resta
 
 Use the existing R1 runit service with its run script redirected to the R2 binary after checking that no R1 attempt budget is active. Preserve the R1 run file. To roll back, stop only the watcher, restore that file and restart only the watcher. Leave both Tunnel processes running. On-device watch cannot outlive a Termux-wide kill; external monitoring remains necessary.
 
+The running watcher writes a private JSON Lines incident history at `~/.chezhi-r2/incident.jsonl` with three rotated files, each limited to approximately 256 KiB. It records watcher start, graceful stop or failure, health changes, and a five-minute heartbeat during steady operation. Each entry records UTC and boot-relative time and the Android boot ID. Health entries include both connector readiness codes, state and restart results, the local database, origin and gateway outcomes, and the TCP 7844 check when sampled. No request bodies, credentials, raw probe output, or card records are collected.
+
+Compare the last heartbeat, the next watcher start, and the external monitor timeline. A changed boot ID distinguishes an intervening reboot. A gap with the same boot ID and no graceful stop identifies a period without watcher evidence. An uncatchable kill or Android process reclamation may leave no stop record, so retain any contemporaneous Android system events and verify the end-user path externally.
+
 ## Independent public monitor
 
 Prepared provider: Cloudflare Workers Free (scheduled every 5 minutes, SQLite-backed Durable Object, email to a verified team recipient). It is independent of the phone and USB. It shares Cloudflare as a provider failure domain. A GitHub scheduled alternative is independent of the provider, but scheduling uses the default branch and can be delayed or disabled after inactivity. UptimeRobot is acceptable as a secondary edge/negative check if its free plan is available to the account; a plain status or keyword check alone does not implement the licensing contract.
@@ -27,3 +31,5 @@ The worker is scheduled only. workers.dev and previews are disabled. Use an onbo
 ## Validation gates
 
 On Linux install runit and run python3 migration/termux/m87-r2/test_recovery.py -v. The fixture creates two actual runsv processes and two loopback listeners, keeps one at HTTP 503 across samples, exercises the real sv restart path and verifies the peer's process identity. It also covers operation locks, offline/dependency gates, interrupted restart, invalid ledger and stale snapshots. Logical time is accelerated in the fixture. Run node --test migration/termux/m87-r2/test_external.mjs for contract, perimeter scope, availability and notification transitions. Neither suite uses the phone, public ingress mutation or credentials.
+
+A running connector with an unavailable readiness endpoint enters `probe_unavailable_escalate` after six consecutive samples. Check the local connector and external probe; this state never authorizes an automatic restart. The watch snapshot and status output report `journal: degraded` if a journal write fails; status exits nonzero and the next sample retries without advancing the journal watermark.

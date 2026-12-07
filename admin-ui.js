@@ -21,21 +21,28 @@ const count = document.getElementById('selected-count');
 if (all && count) {
  const batch=document.getElementById('batch');
  const clear=document.getElementById('clear-selection');
+ const selectBound=document.getElementById('select-bound');
+ const bound=items.filter(x=>x.dataset.canUnbind==='yes');
  const buttons=Array.from(batch.querySelectorAll('button[name="action"]'));
  const confirmation=batch.querySelector('[name="confirm_batch"]');
  const sync = (selectionChanged=false) => {
    const n=items.filter(x=>x.checked).length;
-   count.textContent='已选 '+n+' 项';
+   const ineligible=n-bound.filter(x=>x.checked).length;
+   count.textContent='已选 '+n+' 项'+(ineligible?'（'+ineligible+' 项未绑定，不可解绑）':'');
    all.checked=items.length>0&&n===items.length;
    all.indeterminate=n>0&&n<items.length;
    all.disabled=items.length===0;
    if(selectionChanged)confirmation.checked=false;
    items.forEach(x=>{const row=x.closest('tr');if(row)row.dataset.selected=x.checked?'yes':'no';});
-   buttons.forEach(b=>{b.disabled=n===0;});
+   buttons.forEach(b=>{b.disabled=n===0||(b.value==='batch-unbind'&&ineligible>0);});
    if(clear){clear.hidden=n===0;clear.disabled=n===0;}
  };
  all.addEventListener('change',()=>{items.forEach(x=>x.checked=all.checked);sync(true);});
  items.forEach(x=>x.addEventListener('change',()=>sync(true)));
+ if(selectBound&&bound.length){
+   selectBound.hidden=false;
+   selectBound.addEventListener('click',()=>{items.forEach(x=>x.checked=x.dataset.canUnbind==='yes');sync(true);});
+ }
  if(clear)clear.addEventListener('click',()=>{items.forEach(x=>x.checked=false);sync(true);all.focus();});
  sync();
 }
@@ -53,7 +60,7 @@ if(dialog&&typeof dialog.showModal==='function'){
  document.getElementById('confirm-ok').addEventListener('click',()=>{if(!pending)return;const {form,button}=pending;pending=null;dialog.close();approved=button;try{form.requestSubmit(button);}finally{approved=null;}});
 }
 // Apply a reference price when changing a preset; the operator may override it.
-if(preset && price){const suggest=()=>{if(preset.value!=='custom'){const p=preset.selectedOptions[0]?.dataset.price;price.value=p||'0.00';price.dispatchEvent(new Event('input'));}};preset.addEventListener('change',suggest);suggest();}
+if(preset && price){const suggest=()=>{if(preset.value!=='custom'){const p=preset.selectedOptions[0]?.dataset.price;price.value=p||'0.00';price.dispatchEvent(new Event('input'));}};preset.addEventListener('change',suggest);if(preset.dataset.retained!=='yes')suggest();}
 
 // Offline request import is only a local convenience: no new endpoint, no
 // multipart body, no storage. Keep the ordinary manual form usable without JS.
@@ -119,4 +126,13 @@ if(preset && price){const suggest=()=>{if(preset.value!=='custom'){const p=prese
    else narrow.addListener(adapt);
    adapt();
  }
+}
+
+
+const saleRef=document.getElementById('sale_ref');
+if(saleRef&&typeof TextEncoder==='function'){
+  const encoder=new TextEncoder();
+  const validate=()=>saleRef.setCustomValidity(encoder.encode(saleRef.value.trim()).length>80?'订单编号最多 80 个 UTF-8 字节，请缩短。':'');
+  saleRef.addEventListener('input',validate);
+  validate();
 }

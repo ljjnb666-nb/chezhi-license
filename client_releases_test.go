@@ -143,7 +143,7 @@ func TestClientReleasePageChineseAndUnconfiguredGuidance(t *testing.T) {
 
 func TestClientReleaseWorkspaceSeparatesDraftAndDistribution(t *testing.T) {
 	var rendered strings.Builder
-	view := View{Section: "client-releases", Principal: Principal{Role: "owner"},
+	view := View{Section: "client-releases", Principal: Principal{Role: "owner", Name: "admin"},
 		ClientReleases: []clientReleaseView{
 			{Channel: "stable", State: "无有效签名清单"},
 			{Channel: "internal", State: "无有效签名清单", Draft: &releaseDraft{Revision: 1, Version: "1.1.2"}},
@@ -156,6 +156,10 @@ func TestClientReleaseWorkspaceSeparatesDraftAndDistribution(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing workspace state: %q", want)
 		}
+	}
+	if !strings.Contains(body, `name="username" value="admin" autocomplete="username" hidden`) ||
+		!strings.Contains(body, `name="minimum_version" value="" maxlength="17" autocomplete="off"`) {
+		t.Fatal("release draft reauthentication can confuse the password manager's username field")
 	}
 	if strings.Contains(body, "value=\"review\"") || strings.Contains(body, "value=\"review-withdrawal\"") {
 		t.Fatal("unverified manifest exposed review action")
