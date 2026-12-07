@@ -11,11 +11,12 @@ import (
 
 const cardRecoveryViewQuery = "view=card-reveal"
 
-// Deliberately confined to the isolated test environment. There is no
-// production startup configuration that initializes cardVault in this candidate.
+// The isolated fixture path is retained for existing tests. Production
+// requires explicit configuration plus a live server deployment lease.
 func cardRecoveryPreviewAvailable(settings serverRequest, p *postgresStore) bool {
-	return settings.config != nil && settings.secure && settings.config.secure &&
-		settings.config.demo && p != nil && p.cardVault != nil
+	if settings.config==nil || !settings.secure || !settings.config.secure || p==nil || p.cardVault==nil {return false}
+	if settings.config.demo {return true}
+	return settings.config.cardRecoveryMode=="production" && p.deployment!=nil && p.deployment.binding.mode=="server"
 }
 
 var cardRecoveryPage = template.Must(template.New("card-recovery").Parse(`<!doctype html>
@@ -54,9 +55,11 @@ func (g *adminGateway) handleCardRecovery(w http.ResponseWriter,r *http.Request,
 		http.Error(w,"请从卡密管理选择一张卡密",http.StatusBadRequest)
 		return
 	}
-	// Check the isolated database mode independently of the UI flag.
+	// Check database identity and mode independently of the UI flag.
+	mode:="server"
+	if settings.config.demo {mode="test"}
 	binding,matched,err:=deploymentState(r.Context(),g.w.s.pg.db)
-	if err!=nil || !matched || binding.mode!="test" {
+	if err!=nil || !matched || binding.mode!=mode {
 		http.Error(w,"卡密查看环境不可用",http.StatusServiceUnavailable)
 		return
 	}

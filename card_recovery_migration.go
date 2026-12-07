@@ -22,7 +22,11 @@ var postgresV12Recovery string
 // Explicit version registration, separate from the V1-V11 db-init path.
 // The version row, schema, policy and runtime grants commit together.
 func (p *postgresStore) migrateCardRecovery(ctx context.Context, name, role string, ring *cardvault.KeyRing) error {
-	if p.deployment != nil || name == "" || role == "" || ring == nil {
+	return p.migrateCardRecoveryMode(ctx,name,role,ring,"test")
+}
+
+func (p *postgresStore) migrateCardRecoveryMode(ctx context.Context,name,role string,ring *cardvault.KeyRing,mode string) error {
+	if p.deployment != nil || name == "" || role == "" || ring == nil || (mode!="test" && mode!="server") {
 		return errDatabase
 	}
 	active, err := ring.ActiveID()
@@ -37,7 +41,7 @@ func (p *postgresStore) migrateCardRecovery(ctx context.Context, name, role stri
 		if err := dbExec(ctx,tx,"SELECT pg_advisory_xact_lock(39184272002)"); err != nil { return err }
 		if err := verifyMigratorRole(ctx,tx); err != nil { return err }
 		binding,matched,err := deploymentState(ctx,tx)
-		if err != nil || !matched || binding.mode != "test" { return errDeployment }
+		if err != nil || !matched || binding.mode != mode { return errDeployment }
 		version,err := schemaVersion(ctx,tx)
 		if err != nil || version != 11 { return errors.New("explicit recovery migration requires V11") }
 		if err := verifyPostgresCatalogVersion(ctx,tx,11,false); err != nil { return err }
@@ -67,8 +71,9 @@ func (p *postgresStore) migrateCardRecovery(ctx context.Context, name, role stri
 
 func cardRecoveryMigrationCommand(ctx context.Context,args []string) error {
 	if len(args)!=3 { return errors.New("usage: db-card-recovery-migrate <database-name> <runtime-role>") }
-	if os.Getenv("CHEZHI_MODE")!="test" || os.Getenv("CHEZHI_CARD_RECOVERY")!="development" {
-		return errors.New("V12 migration is isolated-test only")
+	mode:=os.Getenv("CHEZHI_MODE")
+	if !validCardRecoveryMode(mode,os.Getenv("CHEZHI_CARD_RECOVERY")) {
+		return errors.New("V12 migration requires an explicit matching deployment and feature mode")
 	}
 	if os.Getenv("CHEZHI_CARD_RECOVERY_RETAINED_FILES")!="" { return errors.New("initial V12 migration accepts only the active key file") }
 	ring,err:=loadCardRecoveryKeyRing(os.Getenv("CHEZHI_CARD_RECOVERY_ACTIVE_FILE"))
@@ -78,5 +83,5 @@ func cardRecoveryMigrationCommand(ctx context.Context,args []string) error {
 	p,err:=openPostgres(ctx,dsn)
 	if err!=nil { return err }
 	defer p.db.Close()
-	return p.migrateCardRecovery(ctx,args[1],args[2],ring)
+	return p.migrateCardRecoveryMode(ctx,args[1],args[2],ring,mode)
 }

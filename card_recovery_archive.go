@@ -17,6 +17,8 @@ import (
 // AES key files, owner passwords, sessions or signing credentials.
 const recoveryArchiveMaxCards = 100000
 
+type recoveryArchiveModeKey struct{}
+
 type recoveryArchiveRow struct {
 	ID string
 	KeyID, Nonce, Ciphertext []byte
@@ -38,8 +40,16 @@ func (p *postgresStore) offlineCardRecovery(ctx context.Context,name string,ring
 		var acquired,match bool
 		if err:=tx.QueryRowContext(ctx,"SELECT pg_try_advisory_xact_lock($1),current_database()=$2",deploymentLock,name).Scan(&acquired,&match);err!=nil||!acquired||!match{return errDeployment}
 		if err:=verifyMigratorRole(ctx,tx);err!=nil{return err}
+		mode,_:=ctx.Value(recoveryArchiveModeKey{}).(string)
+		if mode=="" {mode="test"}
+		if mode!="test" && mode!="server" {return errDeployment}
 		binding,matched,err:=deploymentState(ctx,tx)
-		if err!=nil||!matched||binding.mode!="test"{return errDeployment}
+		if err!=nil||!matched||binding.mode!=mode{return errDeployment}
+		if mode=="server" {
+			version,err:=schemaVersion(ctx,tx)
+			if err!=nil||version!=cardRecoveryMigrationVersion{return errDatabase}
+			if err:=verifyCardRecoveryCatalog(ctx,tx);err!=nil{return err}
+		}
 		// Existing clients respect deploymentLock. These table locks also
 		// prevent incidental SQL writes during inventory/restore.
 		if err:=dbExec(ctx,tx,"LOCK TABLE public.chezhi_cards,chezhi_card_recovery.policy IN SHARE MODE; LOCK TABLE chezhi_card_recovery.sealed IN SHARE ROW EXCLUSIVE MODE");err!=nil{return err}

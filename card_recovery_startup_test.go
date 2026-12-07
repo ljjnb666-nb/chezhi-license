@@ -18,6 +18,8 @@ import (
 func TestCardRecoveryConfigFence(t *testing.T) {
 	for _, tc:=range []struct{mode string;c serverConfig;ok bool}{
 		{"server",serverConfig{},true},
+		{"server",serverConfig{secure:true,cardRecoveryMode:"production",cardRecoveryActive:"key"},true},
+		{"server",serverConfig{cardRecoveryMode:"production",cardRecoveryActive:"key"},false},
 		{"test",serverConfig{secure:true,cardRecoveryMode:"development",cardRecoveryActive:"key"},true},
 		{"server",serverConfig{secure:true,cardRecoveryMode:"development",cardRecoveryActive:"key"},false},
 		{"test",serverConfig{secure:true,cardRecoveryMode:"production",cardRecoveryActive:"key"},false},

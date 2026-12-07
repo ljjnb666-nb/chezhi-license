@@ -207,3 +207,13 @@ the existing restricted runtime; effective grants are checked before commit.
 Ordinary db-init still creates V11 and refuses to modify registered V12.
 No production mode or production upgrade path is enabled. Existing V11
 candidate fixture setup remains available for isolated regression tests.
+
+## Production-mode candidate (not deployment authorization)
+
+The exact server/production pair is now supported by explicit migration,
+startup and archive commands. Development/test remains separate. The server
+requires registered V12, HTTPS, the matching deployment lease, authenticated
+rows and restricted grants. The private admin gateway admits only the exact
+POST /?view=card-reveal route; origin owner, CSRF and audit checks remain.
+Ordinary db-init remains V11-only. Mode changes on a recovery database are
+refused. Production rollout and rollback rehearsal remain required.

@@ -50,9 +50,11 @@ func readRecoveryArchive(path,expected string)([]byte,error){
 }
 
 func cardRecoveryArchiveCommand(ctx context.Context,args []string)error{
-	if os.Getenv("CHEZHI_MODE")!="test"||os.Getenv("CHEZHI_CARD_RECOVERY")!="development"{
-		return errors.New("recovery archive commands are isolated-test only")
+	mode:=os.Getenv("CHEZHI_MODE")
+	if !validCardRecoveryMode(mode,os.Getenv("CHEZHI_CARD_RECOVERY")){
+		return errors.New("recovery archive commands require explicit matching deployment and feature mode")
 	}
+	ctx=context.WithValue(ctx,recoveryArchiveModeKey{},mode)
 	if len(args)<1{return errDatabase}
 	export:=args[0]=="db-card-recovery-export"
 	restore:=args[0]=="db-card-recovery-restore"

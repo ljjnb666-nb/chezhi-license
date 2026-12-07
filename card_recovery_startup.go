@@ -10,13 +10,18 @@ import (
 	"chezhi.local/licenseprototype/internal/proof"
 )
 
+// Only exact, separately configured deployment/feature mode pairs are valid.
+func validCardRecoveryMode(mode, feature string) bool {
+	return mode=="test" && feature=="development" || mode=="server" && feature=="production"
+}
+
 func validateCardRecoveryConfig(c serverConfig, mode string) error {
 	if c.cardRecoveryMode == "" && c.cardRecoveryActive == "" && len(c.cardRecoveryRetained) == 0 {
 		return nil
 	}
-	if c.cardRecoveryMode != "development" || mode != "test" || !c.secure ||
+	if !validCardRecoveryMode(mode,c.cardRecoveryMode) || !c.secure ||
 		c.cardRecoveryActive == "" || len(c.cardRecoveryRetained) > 15 {
-		return errors.New("card recovery requires explicit isolated HTTPS test configuration")
+		return errors.New("card recovery requires explicit matching HTTPS deployment configuration")
 	}
 	for _, path := range c.cardRecoveryRetained {
 		if path == "" {
@@ -62,8 +67,8 @@ func (p *postgresStore) configureCardRecovery(ctx context.Context,c serverConfig
 	if !present && c.cardRecoveryMode=="" { return nil }
 	if !present || c.cardRecoveryMode=="" {return errors.New("card recovery schema and configuration must be enabled together")}
 	binding,matched,err:=deploymentState(ctx,p.db)
-	if err!=nil || !matched || binding.mode!="test" || p.deployment==nil || p.deployment.binding.mode!="test" {
-		return errors.New("card recovery requires the isolated database lease")
+	if err!=nil || !matched || binding.mode!=mode || p.deployment==nil || p.deployment.binding.mode!=mode {
+		return errors.New("card recovery requires a matching database lease")
 	}
 	ring,err:=loadCardRecoveryKeyRing(c.cardRecoveryActive,c.cardRecoveryRetained...)
 	if err!=nil {return errors.New("card recovery key configuration invalid")}
@@ -71,6 +76,11 @@ func (p *postgresStore) configureCardRecovery(ctx context.Context,c serverConfig
 	check,cancel:=context.WithTimeout(ctx,2*time.Minute)
 	defer cancel()
 	err=p.runTransaction(check,&sql.TxOptions{ReadOnly:true,Isolation:sql.LevelRepeatableRead},func(ctx context.Context,tx *sql.Tx)error{
+		// Production never accepts an unregistered rehearsal schema.
+		if mode=="server" {
+			version,err:=schemaVersion(ctx,tx)
+			if err!=nil || version!=cardRecoveryMigrationVersion {return errDatabase}
+		}
 		if err:=verifyCardRecoveryCatalog(ctx,tx);err!=nil{return err}
 		if err:=verifyCardRecoveryRuntime(ctx,tx);err!=nil{return err}
 		var namespace []byte
