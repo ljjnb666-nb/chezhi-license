@@ -34,3 +34,20 @@ Additional regression: open the native card disclosure before checking the
 existing revoke confirmation and long-reference action visibility; exercise
 member/account tabs, preserved input, fragment reload and all view. The
 server-operations and version sections still need populated browser fixtures.
+
+## Pagination and navigation regression
+
+Member listings page the authenticated, sorted, bounded 100-member snapshot
+on the server; 20 accounts per page including the owner on page one. Existing
+member operations preserve their source page; adding a member returns to page
+one, keeping any one-time credential visible. Lease history uses a read-only
+PostgreSQL query with deterministic issued_at/nonce ordering, 20 rows plus one
+lookahead, source filtering, and a bounded offset (10,000 interactive pages).
+Concurrent new issuances may shift offset pages; this is not a frozen export.
+The exact admin gateway route accepts only the canonical source and page
+parameters. No database schema or permission change is needed. Tests exercise
+all 101 account positions, invalid and out-of-range arguments, actual SQL
+paging with isolated synthetic ledger rows, and the gateway route boundary.
+Tab clicks now update synchronously, browser history remains functional, and
+operations diagnostic filter submissions return to their diagnostic section.
+Both prior browser failures remain covered by the updated tests.
