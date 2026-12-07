@@ -1,0 +1,52 @@
+# Owner-only key reveal: design, not a deployment
+
+The helper in internal/cardvault is intentionally unused by the application.
+It does not add a route, change issuing, handle secrets on disk or enable
+backfills. Existing one-way card digests cannot be turned into full keys.
+
+## Storage and issue path
+
+- Design a new, narrowly scoped PostgreSQL schema with one append-only sealed
+  record per new card. Reference the unchanged card ID. Store a 16-byte key ID,
+  12-byte nonce and 45-byte ciphertext with a unique constraint on key ID and
+  nonce. Keep the vault key outside PostgreSQL. Design a separate append-only
+  owner-reveal audit with no payload. Grant only the specific reads and inserts
+  and verify absence of extra write privileges and PUBLIC grants.
+- Use a default-disabled, standalone HTTPS configuration. Read an independent
+  cryptographically generated 32-byte AES key from an owner-protected secret
+  file. Neither a signing key, TLS key nor session secret is suitable. Verify
+  the configured file and registered deployment/key ID or authenticated canary
+  with the schema before serving; do not silently fall back to digest-only
+  issuance on configuration or encryption failures. Design rotation and key
+  retirement explicitly before enabling production. Never log the file
+  contents or include key material in the database.
+- Seal before writing the issuance transaction. Insert the encrypted records
+  after inserting their card rows, in the same transaction as cards, order
+  and issue audit. Preserve commit-unknown handling and duplicate rejection.
+  Exclude sealed records from normal card reads and accounting aggregates.
+
+## Reveal and recovery
+
+- Require an explicitly confirmed POST for one card on the existing protected
+  admin route. Enforce owner role, admin gateway, admin session, CSRF and
+  same-origin transport. Recheck the current database session/account inside
+  the reveal transaction. Authenticate/decrypt and validate the current
+  digest. Commit an append-only, metadata-only audit before responding.
+- Use a dedicated no-store response only after successful commit. Keep keys
+  out of ordinary lists, hidden DOM, URLs, browser persistence, telemetry,
+  caches, exports and application backups. Show a truthful unavailable state
+  for historical or restored authorization-only cards.
+- Standard Termux logical backups and restore rehearsals currently dump all
+  tables. Update every supported normal exporter and pg_dump path to exclude
+  vault table data and verify archive manifests. Ordinary backup/restore
+  preserves activation and audit but must not imply restored reveal support.
+  Maintaining reveal through a disaster is a separate, opt-in vault backup
+  decision with independent encryption key custody. Database/WAL operators
+  may be able to copy ciphertext; they must never receive the vault key.
+
+Before release: exercise the packaged isolated HTTPS owner flow through issue,
+restart and reveal; prove wrong-key startup failure, commit rollback on vault
+failure, non-owner denial, one reveal audit per successful response and no
+plaintext in normal UI, export, archive or logs. Rehearse upgrade, scoped
+runtime grants, restore and rotation against the supported PostgreSQL and
+Termux versions. No production migration is authorized by this design.
