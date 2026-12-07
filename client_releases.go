@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"chezhi.local/licenseprototype/updatefeed"
@@ -85,13 +87,14 @@ func (w Web) serveClientReleases(rw http.ResponseWriter, r *http.Request, who Pr
 		http.Error(rw, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if r.URL.RawQuery != "view=client-releases" {
+	channel,number,ok:=releaseHistoryQuery(r.URL.RawQuery)
+	if !ok || r.URL.ForceQuery || r.URL.RawPath!="" {
 		http.NotFound(rw, r)
 		return
 	}
 	var entries []clientReleaseView
 	if root := clientReleaseRoot(); root != "" {
-		entries = clientReleaseEntries(root, time.Now())
+		entries = clientReleaseEntriesPage(root, time.Now(),channel,number)
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
@@ -99,14 +102,31 @@ func (w Web) serveClientReleases(rw http.ResponseWriter, r *http.Request, who Pr
 	_ = page.Execute(rw, View{Production: productionUI(r), LeaseHistoryEnabled:w.leaseHistoryEnabled(r), Section: "client-releases", Principal: who, ClientReleases: entries, CSRF: w.csrf})
 }
 
+func releaseHistoryQuery(raw string)(string,int,bool){
+	if raw=="view=client-releases"{return "",1,true}
+	parts:=strings.Split(raw,"&")
+	if len(parts)!=3||parts[0]!="view=client-releases"||!strings.HasPrefix(parts[1],"history=")||!strings.HasPrefix(parts[2],"page="){return "",0,false}
+	channel:=strings.TrimPrefix(parts[1],"history=")
+	value:=strings.TrimPrefix(parts[2],"page=")
+	n,err:=strconv.Atoi(value)
+	if (channel!="stable"&&channel!="internal")||err!=nil||n<1||n>10000||strconv.Itoa(n)!=value{return "",0,false}
+	return channel,n,true
+}
+
 func clientReleaseEntries(root string, now time.Time) []clientReleaseView {
+	return clientReleaseEntriesPage(root,now,"",1)
+}
+
+func clientReleaseEntriesPage(root string,now time.Time,selected string,number int) []clientReleaseView {
 	var result []clientReleaseView
 	trust := loadReleaseCatalogTrust(root)
 	for _, channel := range []string{"stable", "internal"} {
 		raw, sig := managedReleaseFiles(root, channel)
 		row := managedReleaseWithTrust(channel, trust, raw, sig, now)
 		row.Outcomes = readReleaseOutcomes(root, channel, now)
-		row.History = readClientReleaseHistory(root, channel, now)
+		historyPage:=1
+		if selected==channel{historyPage=number}
+		row.History = readClientReleaseHistoryPage(root, channel, now,historyPage)
 		if draft, err := readReleaseDraft(root, channel); err == nil {
 			row.Draft = &draft
 		}

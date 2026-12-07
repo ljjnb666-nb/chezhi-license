@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +28,8 @@ type releaseHistory struct {
 	Rows     []releaseHistoryRow
 	Retained int
 	Skipped  int
+	Page, Pages int
+	Prev, Next string
 }
 
 func releaseAuditPublicKey(root string) ed25519.PublicKey {
@@ -56,14 +59,31 @@ func matchesReleaseReceipt(raw []byte, approval updatefeed.Approval) bool {
 }
 
 func readClientReleaseHistory(root, channel string, now time.Time) *releaseHistory {
+	return readClientReleaseHistoryPage(root,channel,now,1)
+}
+
+func releaseHistoryLink(channel string,number int)string {
+	return "/?view=client-releases&history="+channel+"&page="+strconv.Itoa(number)+"#release-"+channel
+}
+
+// Page immutable revision filenames before reading or verifying contents.
+// Missing or corrupt files consume their slot and are reported, never hidden
+// by silently substituting records from a different page.
+func readClientReleaseHistoryPage(root,channel string,now time.Time,number int)*releaseHistory {
 	revisions, err := listReleaseDrafts(root, channel)
 	if err != nil || len(revisions) == 0 {
 		return nil
 	}
-	history := &releaseHistory{Retained: len(revisions)}
+	pages:=(len(revisions)-1)/releaseHistoryLimit+1
+	if number<1{number=1}
+	if number>pages{number=pages}
+	history := &releaseHistory{Retained: len(revisions),Page:number,Pages:pages}
+	if number>1{history.Prev=releaseHistoryLink(channel,number-1)}
+	if number<pages&&number<10000{history.Next=releaseHistoryLink(channel,number+1)}
+	end:=len(revisions)-(number-1)*releaseHistoryLimit
 	key := releaseAuditPublicKey(root)
 	audience := strings.TrimSpace(string(readReleaseFile(root, "publication-audience.txt", 128)))
-	for i := len(revisions) - 1; i >= max(0, len(revisions)-releaseHistoryLimit); i-- {
+	for i := end - 1; i >= max(0, end-releaseHistoryLimit); i-- {
 		draft, err := readDraftRevision(root, channel, revisions[i])
 		if err != nil {
 			history.Skipped++

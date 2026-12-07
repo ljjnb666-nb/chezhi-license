@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -18,15 +20,45 @@ type leaseHistoryView struct {
 	Actor string
 	Rows []leaseHistoryRow
 	More bool
+	Page int
+	Prev, Next string
+}
+
+const leaseHistoryPageSize = 20
+const leaseHistoryMaxPage = 10000
+
+func leaseHistoryQuery(raw string)(string,int,bool) {
+	actor:=""
+	number:=1
+	parts:=strings.Split(raw,"&")
+	if len(parts)<1||len(parts)>3||parts[0]!="view=lease-history"{return "",0,false}
+	i:=1
+	if len(parts)>i&&strings.HasPrefix(parts[i],"actor="){
+		actor=strings.TrimPrefix(parts[i],"actor=")
+		if actor!="admin"&&actor!="automatic"{return "",0,false}
+		i++
+	}
+	if len(parts)>i&&strings.HasPrefix(parts[i],"page="){
+		value:=strings.TrimPrefix(parts[i],"page=")
+		n,err:=strconv.Atoi(value)
+		if err!=nil||n<1||n>leaseHistoryMaxPage||strconv.Itoa(n)!=value{return "",0,false}
+		number=n
+		i++
+	}
+	if i!=len(parts){return "",0,false}
+	return actor,number,true
 }
 
 func leaseHistoryActor(raw string)(string,bool) {
-	switch raw {
-	case "view=lease-history":return "",true
-	case "view=lease-history&actor=admin":return "admin",true
-	case "view=lease-history&actor=automatic":return "automatic",true
-	default:return "",false
-	}
+	actor,_,ok:=leaseHistoryQuery(raw)
+	return actor,ok
+}
+
+func leaseHistoryLink(actor string,number int)string{
+	link:="/?view=lease-history"
+	if actor!=""{link+="&actor="+actor}
+	if number>1{link+="&page="+strconv.Itoa(number)}
+	return link
 }
 
 func (w Web) leaseHistoryEnabled(r *http.Request) bool {
@@ -37,7 +69,12 @@ func (w Web) leaseHistoryEnabled(r *http.Request) bool {
 // Read only the current deployment's newest rows. The nonce is used only
 // for deterministic ordering, never copied into the presentation record.
 func (p *postgresStore) readLeaseHistory(ctx context.Context, deployment string, actor string)(leaseHistoryView,error) {
-	out:=leaseHistoryView{Actor:actor}
+	return p.readLeaseHistoryPage(ctx,deployment,actor,1)
+}
+
+func (p *postgresStore) readLeaseHistoryPage(ctx context.Context, deployment string, actor string, number int)(leaseHistoryView,error) {
+	out:=leaseHistoryView{Actor:actor,Page:number}
+	if number<1||number>leaseHistoryMaxPage{return out,errDatabase}
 	if len(deployment)!=64||(actor!=""&&actor!="admin"&&actor!="automatic"){return out,errDatabase}
 	err:=p.transaction(ctx,&sql.TxOptions{ReadOnly:true,Isolation:sql.LevelRepeatableRead},func(ctx context.Context,tx *sql.Tx)error{
 		policy,err:=readSigningPolicy(ctx,tx)
@@ -49,7 +86,7 @@ func (p *postgresStore) readLeaseHistory(ctx context.Context, deployment string,
 			FROM chezhi_offline_activation.issuance WHERE deployment=$1`
 		args:=[]any{deployment,now.Unix()}
 		if actor!=""{query+=" AND actor=$3";args=append(args,actor)}
-		query+=` ORDER BY issued_at DESC,nonce DESC LIMIT 51)
+		query+=` ORDER BY issued_at DESC,nonce DESC LIMIT 21 OFFSET `+strconv.Itoa((number-1)*leaseHistoryPageSize)+`)
 		SELECT c.prefix,c.ref,r.actor,left(r.device,12),r.revision,r.issued_at,r.expires_at,
 			CASE WHEN c.revoked THEN '卡密已吊销'
 			WHEN c.expires<=$2::numeric THEN '卡密已过期'
@@ -66,14 +103,16 @@ func (p *postgresStore) readLeaseHistory(ctx context.Context, deployment string,
 			var row leaseHistoryRow
 			var issued,expires int64
 			if err:=rows.Scan(&row.Prefix,&row.Order,&row.Source,&row.Device,&row.Revision,&issued,&expires,&row.State);err!=nil{return errDatabase}
-			if len(out.Rows)==50{out.More=true;continue}
+			if len(out.Rows)==leaseHistoryPageSize{out.More=true;continue}
 			row.Issued=time.Unix(issued,0).UTC();row.Expires=time.Unix(expires,0).UTC()
 			switch row.Source{case "admin":row.Source="人工签发";case "automatic":row.Source="自动签发";default:return errDatabase}
 			out.Rows=append(out.Rows,row)
 		}
 		return rows.Err()
 	})
-	if err!=nil{return leaseHistoryView{Actor:actor},err}
+	if err!=nil{return leaseHistoryView{Actor:actor,Page:number},err}
+	if number>1{out.Prev=leaseHistoryLink(actor,number-1)}
+	if out.More&&number<leaseHistoryMaxPage{out.Next=leaseHistoryLink(actor,number+1)}
 	return out,nil
 }
 
@@ -81,12 +120,12 @@ func (w Web) serveLeaseHistory(rw http.ResponseWriter,r *http.Request,authentica
 	who:=principal(r)
 	if !authenticated||who.Name!="admin"||who.Role!="owner"{http.Error(rw,"权限不足",403);return}
 	if r.Method!=http.MethodGet{rw.Header().Set("Allow","GET");http.Error(rw,"method not allowed",405);return}
-	actor,ok:=leaseHistoryActor(r.URL.RawQuery)
+	actor,number,ok:=leaseHistoryQuery(r.URL.RawQuery)
 	if !ok||r.URL.ForceQuery||r.URL.RawPath!=""{http.Error(rw,"无效筛选条件",400);return}
 	if !w.leaseHistoryEnabled(r){http.Error(rw,"租约记录暂不可用",503);return}
 	settings:=r.Context().Value(serverRequestKey{}).(serverRequest)
 	scope:=settings.config.signer.policy.scope
-	history,err:=w.s.pg.readLeaseHistory(r.Context(),hex.EncodeToString(scope.Deployment[:]),actor)
+	history,err:=w.s.pg.readLeaseHistoryPage(r.Context(),hex.EncodeToString(scope.Deployment[:]),actor,number)
 	v:=View{Section:"lease-history",Principal:who,Production:productionUI(r),LeaseHistoryEnabled:true,
 		OfflineIssuance:offlineActivationAvailable(settings.config,w.s.pg),LeaseHistory:&history}
 	rw.Header().Set("Cache-Control","no-store")

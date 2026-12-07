@@ -72,6 +72,7 @@ type View struct {
 	Now                  time.Time
 	Principal            Principal
 	Credential           string
+	MemberPageNumber     int
 	OwnerConfigured      bool
 	OfflineIssuance      bool
 	CardRecoveryEnabled  bool
@@ -168,6 +169,11 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if !viewAllowed(v.Principal.Role, v.Section) {
 		http.Error(rw, "权限不足", 403)
 		return
+	}
+	if v.Section == "members" {
+		number, ok := memberPageQuery(r.URL.Query())
+		if !ok { http.Error(rw,"无效分页",http.StatusBadRequest); return }
+		v.MemberPageNumber = number
 	}
 	if r.URL.Query().Has("order_ref") {
 		values := r.URL.Query()["order_ref"]
