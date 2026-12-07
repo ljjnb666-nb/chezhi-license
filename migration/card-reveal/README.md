@@ -196,3 +196,14 @@ and page navigation, and invalidates pending replies; clipboard contents
 remain under the operating system/user's control. Browser checks use only a
 synthetic value, and the PostgreSQL test separately verifies actual audited
 JSON retrieval and rejection. Production migration and restore still pending.
+
+## Explicit registered V12 migration (isolated only)
+
+The new `db-card-recovery-migrate <database-name> <runtime-role>` command
+requires test/development mode and an existing protected active key file.
+It registers version 12, candidate DDL, random namespace, policy and scoped
+grants in one offline transaction. The migrator must be able to SET ROLE to
+the existing restricted runtime; effective grants are checked before commit.
+Ordinary db-init still creates V11 and refuses to modify registered V12.
+No production mode or production upgrade path is enabled. Existing V11
+candidate fixture setup remains available for isolated regression tests.

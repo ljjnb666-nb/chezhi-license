@@ -392,6 +392,8 @@ func run(ctx context.Context, args []string) error {
 				return errors.New("usage: license-key-generate <new-protected-file>")
 			}
 			return generateSigningKey(args[1])
+		case "db-card-recovery-migrate":
+			return cardRecoveryMigrationCommand(ctx, args)
 		case "db-card-recovery-export", "db-card-recovery-restore":
 			return cardRecoveryArchiveCommand(ctx,args)
 		case "db-owner-reset":
@@ -446,6 +448,10 @@ func run(ctx context.Context, args []string) error {
 		defer p.db.Close()
 		if err = p.checkSchema(ctx); err != nil {
 			return err
+		}
+		var recoverySchema bool
+		if err := p.db.QueryRowContext(ctx, "SELECT to_regnamespace('chezhi_card_recovery') IS NOT NULL").Scan(&recoverySchema); err != nil || recoverySchema {
+			return errors.New("card recovery database cannot run in local mode")
 		}
 		release, err := p.attachDeployment(ctx, "local")
 		if err != nil {

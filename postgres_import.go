@@ -133,6 +133,10 @@ func (p *postgresStore) importLegacy(ctx context.Context, d legacyData) error {
 		var offline bool
 		if tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock($1)", deploymentLock).Scan(&offline) != nil { return errDatabase }
 		if !offline { return errors.New("stop every instance before legacy import") }
+		var recoverySchema bool
+		if err := tx.QueryRowContext(ctx, "SELECT to_regnamespace('chezhi_card_recovery') IS NOT NULL").Scan(&recoverySchema); err != nil || recoverySchema {
+			return errors.New("legacy import must precede recovery migration")
+		}
 		policy, err := readSigningPolicy(ctx, tx)
 		if err != nil { return err }
 		if policy != nil { return errors.New("legacy import must precede signing policy initialization") }
