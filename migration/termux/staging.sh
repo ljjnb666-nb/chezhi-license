@@ -116,6 +116,37 @@ case "$1" in
                 [ "$(cat "$marker")" = v1 ] || die 'Invalid dashboard projection marker.'
             projection=v1
         fi
+        # Explicit persistent recovery configuration, never inherit caller
+        # environment or source an executable config file. A complete V12
+        # deployment is still required; the Go server enforces schema/policy.
+        recovery_mode=""
+        recovery_active=""
+        recovery_retained=""
+        marker="$root/card-recovery-enabled"
+        vault="$root/card-recovery-keys"
+        if [ -e "$marker" ] || [ -L "$marker" ]; then
+            [ -f "$marker" ] && [ ! -L "$marker" ] &&
+                [ "$(stat -c '%a:%u:%s:%h' "$marker")" = "600:$(id -u):11:1" ] &&
+                [ "$(cat "$marker")" = production ] || die 'Invalid card recovery marker.'
+            [ -d "$vault" ] && [ ! -L "$vault" ] &&
+                [ "$(stat -c '%a:%u' "$vault")" = "700:$(id -u)" ] || die 'Invalid card recovery key directory.'
+            recovery_mode=production
+            recovery_active="$vault/active"
+            private_recovery_key() {
+                [ -f "$1" ] && [ ! -L "$1" ] &&
+                    [ "$(stat -c '%a:%u:%s:%h' "$1")" = "600:$(id -u):32:1" ] || die 'Invalid private recovery key.'
+            }
+            private_recovery_key "$recovery_active"
+            count=0
+            for retained in "$vault"/retained-*; do
+                [ -e "$retained" ] || [ -L "$retained" ] || continue
+                [[ "${retained##*/}" =~ ^retained-[0-9a-f]{32}$ ]] || die 'Invalid retained key name.'
+                private_recovery_key "$retained"
+                count=$((count+1))
+                [ "$count" -le 15 ] || die 'Too many retained recovery keys.'
+                recovery_retained="${recovery_retained:+$recovery_retained:}$retained"
+            done
+        fi
         db_start 9>&-
         runtime db-check --runtime
         # Foreground process; use Ctrl-C to stop. Database remains up until stop-db.
@@ -124,6 +155,8 @@ case "$1" in
             CHEZHI_PUBLIC_ORIGIN="$origin" CHEZHI_DIAGNOSTICS=127.0.0.1:18444 \
             CHEZHI_DATABASE_URL_FILE="$root/runtime-url" CHEZHI_CSRF_KEY_FILE="$root/csrf-key" \
             CHEZHI_DASHBOARD_PROJECTION="$projection" \
+            CHEZHI_CARD_RECOVERY="$recovery_mode" CHEZHI_CARD_RECOVERY_ACTIVE_FILE="$recovery_active" \
+            CHEZHI_CARD_RECOVERY_RETAINED_FILES="$recovery_retained" \
             CHEZHI_TLS_CERT="$root/tls-cert" CHEZHI_TLS_KEY="$root/tls-key" \
             CHEZHI_SIGNING_KEY_FILE="$root/signing-key" "$bin"
         ;;
