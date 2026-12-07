@@ -40,6 +40,31 @@ with tempfile.TemporaryDirectory() as d:
                 page.goto(url+'?view='+view);assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), view
                 assert page.locator('.list-summary').count()==1
             print('PASS operational list navigation, selection reset and mobile layout')
+            # A full-length order reference (often used as a note) must not
+            # widen even the inner list or hide selection/actions.
+            long_ref='R'*80
+            page.goto(url+'?view=issue')
+            page.locator('#sale_ref').fill(long_ref)
+            page.locator('[name=confirmed]').check()
+            page.get_by_role('button',name='生成卡密',exact=True).click()
+            page.locator('#issue-result').wait_for()
+            page.goto(url+'?view=cards&order_ref='+long_ref)
+            for width in (320,390,768,1024,1120,1121,1280,1440):
+                page.set_viewport_size({'width':width,'height':900})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+                row=page.locator('.card-list tbody tr')
+                assert row.locator('.card-order-text').inner_text()==long_ref
+                assert page.locator('.card-list').evaluate('(el) => el.scrollWidth <= el.clientWidth'), width
+                assert row.locator('.card-order-text').evaluate('(el) => el.scrollWidth <= el.clientWidth'), width
+                assert row.locator('time').count()==3 and row.locator('time').last.is_visible(), width
+                revoke=row.get_by_role('button',name='吊销',exact=True)
+                assert revoke.is_visible() and revoke.bounding_box()['x']+revoke.bounding_box()['width']<=width, width
+            page.set_viewport_size({'width':390,'height':844})
+            page.locator('#select-all').check()
+            assert page.locator('.card-list input[name=ids]').is_checked()
+            page.locator('#clear-selection').click()
+            assert not page.locator('.card-list input[name=ids]').is_checked()
+            print('PASS cards: full 80-byte reference wraps, actions and dates visible, no inner or page horizontal scroll at eight widths')
             # Rendered Go template fixture, real embedded JS served by the local
             # application. No fixture signature is treated as a real grant.
             fixture=os.environ.get('CHEZHI_OFFLINE_BROWSER_FIXTURE')
