@@ -33,6 +33,7 @@ var teamName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 var appAudience = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var sessionValue = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var leaseHistoryRoute = regexp.MustCompile(`^view=lease-history(&actor=(admin|automatic))?(&page=([1-9][0-9]{0,3}|10000))?$`)
+var releaseHistoryRoute = regexp.MustCompile(`^view=client-releases&history=(stable|internal)&page=([1-9][0-9]{0,3}|10000)$`)
 var adminViews = map[string]bool{
 	"overview": true, "issue": true, "cards": true, "orders": true, "devices": true,
 	"plans": true, "members": true, "audit": true, "account": true, "settings": true, "backup": true,
@@ -121,7 +122,7 @@ func allowedRoute(r *http.Request) bool {
 			return false
 		}
 		if args.Get("view") == "client-releases" {
-			return r.URL.RawQuery == "view=client-releases"
+			return r.URL.RawQuery == "view=client-releases" || r.Method == http.MethodGet && releaseHistoryRoute.MatchString(r.URL.RawQuery)
 		}
 		if args.Get("view") == "lease-history" {
 			return r.Method == http.MethodGet && leaseHistoryRoute.MatchString(r.URL.RawQuery)

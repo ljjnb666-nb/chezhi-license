@@ -51,3 +51,18 @@ paging with isolated synthetic ledger rows, and the gateway route boundary.
 Tab clicks now update synchronously, browser history remains functional, and
 operations diagnostic filter submissions return to their diagnostic section.
 Both prior browser failures remain covered by the updated tests.
+
+## Release history and overview chart
+
+Version history now pages the immutable revision filenames per channel before
+opening and verifying their contents. Each page has 20 slots; corrupt files
+remain counted and visibly reported on that page. History links are read-only,
+canonical and separately checked at the edge and origin. Existing review and
+publish actions retain their exact POST route. The interactive page parameter
+is bounded to 10,000; new revisions may shift pages between requests.
+The status ring uses real, mutually exclusive dashboard counts with a neutral
+empty state and an explicit inconsistency indication. The textual legend is
+still authoritative and accessible without JavaScript. Browser checks cover
+the empty state and mixed real issued/revoked records. A 43-revision isolated
+file fixture checks page boundaries and corrupt-file accounting. Final visual
+comparison and populated deployed-server review remain outstanding.

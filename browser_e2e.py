@@ -12,7 +12,9 @@ with tempfile.TemporaryDirectory() as d:
             context=browser.new_context(viewport={'width':1440,'height':900})
             page=context.new_page(); errors=[]; page.on('pageerror',lambda e:errors.append(str(e)))
             r=page.goto(url+'login',timeout=10000); assert r.status==200
-            page.locator('#password').fill(pw);page.get_by_role('button',name='登录',exact=True).click();page.get_by_role('heading',name='概览',exact=True).wait_for();assert page.locator('.environment').inner_text()=='测试环境';page.goto(url+'?view=issue')
+            page.locator('#password').fill(pw);page.get_by_role('button',name='登录',exact=True).click();page.get_by_role('heading',name='概览',exact=True).wait_for();assert page.locator('.environment').inner_text()=='测试环境';
+            page.locator('[data-status-ring][data-chart-state=empty]').wait_for()
+            page.goto(url+'?view=issue')
             page.locator('#sale_ref').fill('汉'*27)
             assert page.locator('#sale_ref').evaluate('(el) => !el.checkValidity()')
             page.locator('#sale_ref').fill('汉'*26)
@@ -35,6 +37,13 @@ with tempfile.TemporaryDirectory() as d:
             page.get_by_role('button',name='吊销',exact=True).first.click();page.locator('#confirm-ok').click();page.get_by_text('操作完成',exact=True).wait_for();assert page.locator('tbody .pill.已吊销').count()==1
             print('PASS browser cancellation and confirmed revocation')
             page.goto(url+'?view=overview');assert page.locator('.trend-day').count()==7;assert not errors, errors
+            ring=page.locator('[data-status-ring][data-chart-state=ready]')
+            ring.wait_for()
+            assert ring.get_attribute('data-total')=='2'
+            assert ring.get_attribute('data-unused')=='1' and ring.get_attribute('data-revoked')=='1'
+            gradient=ring.evaluate('(el) => getComputedStyle(el).backgroundImage')
+            assert 'conic-gradient' in gradient and '50%' in gradient
+            print('PASS overview chart: empty state and real issued/revoked counts')
             if len(sys.argv)>2: page.screenshot(path=sys.argv[2],full_page=True)
             page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth <= innerWidth');print('PASS overview mobile horizontal layout')
             for view in ('cards','orders','devices'):

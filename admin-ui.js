@@ -179,3 +179,38 @@ document.querySelectorAll('[data-section-tabs]').forEach(nav=>{
  }
  choose();
 });
+
+
+// The ring is a read-only projection of the same mutually exclusive server
+// statistics shown in the legend. Reject inconsistent or unsafe counts.
+document.querySelectorAll('[data-status-ring]').forEach(ring=>{
+ const total=Number(ring.dataset.total);
+ const counts=['active','unused','unbound','expired','revoked'].map(k=>Number(ring.dataset[k]));
+ const note=ring.querySelector('[data-ring-note]');
+ if(!Number.isSafeInteger(total)||total<0||counts.some(n=>!Number.isSafeInteger(n)||n<0)||counts.reduce((a,b)=>a+b,0)!==total){
+   note.textContent='统计待核对';return;
+ }
+ if(total===0){note.textContent='暂无卡密';ring.dataset.chartState='empty';return;}
+ const colors=['#25866a','#8a9bb0','#407ab0','#d49a3f','#b85651'];
+ let cumulative=0;
+ const stops=[];
+ counts.forEach((n,i)=>{
+   if(!n)return;
+   const start=cumulative/total*100;
+   cumulative+=n;
+   stops.push(colors[i]+' '+start+'% '+(cumulative/total*100)+'%');
+ });
+ ring.style.background='conic-gradient('+stops.join(',')+')';
+ ring.dataset.chartState='ready';
+});
+
+// A direct history-page URL should display its selected release channel,
+// even when the browser has no fragment (e.g. a copied query).
+{
+ const nav=document.querySelector('[data-section-tabs][aria-label="版本管理分类"]');
+ const selected=new URLSearchParams(location.search).get('history');
+ if(nav&&!location.hash&&['stable','internal'].includes(selected)){
+   history.replaceState(null,'','#release-'+selected);
+   window.dispatchEvent(new Event('hashchange'));
+ }
+}

@@ -120,3 +120,21 @@ func TestLeaseHistoryReadOnlyRoute(t *testing.T) {
 		if got:=allowedRoute(httptest.NewRequest(c.method,c.path,nil));got!=c.want {t.Errorf("%s %s: %v",c.method,c.path,got)}
 	}
 }
+
+
+func TestReleaseHistoryPaginationReadOnly(t *testing.T) {
+	for _,c:=range []struct{method,path string;want bool}{
+		{"GET","/?view=client-releases",true},
+		{"POST","/?view=client-releases",true},
+		{"GET","/?view=client-releases&history=internal&page=2",true},
+		{"GET","/?view=client-releases&history=stable&page=10000",true},
+		{"POST","/?view=client-releases&history=stable&page=2",false},
+		{"GET","/?view=client-releases&history=unknown&page=2",false},
+		{"GET","/?view=client-releases&history=stable&page=0",false},
+		{"GET","/?view=client-releases&history=stable&page=01",false},
+		{"GET","/?view=client-releases&history=stable&page=10001",false},
+		{"GET","/?view=client-releases&history=stable&page=2&page=3",false},
+	}{
+		if got:=allowedRoute(httptest.NewRequest(c.method,c.path,nil));got!=c.want{t.Errorf("%s %s: %v",c.method,c.path,got)}
+	}
+}
