@@ -27,6 +27,9 @@ func TestPostgresCardRecoveryCandidateTransaction(t *testing.T) {
 	}
 	var namespace proof.Digest
 	namespace[0] = 1
+	active, err := vault.ActiveID()
+	if err != nil { t.Fatal(err) }
+	pgExec(t,s,`INSERT INTO chezhi_card_recovery.policy VALUES(true,$1,$2)`,namespace[:],active[:])
 	if _, err := s.issue(30, 1, 0, "test", "historical", "admin"); err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +82,11 @@ func TestPostgresCardRecoveryCandidateTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.pg.cardVault = &cardRecoveryStore{namespace: namespace, vault: rotated}
+	if keys,err:=s.issue(30,1,0,"test","wrong-policy","admin");err==nil||len(keys)!=0 { t.Fatal("unregistered active key accepted") }
+	assertCounts()
+	active, err = rotated.ActiveID()
+	if err != nil { t.Fatal(err) }
+	pgExec(t,s,`UPDATE chezhi_card_recovery.policy SET active_key_id=$1 WHERE singleton`,active[:])
 	for _, raw := range keys {
 		hash := license.HashKey(raw)
 		var kid, nonce, ciphertext []byte
@@ -97,6 +105,31 @@ func TestPostgresCardRecoveryCandidateTransaction(t *testing.T) {
 			t.Fatal("historical recovery failed after rotation")
 		}
 	}
+	// Database session and owner revision are required even for the internal adapter.
+	pgExec(t,s,`UPDATE chezhi_config SET accounts_revision=1 WHERE singleton;
+	INSERT INTO chezhi_owner(singleton,version,salt,digest,revision) VALUES(true,1,repeat('a',64),repeat('b',64),1);
+	INSERT INTO chezhi_sessions(token_digest,principal,role,revision,expires) VALUES
+	(repeat('c',64),'admin','owner',1,clock_timestamp()+interval '1 hour'),
+	(repeat('d',64),'staff','operator',1,clock_timestamp()+interval '1 hour'),
+	(repeat('e',64),'admin','owner',1,clock_timestamp()-interval '1 hour')`)
+	ownerCtx:=context.WithValue(context.WithValue(ctx,accountRevisionKey{},int64(1)),sharedSessionKey{},string(bytes.Repeat([]byte("c"),64)))
+	cardID:=license.HashKey(keys[0])[:24]
+	if raw,err:=s.pg.revealCard(ownerCtx,cardID);err!=nil||raw!=keys[0] { t.Fatal("owner recovery failed",err) }
+	for _,bad:=range []context.Context{
+		ctx,
+		context.WithValue(ownerCtx,sharedSessionKey{},string(bytes.Repeat([]byte("d"),64))),
+		context.WithValue(ownerCtx,sharedSessionKey{},string(bytes.Repeat([]byte("e"),64))),
+		context.WithValue(ownerCtx,accountRevisionKey{},int64(0)),
+	}{
+		if raw,err:=s.pg.revealCard(bad,cardID);err==nil||raw!="" { t.Fatal("unauthorized reveal") }
+	}
+	var historical string
+	if err:=s.pg.db.QueryRowContext(ctx,`SELECT id FROM chezhi_cards WHERE ref='historical'`).Scan(&historical);err!=nil { t.Fatal(err) }
+	if raw,err:=s.pg.revealCard(ownerCtx,historical);err==nil||raw!="" { t.Fatal("historical card unexpectedly recoverable") }
+	pgExec(t,s,`ALTER TABLE chezhi_card_recovery.reveal_audit ADD CONSTRAINT reject_reveal CHECK (false) NOT VALID`)
+	if raw,err:=s.pg.revealCard(ownerCtx,cardID);err==nil||raw!="" { t.Fatal("audit failure exposed key") }
+	var reveals int
+	if err:=s.pg.db.QueryRowContext(ctx,`SELECT count(*) FROM chezhi_card_recovery.reveal_audit WHERE card_id=$1 AND actor='admin'`,cardID).Scan(&reveals);err!=nil||reveals!=1 { t.Fatal("incorrect reveal audit count",reveals,err) }
 	// Fail the second insert after the first succeeds.
 	pgExec(t, s, `CREATE FUNCTION chezhi_card_recovery.reject_second() RETURNS trigger LANGUAGE plpgsql AS $$
 	BEGIN IF (SELECT count(*) FROM chezhi_card_recovery.sealed)>=3 THEN RAISE EXCEPTION 'fixture failure'; END IF; RETURN NEW; END $$;

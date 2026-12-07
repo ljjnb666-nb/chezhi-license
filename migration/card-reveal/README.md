@@ -41,6 +41,20 @@ cleared after ring construction (not a guarantee of full process-memory
 erasure). No key generation command, environment setting, startup activation,
 or database policy binding is introduced in this candidate.
 
+## Registered policy and reveal transaction candidate
+
+The isolated schema now registers one stable recovery namespace and current
+key ID, with a foreign key from sealed rows to that namespace. Each issue
+and reveal checks the configured ring against database policy. The internal
+single-card reveal operation requires the shared owner session, current
+account revision, current owner credential revision and unexpired session;
+it locks the session and commits a metadata-only audit before returning
+plaintext. Errors including missing historical rows, wrong policy, invalid
+session and failed audit return no plaintext. Runtime activation, HTTP/CSRF,
+privilege rehearsal, backup and authenticated startup checks remain pending.
+The policy is provisioned and rotated only inside the isolated fixture;
+production offline maintenance commands are not implemented.
+
 ## Storage and issue path
 
 - Design a new, narrowly scoped PostgreSQL schema with one append-only sealed

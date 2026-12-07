@@ -62,3 +62,12 @@ func (r *KeyRing) Covers(ids [][16]byte) bool {
 	}
 	return true
 }
+
+// ActiveID returns only the public identifier used to bind the configured
+// active key to database policy. It never exports secret key material.
+func (r *KeyRing) ActiveID() ([16]byte, error) {
+	if r == nil || r.active == nil {
+		return [16]byte{}, ErrInvalid
+	}
+	return r.active.id, nil
+}
