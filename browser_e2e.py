@@ -65,6 +65,22 @@ with tempfile.TemporaryDirectory() as d:
             page.locator('#clear-selection').click()
             assert not page.locator('.card-list input[name=ids]').is_checked()
             print('PASS cards: full 80-byte reference wraps, actions and dates visible, no inner or page horizontal scroll at eight widths')
+            # Keep populated operational lists readable without an inner scroll.
+            for view in ('orders','devices','audit','plans','members'):
+                page.goto(url+'?view='+view)
+                for width in (320,390,768,1024,1120,1121,1440):
+                    page.set_viewport_size({'width':width,'height':900})
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (view,width)
+                    for listing in page.locator('.adaptive-list').all():
+                        assert listing.evaluate('(el) => el.scrollWidth <= el.clientWidth'), (view,width)
+                        for cell in listing.locator('tbody td:not(.empty)').all():
+                            assert cell.evaluate('(el) => el.scrollWidth <= el.clientWidth'), (view,width)
+                    if view=='orders':
+                        row=page.locator('.adaptive-list tbody tr').filter(has_text=long_ref)
+                        assert row.count()==1 and row.get_by_role('link',name='查看卡密').is_visible(), width
+                        assert row.locator('td').first.inner_text().endswith(long_ref), width
+            page.set_viewport_size({'width':390,'height':844})
+            print('PASS shared operational list layout: orders, devices, audit, plans and members')
             # Rendered Go template fixture, real embedded JS served by the local
             # application. No fixture signature is treated as a real grant.
             fixture=os.environ.get('CHEZHI_OFFLINE_BROWSER_FIXTURE')
