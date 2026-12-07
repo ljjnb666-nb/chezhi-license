@@ -46,9 +46,25 @@ label{display:block;margin:14px 0 6px}input:not([type=checkbox]),textarea{box-si
 textarea{height:110px;overflow-wrap:anywhere}button{background:#0066cc;color:white;border:0;border-radius:8px;padding:10px 20px;font:inherit;margin-top:18px;cursor:pointer}
 a{color:#0066cc}code{overflow-wrap:anywhere}.file-drop{border:1px dashed #a7b1c2;border-radius:10px;padding:16px;background:#fafbfc;margin-top:8px}.file-drop[data-drag="yes"]{border-color:#0066cc;background:#edf5ff}button:disabled{opacity:.5;cursor:not-allowed}.helper{font-size:13px;margin:6px 0;color:#626268}details{margin-top:14px}summary{cursor:pointer;color:#0066cc}input:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid #0066cc;outline-offset:2px}small,p{color:#626268}dt{font-weight:600}dd{margin:0 0 12px;overflow-wrap:anywhere}
 .steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:16px 0}.steps span{padding:10px 12px;background:#eaeaf0;border:1px solid #e0e0e6;border-radius:9px;font-size:13px;color:#626268}.steps span[aria-current=step]{background:#e7f0fc;color:#075eb8;border-color:#9abde7;font-weight:600}.back-action{display:inline-block;margin:16px 0 0 12px}input[type=file]{max-width:100%;color:#424249}@media(max-width:480px){body{padding:14px}section{padding:16px}.steps span{font-size:12px;padding:8px 6px}.back-action{margin-left:0;display:block}}
+
+/* Match the approved admin workspace without changing the signing protocol. */
+:root{--bg:#f4f5f7;--surface:#fff;--text:#1f2933;--muted:#667380;--line:#dde1e6;--blue:#1b5e9e;--blue-soft:#e8f0f8}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;padding:26px 32px}
+main{max-width:1160px;margin:auto;min-width:0}main>a{font-size:13px;color:var(--blue)}h1{font-size:24px;margin:16px 0 4px;font-weight:650}h2{font-size:17px;margin:0 0 10px}
+a,summary{color:var(--blue)}section{margin:0;border:1px solid var(--line);border-radius:10px;padding:24px 26px;min-width:0}
+.steps{gap:12px;margin:18px 0}.steps span{display:flex;align-items:center;min-height:56px;background:var(--surface);border-color:var(--line);color:var(--muted);border-radius:8px;font-size:14px}.steps span[aria-current=step]{background:var(--blue-soft);color:var(--blue);border-color:#c5d8ea}
+.offline-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,290px);gap:18px;align-items:start;margin-top:18px}
+.offline-side{background:#fff;border:1px solid var(--line);border-radius:10px;padding:20px;min-width:0}.offline-side ul{padding-left:18px;margin:8px 0;display:grid;gap:10px;color:var(--muted)}
+input:not([type=checkbox]),textarea{border-color:#cdd3da;background:#fff;border-radius:8px;min-width:0}
+.file-drop{background:#f7fafd;border-color:#b4c6d8;border-radius:8px;padding:18px}.file-drop[data-drag=yes]{background:var(--blue-soft);border-color:var(--blue)}
+textarea{resize:vertical;min-height:110px}button{background:var(--blue);border-radius:8px;min-height:44px;font-weight:500;margin:0}button:hover{background:#164c80}
+.offline-actions{display:flex;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:16px;margin-top:20px}.back-action{margin:0}
+dl{display:grid;grid-template-columns:minmax(0,1fr);gap:0;margin:14px 0}dt{padding:10px 12px 0;background:#f8f9fa;border:1px solid var(--line);border-bottom:0;border-radius:6px 6px 0 0;font-size:12px;color:var(--muted)}dd{padding:4px 12px 10px;background:#f8f9fa;border:1px solid var(--line);border-top:0;border-radius:0 0 6px 6px}
+.helper{overflow-wrap:anywhere;color:var(--muted)}input[type=file]{max-width:100%;min-width:0;font-size:12px}
+@media(max-width:900px){.offline-layout{grid-template-columns:minmax(0,1fr)}}@media(max-width:720px){body{padding:18px 14px}section{padding:16px}.steps{gap:5px}.steps span{min-height:50px;font-size:12px;padding:8px 6px;overflow-wrap:anywhere}.offline-actions>*{max-width:100%;white-space:normal}}
 </style></head><body><main><a href="/?view=cards">返回卡密管理</a>
 <h1>离线授权签发</h1><nav class="steps" aria-label="签发步骤"><span {{if not .Preview}}aria-current="step"{{end}}>1. 导入申请</span><span {{if .Preview}}aria-current="step"{{end}}>2. 核对与确认</span><span>3. 下载授权文件</span></nav>{{if .Production}}<p>正式授权入口。请核对购买订单和设备申请；离线授权最长有效期为 7 天，并且不超过卡密期限。</p>{{else}}<p>隔离测试入口。请核对购买订单和设备申请；不用于正式客户发卡。</p>{{end}}
-{{if .Preview}}<section><h2>核对申请</h2><p class="helper">请确认购买订单和对应设备。签发后将下载 .czlicense 文件，交给用户在客户端导入。</p><dl><dt>卡密 ID</dt><dd><code>{{.Preview.Card}}</code></dd>
+<div class="offline-layout">{{if .Preview}}<section><h2>核对申请</h2><p class="helper">请确认购买订单和对应设备。签发后将下载 .czlicense 文件，交给用户在客户端导入。</p><dl><dt>卡密 ID</dt><dd><code>{{.Preview.Card}}</code></dd>
 <dt>订单</dt><dd>{{.Preview.Order}}</dd><dt>套餐天数（0 为永久）</dt><dd>{{.Preview.Days}}</dd>
 <dt>当前状态</dt><dd>{{.Preview.Status}}</dd><dt>授权版本</dt><dd>{{.Preview.Epoch}}</dd>
 <dt>设备公钥指纹</dt><dd><code>{{.Preview.Fingerprint}}</code></dd></dl>
@@ -58,7 +74,7 @@ a{color:#0066cc}code{overflow-wrap:anywhere}.file-drop{border:1px dashed #a7b1c2
 <input type="hidden" name="epoch" value="{{.Preview.Epoch}}"><input type="hidden" name="ticket" value="{{.Preview.Ticket}}">
 <label for="password">当前管理员密码</label><input id="password" name="current_password" type="password" autocomplete="current-password" required maxlength="128">
 <label><input type="checkbox" name="confirmed" value="yes" required> 已核对订单、设备指纹及授权期限，确认签发。</label>
-<button>签发并下载授权文件</button> <a class="back-action" href="/?view=offline-activation">返回修改申请</a></form></section>{{else}}
+<div class="offline-actions"><a class="back-action" href="/?view=offline-activation">返回修改申请</a><button>签发并下载授权文件</button></div></form></section>{{else}}
 <section><h2>导入设备申请</h2><p class="helper">请用户在客户端选择离线激活并导出 .czrequest 文件。优先从卡密管理选择对应订单，再导入申请。</p><form id="offline-preview-form" method="post" action="/?view=offline-activation">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="preview">
 <label for="card">已购买的卡密</label><input id="card" name="card_id" required maxlength="24" pattern="[0-9a-f]{24}" placeholder="24 位卡密 ID" autocomplete="off">
@@ -67,7 +83,7 @@ a{color:#0066cc}code{overflow-wrap:anywhere}.file-drop{border:1px dashed #a7b1c2
 <input id="offline-file" type="file" accept=".czrequest" aria-describedby="offline-file-status">
 <p class="helper">选择文件或将文件拖到此区域，浏览器会读取申请码。</p><p id="offline-file-status" role="status" aria-live="polite">尚未选择申请文件。</p></div>
 <div id="offline-manual"><label for="request">设备申请码（十六进制）</label><textarea id="request" name="request" required maxlength="1024" spellcheck="false" placeholder="可粘贴完整申请码"></textarea></div>
-<p class="helper">申请文件不包含卡密或私钥。文件格式检查不等于签名验证，点击核对后由服务端验证。</p><button id="offline-preview-submit">核对申请</button></form></section>{{end}}</main></body></html>`))
+<p class="helper">申请文件不包含卡密或私钥。文件格式检查不等于签名验证，点击核对后由服务端验证。</p><div class="offline-actions"><button id="offline-preview-submit">核对申请</button></div></form></section>{{end}}<aside class="offline-side"><h2>签发说明</h2><ul><li>先核对购买订单与对应卡密。</li><li>导入设备申请后，由服务端进行签名和身份校验。</li><li>授权期限不超过卡密期限，最长 7 天。</li><li>确认签发后下载授权文件并交付给对应用户。</li></ul><a href="/?view=lease-history">查看授权租约记录</a></aside></div></main></body></html>`))
 
 func offlinePreviewMAC(secret, session, card string, epoch uint64, raw []byte, expires int64) string {
 	m := hmac.New(sha256.New, []byte(secret))

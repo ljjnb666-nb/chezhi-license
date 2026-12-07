@@ -1,0 +1,26 @@
+# Admin visual migration — approved local preview
+
+Design reference: maintainer-provided “澈知科技后台_新版界面预览_V5 (2).html”,
+whose final CSS layer uses the restrained V6 palette. This change adapts the
+existing Go templates rather than embedding the 137 static mock snapshots.
+
+- White compact desktop navigation rail, accessible mobile menu, blue controls,
+  flat panels, statistics, settings and operations layouts.
+- Keep the existing full-length order reference wrapping and adaptive lists.
+  No horizontal-scroll or ellipsis regression is intended.
+- Retain the true production/test indicator and every existing authorization,
+  CSRF, form field, route and signing workflow.
+- Offline issuance remains a separate real server-rendered workflow, with
+  matched palette, steps, responsive content/guide layout and right-aligned actions.
+- No new frontend runtime, CDN, synthetic metrics, storage or database migration.
+- Existing routes and pagination remain authoritative. True new member/lease
+  pagination, tabbed operations/version/member views, consolidated menus and
+  the secure card reveal dialog are follow-up work, not simulated features.
+- PR #31 remains separate; do not add mock plaintext or enable its recovery
+  feature here.
+
+Validation: existing regression tests plus browser checks for eleven local
+business views across seven viewport widths and the isolated offline import
+fixture across five widths. Real server operations and version fixtures,
+role-specific and populated-list cases, and deployed-device checks remain
+necessary before final UI acceptance.

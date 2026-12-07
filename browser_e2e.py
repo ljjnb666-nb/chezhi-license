@@ -81,6 +81,22 @@ with tempfile.TemporaryDirectory() as d:
                         assert row.locator('td').first.inner_text().endswith(long_ref), width
             page.set_viewport_size({'width':390,'height':844})
             print('PASS shared operational list layout: orders, devices, audit, plans and members')
+            # The approved visual migration keeps the existing server-rendered
+            # routes and controls. Check real computed styles, not mock HTML.
+            for view in ('overview','issue','cards','orders','devices','audit','plans','members','settings','backup','account'):
+                page.goto(url+'?view='+view)
+                for width in (320,390,768,1024,1120,1200,1440):
+                    page.set_viewport_size({'width':width,'height':900})
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (view,width)
+                    assert page.locator('aside').evaluate('(el) => getComputedStyle(el).backgroundColor')=='rgb(255, 255, 255)', view
+                    assert page.locator('main h1').is_visible(), (view,width)
+                    assert page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), (view,width)
+            page.set_viewport_size({'width':1440,'height':900})
+            assert 90 <= page.locator('aside').bounding_box()['width'] <= 94
+            assert page.evaluate("getComputedStyle(document.body).backgroundColor")=='rgb(244, 245, 247)'
+            page.set_viewport_size({'width':390,'height':844})
+            print('PASS approved visual theme, eleven real views and seven viewport widths')
+
             # Rendered Go template fixture, real embedded JS served by the local
             # application. No fixture signature is treated as a real grant.
             fixture=os.environ.get('CHEZHI_OFFLINE_BROWSER_FIXTURE')
@@ -111,7 +127,11 @@ with tempfile.TemporaryDirectory() as d:
                 expect(page.locator('#request')).to_have_value('')
                 page.locator('#offline-file').set_input_files({'name':'device.czrequest','mimeType':'text/plain','buffer':payload.encode()})
                 expect(page.locator('#request')).to_have_value(payload)
-                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                for width in (320,390,768,1024,1440):
+                    page.set_viewport_size({'width':width,'height':900})
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+                    assert page.locator('.offline-side').is_visible()
+                    assert page.locator('#offline-preview-submit').is_visible()
                 page.locator('#offline-preview-submit').click()
                 assert len(submitted)==1 and submitted[0]['card_id']==[chosen] and submitted[0]['request']==[payload]
                 assert set(submitted[0])=={'csrf','action','card_id','request'}
