@@ -20,6 +20,13 @@ private_dir "$root" && private_dir "$daily" || die 'Invalid private backup tree.
 [ -f "$root/initialized" ] && [ ! -L "$root/initialized" ] && [ "$(cat "$root/initialized")" = loopback-staging-v1 ] || die 'Not initialized.'
 for cmd in age pg_restore flock sha256sum mktemp df stat; do command -v "$cmd" >/dev/null || die "Missing dependency: $cmd"; done
 [ -f "$daily/backup.lock" ] && [ ! -L "$daily/backup.lock" ] || die 'Missing managed backup lock.'
+# Ordinary authorization backups must never carry recoverable card ciphertext.
+# The TOC is checked independently of dump options; a failed listing is fatal.
+ordinary_archive() {
+    pg_restore --list "$1" | awk '
+        $4=="TABLE" && $5=="DATA" && $6=="chezhi_card_recovery" && $7=="sealed" { forbidden=1 }
+        END { exit forbidden ? 1 : 0 }'
+}
 exec 9<"$daily/backup.lock"
 flock -n -x 9 || die 'Backup or retention active; retry later.'
 src="$daily/$day"
@@ -30,7 +37,7 @@ done
 [ "$(cat "$src/NOTICE")" = 'managed daily logical backup; not restore-verified' ] || die 'Unexpected archive marker.'
 [[ "$(cat "$src/SHA256SUMS")" =~ ^[0-9a-f]{64}\ \ database\.dump$ ]] || die 'Unexpected archive manifest.'
 (cd "$src" && sha256sum -c --status SHA256SUMS) || die 'Source checksum mismatch.'
-pg_restore --list "$src/database.dump" >/dev/null
+ordinary_archive "$src/database.dump" || die 'Ordinary export contains card recovery data.'
 pg_restore -f /dev/null "$src/database.dump"
 mkdir -p -m 700 "$out"
 private_dir "$out" || die 'Invalid export directory.'

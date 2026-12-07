@@ -5,6 +5,13 @@ umask 077
 export LC_ALL=C
 die() { printf '%s\n' "$*" >&2; exit 1; }
 [ "$#" -eq 4 ] || die 'Usage: encrypted-receive.sh <export dir> <private age identity file> <new private output directory> <independently trusted ciphertext SHA256>'
+# Ordinary authorization backups must never carry recoverable card ciphertext.
+# The TOC is checked independently of dump options; a failed listing is fatal.
+ordinary_archive() {
+    pg_restore --list "$1" | awk '
+        $4=="TABLE" && $5=="DATA" && $6=="chezhi_card_recovery" && $7=="sealed" { forbidden=1 }
+        END { exit forbidden ? 1 : 0 }'
+}
 src="$1"
 identity="$2"
 target="$3"
@@ -36,7 +43,7 @@ cp -- "$src/database.dump.age" "$work/database.dump.age"
 [ "$(sha256sum "$work/database.dump.age" | cut -d ' ' -f1)" = "$expected" ] || die 'Ciphertext differs from trusted digest.'
 age -d -i "$identity" -o "$work/database.dump" "$work/database.dump.age"
 rm -- "$work/database.dump.age"
-pg_restore --list "$work/database.dump" >/dev/null
+ordinary_archive "$work/database.dump" || die 'Ordinary receive contains card recovery data.'
 pg_restore -f /dev/null "$work/database.dump"
 (cd "$work" && sha256sum database.dump > SHA256SUMS)
 printf '%s\n' 'decrypted and fully decoded logical archive; actual restore not verified' > "$work/NOTICE"

@@ -58,6 +58,7 @@ type postgresStore struct {
 	db         *sql.DB
 	deployment *deploymentLease
 	projection *dashboardProjection
+	cardVault *cardRecoveryStore // unset until a separately reviewed configuration gate exists
 }
 
 func openPostgres(ctx context.Context, dsn string) (*postgresStore, error) {
@@ -157,6 +158,9 @@ func (p *postgresStore) migrate(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if version == cardRecoveryMigrationVersion {
+			return errors.New("V12 requires explicit recovery migration maintenance; db-init will not modify it")
+		}
 		for version < len(postgresMigrations) {
 			// V11 changes a security-sensitive constraint. Do not silently
 			// repair or adopt a drifted V10 ledger. Check the original catalog
@@ -188,7 +192,7 @@ func schemaVersion(ctx context.Context, db rowQueryer) (int, error) {
 	if err := db.QueryRowContext(ctx, "SELECT coalesce(max(version),0),count(*),coalesce(min(version),1) FROM chezhi_schema").Scan(&version, &count, &minimum); err != nil {
 		return 0, errDatabase
 	}
-	if version != count || minimum != 1 || version > len(postgresMigrations) {
+	if version != count || minimum != 1 || version > cardRecoveryMigrationVersion {
 		return 0, errors.New("unsupported PostgreSQL schema history")
 	}
 	return version, nil
@@ -197,8 +201,15 @@ func schemaVersion(ctx context.Context, db rowQueryer) (int, error) {
 func (p *postgresStore) checkSchema(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if version, err := schemaVersion(ctx, p.db); err != nil || version != len(postgresMigrations) {
+	version, err := schemaVersion(ctx, p.db)
+	if err != nil || (version != len(postgresMigrations) && version != cardRecoveryMigrationVersion) {
 		return errors.New("PostgreSQL schema unavailable or unsupported; run db-init")
+	}
+	if version == cardRecoveryMigrationVersion {
+		var present bool
+		if err := p.db.QueryRowContext(ctx, "SELECT to_regnamespace('chezhi_card_recovery') IS NOT NULL").Scan(&present); err != nil || !present {
+			return errors.New("registered V12 recovery schema is missing")
+		}
 	}
 	return nil
 }
@@ -354,6 +365,7 @@ func lockAccountRevision(ctx context.Context, tx *sql.Tx, exclusive bool) (int64
 
 type mutationScope struct {
 	order    string
+	issuedKeys *[]string // transient, consumed only by the issuing transaction
 	hash     string
 	ids      []string
 	support  bool
@@ -407,6 +419,23 @@ func (p *postgresStore) mutate(ctx context.Context, scope mutationScope, apply f
 			if err != nil { return err }
 			if err = insertIssuedCards(ctx, tx, next.Cards, policy != nil); err != nil {
 				return err
+			}
+			if p.cardVault == nil {
+				// A registered recovery schema may not be bypassed by a local
+				// or accidentally disabled issuer. Old binaries must not be
+				// used with a recovery-enabled database.
+				var present bool
+				if err := tx.QueryRowContext(ctx,`SELECT to_regnamespace('chezhi_card_recovery') IS NOT NULL`).Scan(&present); err != nil || present {
+					return errDatabase
+				}
+			}
+			if p.cardVault != nil {
+				if scope.issuedKeys == nil {
+					return errDatabase
+				}
+				if err = p.cardVault.insertIssued(ctx, tx, next.Cards, *scope.issuedKeys); err != nil {
+					return err
+				}
 			}
 		} else {
 			for i, c := range next.Cards {

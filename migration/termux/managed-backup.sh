@@ -12,6 +12,13 @@ root="$HOME/.chezhi-license-staging"
 for cmd in pg_dump pg_restore curl flock sha256sum mktemp df date; do
     command -v "$cmd" >/dev/null || die "Missing dependency: $cmd"
 done
+# Ordinary authorization backups must never carry recoverable card ciphertext.
+# The TOC is checked independently of dump options; a failed listing is fatal.
+ordinary_archive() {
+    pg_restore --list "$1" | awk '
+        $4=="TABLE" && $5=="DATA" && $6=="chezhi_card_recovery" && $7=="sealed" { forbidden=1 }
+        END { exit forbidden ? 1 : 0 }'
+}
 daily="$root/managed-daily"
 mkdir -p -m 700 "$daily"
 [ ! -L "$daily" ] && [ "$(stat -c %a "$daily")" = 700 ] || die 'Invalid daily backup directory.'
@@ -29,7 +36,7 @@ verify() {
     [ "$(cat "$dir/NOTICE")" = 'managed daily logical backup; not restore-verified' ] || return 1
     [[ "$(cat "$dir/SHA256SUMS")" =~ ^[0-9a-f]{64}\ \ database\.dump$ ]] || return 1
     (cd "$dir" && sha256sum -c --status SHA256SUMS) || return 1
-    pg_restore --list "$dir/database.dump" >/dev/null
+    ordinary_archive "$dir/database.dump"
 }
 shopt -s nullglob
 for dir in "$daily"/????-??-??; do
@@ -48,8 +55,8 @@ else
     work="$(mktemp -d "$daily/.partial.XXXXXXXX")"
     trap 'printf "Incomplete managed backup preserved: %s\n" "$work" >&2' EXIT
     pg_dump -w -h 127.0.0.1 -p 55439 -U chezhi_migrator -d chezhi \
-        -Fc --no-owner --no-acl -f "$work/database.dump"
-    pg_restore --list "$work/database.dump" >/dev/null
+        -Fc --no-owner --no-acl --exclude-table-data='chezhi_card_recovery.sealed' -f "$work/database.dump"
+    ordinary_archive "$work/database.dump" || die 'Ordinary backup contains card recovery data.'
     pg_restore -f /dev/null "$work/database.dump"
     (cd "$work" && sha256sum database.dump > SHA256SUMS)
     printf '%s\n' 'managed daily logical backup; not restore-verified' > "$work/NOTICE"

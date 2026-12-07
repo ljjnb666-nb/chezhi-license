@@ -174,6 +174,11 @@ func (p *postgresStore) offlineSecurity(ctx context.Context, name, nextMode stri
 		if err != nil {
 			return err
 		}
+		var recoverySchema bool
+		if err := tx.QueryRowContext(ctx, "SELECT to_regnamespace('chezhi_card_recovery') IS NOT NULL").Scan(&recoverySchema); err != nil { return errDatabase }
+		if recoverySchema && ((state.mode!="test" && state.mode!="server") || (nextMode!="" && nextMode!=state.mode)) {
+			return errors.New("card recovery database cannot change deployment mode")
+		}
 		action := "runtime_mode_changed"
 		switch {
 		case nextMode == "":

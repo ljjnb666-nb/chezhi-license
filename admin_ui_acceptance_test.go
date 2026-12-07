@@ -73,6 +73,22 @@ func TestAdminUIAcceptanceFixtures(t *testing.T) {
 		if err:=page.Execute(&rendered,v);err!=nil{t.Fatal(item.name,err)}
 		save(item.name,&rendered)
 	}
+	// Browser fixture uses synthetic non-issued card identity. The actual
+	// reveal endpoint is tested independently against PostgreSQL.
+	for _,role:=range []string{"owner","viewer"}{
+		v:=base;v.Section="cards";v.Production=false;v.CardRecoveryEnabled=role=="owner";v.Principal.Role=role
+		v.Dashboard=Dashboard{Cards:[]Card{
+			{ID:strings.Repeat("a",24),Prefix:"ABCDE",Days:30,SaleRef:"fixture-order",Created:now},
+			{ID:strings.Repeat("b",24),Prefix:"FGHJK",Days:30,SaleRef:"fixture-revoked",Created:now,Revoked:true},
+		},Count:2,Page:1,Pages:1,Stats:Stats{Total:2,Unused:1,Revoked:1}}
+		var rendered bytes.Buffer
+		if err:=page.Execute(&rendered,v);err!=nil{t.Fatal(err)}
+		body:=rendered.String()
+		if role=="owner"{
+			if strings.Count(body,`class="inline card-recovery-form"`)!=2||!strings.Contains(body,`id="card-reveal-dialog"`){t.Fatal("owner reveal actions missing")}
+		}else if strings.Contains(body,`id="card-reveal-dialog"`)||strings.Contains(body,`class="inline card-recovery-form"`){t.Fatal("viewer reveal action")}
+		if root!=""{if err:=os.WriteFile(filepath.Join(root,"reveal-"+role+".html"),rendered.Bytes(),0600);err!=nil{t.Fatal(err)}}
+	}
 	var b bytes.Buffer
 	if err:=purchasePage.Execute(&b,struct{QQ string;Plans []Plan;Production bool}{"----------",defaultPlans(),true});err!=nil{t.Fatal(err)}
 	save("purchase",&b);b.Reset()

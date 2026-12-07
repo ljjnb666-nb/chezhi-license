@@ -118,7 +118,7 @@ func (s *Store) issueContext(ctx context.Context, days, n, amount int, channel, 
 		return nil, errors.New("sale reference required (max 80 bytes)")
 	}
 	keys := make([]string, 0, n)
-	err := s.mutate(ctx, mutationScope{order: ref}, func(x *State) error {
+	err := s.mutate(ctx, mutationScope{order: ref, issuedKeys: &keys}, func(x *State) error {
 		for _, c := range x.Cards {
 			if c.SaleRef == ref {
 				return errOrderExists

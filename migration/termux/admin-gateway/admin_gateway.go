@@ -127,6 +127,9 @@ func allowedRoute(r *http.Request) bool {
 		if args.Get("view") == "lease-history" {
 			return r.Method == http.MethodGet && leaseHistoryRoute.MatchString(r.URL.RawQuery)
 		}
+		if args.Get("view") == "card-reveal" {
+			return r.Method == http.MethodPost && r.URL.RawQuery == "view=card-reveal"
+		}
 		if args.Get("view") == "offline-activation" {
 			return r.URL.RawQuery == "view=offline-activation"
 		}

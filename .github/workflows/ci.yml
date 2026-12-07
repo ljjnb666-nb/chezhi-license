@@ -382,6 +382,7 @@ jobs:
           cache: false
       - name: Real database integration with race detector
         env:
+          CHEZHI_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           CHEZHI_TEST_DATABASE_URL: postgres://postgres:ci_ephemeral_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/chezhi?sslmode=disable
         run: |
           set -euo pipefail
@@ -576,6 +577,7 @@ jobs:
             sudo apt-get install -y --no-install-recommends runit
           fi
           timeout 180s bash migration/termux/test-supervisor.sh
+          timeout 30s bash migration/termux/test-card-recovery-startup.sh
       - name: Syntax, cross-build and unsigned candidate evidence
         shell: bash
         run: |

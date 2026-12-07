@@ -75,6 +75,7 @@ type View struct {
 	MemberPageNumber     int
 	OwnerConfigured      bool
 	OfflineIssuance      bool
+	CardRecoveryEnabled  bool
 	Production           bool
 	LeaseHistoryEnabled bool
 	LeaseHistory *leaseHistoryView
@@ -163,6 +164,7 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	v := View{Production: productionUI(r), LeaseHistoryEnabled:w.leaseHistoryEnabled(r), OwnerConfigured: principal(r).OwnerConfigured, CSRF: w.csrf, Now: w.s.now().UTC(), Section: adminSection(r.URL.Query()), Principal: principal(r)}
 	if settings,ok:=r.Context().Value(serverRequestKey{}).(serverRequest);ok && v.Principal.Role=="owner" && settings.secure {
 		v.OfflineIssuance=offlineActivationAvailable(settings.config,w.s.pg)
+		v.CardRecoveryEnabled=hasPrincipal && cardRecoveryPreviewAvailable(settings,w.s.pg)
 	}
 	if !viewAllowed(v.Principal.Role, v.Section) {
 		http.Error(rw, "权限不足", 403)
@@ -293,6 +295,10 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			rw.WriteHeader(http.StatusServiceUnavailable)
 		}
 	}
+	if v.Section == "cards" && v.CardRecoveryEnabled {
+		// Only the isolated owner card page can use the same-origin reveal POST.
+		rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	}
 	if e := page.Execute(rw, v); e != nil {
 		log.Print("render failed")
 	}
@@ -370,6 +376,7 @@ func run(ctx context.Context, args []string) error {
 				fmt.Println("CheZhi License: run without arguments for the configured mode, or pass a local JSON data directory.")
 				fmt.Println("Commands: health-probe, license-key-generate, db-init, db-check, db-import, db-owner-init, db-owner-reset, db-set-mode, db-recover-security, db-set-signing-key, db-signing-info.")
 				fmt.Println("Dashboard projection maintenance: db-projection-install, db-projection-rebuild, db-projection-disable, db-check --projection.")
+				fmt.Println("Card recovery maintenance: db-card-recovery-status, db-card-recovery-migrate, db-card-recovery-export, db-card-recovery-restore.")
 				fmt.Println("See migration/SERVER.md for standalone configuration.")
 				return nil
 			}
@@ -386,6 +393,12 @@ func run(ctx context.Context, args []string) error {
 				return errors.New("usage: license-key-generate <new-protected-file>")
 			}
 			return generateSigningKey(args[1])
+		case "db-card-recovery-status":
+			return cardRecoveryStatusCommand(ctx,args)
+		case "db-card-recovery-migrate":
+			return cardRecoveryMigrationCommand(ctx, args)
+		case "db-card-recovery-export", "db-card-recovery-restore":
+			return cardRecoveryArchiveCommand(ctx,args)
 		case "db-owner-reset":
 			return ownerResetCommand(ctx, args)
 		case "db-init", "db-check", "db-import", "db-owner-init", "db-set-mode", "db-recover-security", "db-set-signing-key", "db-signing-info", "db-projection-install", "db-projection-rebuild", "db-projection-disable":
@@ -438,6 +451,10 @@ func run(ctx context.Context, args []string) error {
 		defer p.db.Close()
 		if err = p.checkSchema(ctx); err != nil {
 			return err
+		}
+		var recoverySchema bool
+		if err := p.db.QueryRowContext(ctx, "SELECT to_regnamespace('chezhi_card_recovery') IS NOT NULL").Scan(&recoverySchema); err != nil || recoverySchema {
+			return errors.New("card recovery database cannot run in local mode")
 		}
 		release, err := p.attachDeployment(ctx, "local")
 		if err != nil {

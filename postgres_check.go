@@ -95,11 +95,16 @@ func (p *postgresStore) verifyDatabase(ctx context.Context, profile string) erro
 	defer cancel()
 	return p.runTransaction(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}, func(ctx context.Context, tx *sql.Tx) error {
 		version, err := schemaVersion(ctx, tx)
-		if err != nil || version != len(postgresMigrations) {
+		if err != nil || (version != len(postgresMigrations) && version != cardRecoveryMigrationVersion) {
 			return errors.New("PostgreSQL migration history does not match the binary")
 		}
 		if err := verifyPostgresCatalog(ctx, tx); err != nil {
 			return err
+		}
+		if version == cardRecoveryMigrationVersion {
+			if err := verifyCardRecoveryCatalog(ctx, tx); err != nil { return err }
+			var policy bool
+			if err := tx.QueryRowContext(ctx, "SELECT count(*)=1 FROM chezhi_card_recovery.policy").Scan(&policy); err != nil || !policy { return errDatabase }
 		}
 		if err := verifyPostgresData(ctx, tx, profile != "--runtime"); err != nil {
 			return err
@@ -113,7 +118,9 @@ func (p *postgresStore) verifyDatabase(ctx context.Context, profile string) erro
 			if !bound {
 				return errDeployment
 			}
-			return verifyRuntimeRole(ctx, tx)
+			if err := verifyRuntimeRole(ctx, tx); err != nil { return err }
+			if version == cardRecoveryMigrationVersion { return verifyCardRecoveryRuntime(ctx, tx) }
+			return nil
 		case "--migrator":
 			return verifyMigratorRole(ctx, tx)
 		}

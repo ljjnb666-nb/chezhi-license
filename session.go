@@ -312,6 +312,10 @@ func (g *adminGateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			g.handleMembers(rw, r, s)
 			return
 		}
+		if r.URL.Path == "/" && r.URL.RawQuery == cardRecoveryViewQuery {
+			g.handleCardRecovery(rw,r,s)
+			return
+		}
 		if r.URL.Path == "/" && r.URL.RawQuery == offlineViewQuery {
 			g.handleOfflineActivation(rw, r, s)
 			return
