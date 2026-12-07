@@ -104,3 +104,17 @@ failure, non-owner denial, one reveal audit per successful response and no
 plaintext in normal UI, export, archive or logs. Rehearse upgrade, scoped
 runtime grants, restore and rotation against the supported PostgreSQL and
 Termux versions. No production migration is authorized by this design.
+
+## Isolated HTTP preview
+
+The authenticated admin gateway now has an exact, POST-only card-reveal view
+and per-card owner action. The preview requires HTTPS, an initialized internal
+adapter, demo configuration and a matching test database. The normal startup
+path still cannot initialize the adapter. CSRF, same-origin, scalar fields,
+current owner session and committed audit are mandatory. The response is
+no-store with a dedicated copy button; the normal list includes no plaintext.
+Page navigation clears displayed values as a best effort, not a guarantee of
+browser memory or clipboard erasure. HTTP integration and PostgreSQL tests
+cover default-off, wrong mode, anonymous, GET, foreign origin, duplicate field,
+missing confirmation, historical records and failed audit. Production startup,
+formal migration, runtime grants and backups remain unapproved.

@@ -74,6 +74,7 @@ type View struct {
 	Credential           string
 	OwnerConfigured      bool
 	OfflineIssuance      bool
+	CardRecoveryEnabled  bool
 	Production           bool
 	LeaseHistoryEnabled bool
 	LeaseHistory *leaseHistoryView
@@ -162,6 +163,7 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	v := View{Production: productionUI(r), LeaseHistoryEnabled:w.leaseHistoryEnabled(r), OwnerConfigured: principal(r).OwnerConfigured, CSRF: w.csrf, Now: w.s.now().UTC(), Section: adminSection(r.URL.Query()), Principal: principal(r)}
 	if settings,ok:=r.Context().Value(serverRequestKey{}).(serverRequest);ok && v.Principal.Role=="owner" && settings.secure {
 		v.OfflineIssuance=offlineActivationAvailable(settings.config,w.s.pg)
+		v.CardRecoveryEnabled=hasPrincipal && cardRecoveryPreviewAvailable(settings,w.s.pg)
 	}
 	if !viewAllowed(v.Principal.Role, v.Section) {
 		http.Error(rw, "权限不足", 403)

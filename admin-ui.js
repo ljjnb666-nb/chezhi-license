@@ -136,3 +136,20 @@ if(saleRef&&typeof TextEncoder==='function'){
   saleRef.addEventListener('input',validate);
   validate();
 }
+
+// The dedicated reveal page is not a normal list. Never persist its value.
+{
+ const value=document.getElementById('revealed-card');
+ const button=document.getElementById('copy-revealed-card');
+ const status=document.getElementById('reveal-copy-status');
+ if(value&&button&&status){
+   const clear=()=>{value.value='';value.textContent='';button.disabled=true;status.textContent='卡密已隐藏，请返回列表重新查看。';};
+   window.addEventListener('pagehide',clear);
+   window.addEventListener('pageshow',e=>{if(e.persisted)clear();});
+   button.addEventListener('click',async()=>{
+     if(!value.value)return;
+     try{await navigator.clipboard.writeText(value.value);status.textContent='已复制，请妥善保管。';}
+     catch(_){if(value.value){value.focus();value.select();status.textContent='已选中，请按 Ctrl+C 复制。';}}
+   });
+ }
+}
