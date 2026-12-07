@@ -214,3 +214,20 @@ document.querySelectorAll('[data-status-ring]').forEach(ring=>{
    window.dispatchEvent(new Event('hashchange'));
  }
 }
+
+
+// Only one row's actions should be expanded at a time. Do not close the
+// chosen row on canceling a destructive confirmation: its controls remain
+// available and the native summary retains keyboard accessibility.
+document.querySelectorAll('.card-action-menu').forEach(menu=>{
+ menu.addEventListener('toggle',()=>{
+   if(menu.open)document.querySelectorAll('.card-action-menu[open]').forEach(other=>{
+     if(other!==menu)other.open=false;
+   });
+ });
+ menu.addEventListener('keydown',event=>{
+   if(event.key==='Escape'&&menu.open&&!document.getElementById('confirm-dialog')?.open){
+     event.preventDefault();menu.open=false;menu.querySelector('summary')?.focus();
+   }
+ });
+});

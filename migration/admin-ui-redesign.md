@@ -66,3 +66,16 @@ still authoritative and accessible without JavaScript. Browser checks cover
 the empty state and mixed real issued/revoked records. A 43-revision isolated
 file fixture checks page boundaries and corrupt-file accounting. Final visual
 comparison and populated deployed-server review remain outstanding.
+
+## Final interaction regression candidate
+
+Login palette, keyboard focus, account link, role-specific overview guidance,
+trend details disclosure and single expanded card action menu align the real
+workspace. The browser regression runs against an isolated HOME/USERPROFILE
+with 43 internal and 3 stable draft files; it verifies actual history links
+and table rows rather than mock snapshots. It creates isolated real operator
+and viewer accounts and checks navigation, permissions, mobile menu, read-only
+cards and account views, and progressive no-JavaScript fallback. No real
+credentials or production data are used. The visual design is an adaptation,
+not a pixel-level comparison with every approved preview snapshot. PostgreSQL
+lease browser coverage and production deployment acceptance are separate.
