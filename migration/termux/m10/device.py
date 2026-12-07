@@ -22,7 +22,7 @@ M9 = "0e27ece36bad0ce56af81cf96ecc973fa341d85a"
 M9_SERVER = "bf4d15532b6ae6174a8c622960d4ddb028399e6173fec0d00c9f46f221cc3028"
 M9_ADMIN = "b2e3010dce417408b505448600d274f9791e4a6ca6c0c5f338ebfa3b6f1715d5"
 PORTS = (18443, 18444, 18445, 18446, 18447, 18448, 55439)
-REQUIRED = ("bash", "openssl", "curl", "pg_dump", "pg_restore", "pg_ctl", "pg_isready", "initdb", "createdb", "runsv", "sv", "svlogd", "flock", "age")
+REQUIRED = ("bash", "openssl", "curl", "pg_dump", "pg_restore", "psql", "pg_ctl", "pg_isready", "initdb", "createdb", "runsv", "sv", "svlogd", "flock", "age")
 
 
 class Device:
@@ -300,8 +300,24 @@ class Device:
         if not self.connector(18446) or not self.connector(18448):
             raise Hold("public_network_not_stable")
 
+    def require_legacy_schema(self):
+        # M10 cannot make a jointly consistent V12 database/vault backup or
+        # coordinate a schema-changing rollback. Fail closed before mutation.
+        env = self.env | {"PGPASSFILE": str(self.source / "pgpass")}
+        result = self.command("psql", "-X", "-w", "-h", "127.0.0.1", "-p", "55439",
+                              "-U", "chezhi_migrator", "-d", "chezhi", "-At",
+                              "-v", "ON_ERROR_STOP=1", "-c",
+                              "SELECT CASE WHEN coalesce(max(version),0) BETWEEN 1 AND 11 "
+                              "AND count(*)=coalesce(max(version),0) "
+                              "AND to_regnamespace('chezhi_card_recovery') IS NULL "
+                              "THEN 'legacy' ELSE 'hold' END FROM public.chezhi_schema",
+                              env=env)
+        if result.stdout.strip() != b"legacy":
+            raise Hold("v12_requires_coordinated_maintenance")
+
     def preupgrade(self):
         self.compatible_database()
+        self.require_legacy_schema()
         if self.managed_public():
             for check in range(4):
                 self.require_connectors()
@@ -321,6 +337,7 @@ class Device:
 
     def check_before_stop(self, target):
         self.compatible_database()
+        self.require_legacy_schema()
         if self.managed_public():
             self.require_connectors()
         expected = self.layout(target)["boot"]
@@ -329,6 +346,7 @@ class Device:
 
     def backup_and_restore(self, target):
         self.compatible_database()
+        self.require_legacy_schema()
         private_dir(target)
         backup = target / "backup"
         if backup.exists() or backup.is_symlink():
@@ -344,7 +362,12 @@ class Device:
             staging = Path(folder)
             dump = staging / "database.dump"
             self.command("pg_dump", "-w", "-h", "127.0.0.1", "-p", "55439", "-U", "chezhi_migrator", "-d", "chezhi",
-                         "--serializable-deferrable", "-Fc", "--no-owner", "--no-acl", "-f", dump, timeout=300, env=env)
+                         "--serializable-deferrable", "-Fc", "--no-owner", "--no-acl",
+                         "--exclude-table-data=chezhi_card_recovery.sealed", "-f", dump, timeout=300, env=env)
+            # Defense in depth if schema state changed after preflight.
+            toc = self.command("pg_restore", "--list", dump, timeout=60).stdout
+            if re.search(rb"\bTABLE(?: DATA)?\s+chezhi_card_recovery\s+", toc):
+                raise Hold("v12_requires_coordinated_maintenance")
             digest = sha(read_file(dump, MAX_ARCHIVE))
             tables = self.restore_dump(dump)
             if value:

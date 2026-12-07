@@ -217,3 +217,7 @@ rows and restricted grants. The private admin gateway admits only the exact
 POST /?view=card-reveal route; origin owner, CSRF and audit checks remain.
 Ordinary db-init remains V11-only. Mode changes on a recovery database are
 refused. Production rollout and rollback rehearsal remain required.
+
+## Upgrade and rollback fence
+
+M10's legacy program-only upgrade, rollback and restore-test must hold on V12 or any unregistered recovery schema. It does not coordinate vault archives with native business backups. Its ordinary dump excludes sealed table data and rejects recovery-schema archive TOCs. Do not bypass the existing candidate schema check. Before migration, a verified V11 binary/config pair can be retained; after V12 commits, use forward recovery, not automatic schema downgrade or stale snapshot replacement. A separate reviewed stopped-maintenance and paired backup procedure is required before actual deployment.

@@ -209,6 +209,40 @@ class BootGuardTests(unittest.TestCase):
 
 
 class BackupPublicationTests(unittest.TestCase):
+    def test_v12_and_unknown_schema_block_before_backup(self):
+        from types import SimpleNamespace
+        for value in (b"hold\n", b"", b"unexpected\n"):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                device = Device(root, root)
+                with patch.object(device, "compatible_database"), patch.object(device, "command", return_value=SimpleNamespace(stdout=value)) as command:
+                    with self.assertRaisesRegex(Hold, "v12_requires_coordinated_maintenance"):
+                        device.backup_and_restore(root)
+                    self.assertEqual(command.call_count, 1)
+                    self.assertEqual(command.call_args.args[0], "psql")
+                    self.assertFalse((root / "backup").exists())
+
+    def test_v12_archive_toc_blocks_publication(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            device = Device(root, root)
+            def command(name, *args, **kwargs):
+                if name == "psql":
+                    return SimpleNamespace(stdout=b"legacy\n")
+                if name == "pg_dump":
+                    self.assertIn("--exclude-table-data=chezhi_card_recovery.sealed", args)
+                    atomic(args[args.index("-f") + 1], b"fixture")
+                    return SimpleNamespace(stdout=b"")
+                if name == "pg_restore":
+                    return SimpleNamespace(stdout=b"42; 1259 123 TABLE chezhi_card_recovery sealed owner\n")
+                self.fail("unexpected command")
+            with patch.object(device, "compatible_database"), patch.object(device, "command", side_effect=command):
+                with self.assertRaisesRegex(Hold, "v12_requires_coordinated_maintenance"):
+                    device.backup_and_restore(root)
+            self.assertFalse((root / "backup").exists())
+            self.assertEqual(list(root.iterdir()), [])
+
     def test_failed_restore_encryption_or_checksum_does_not_publish_archive(self):
         for fail in ("restore", "encrypt", "checksum", None):
             with self.subTest(fail=fail), tempfile.TemporaryDirectory() as folder:
@@ -217,6 +251,11 @@ class BackupPublicationTests(unittest.TestCase):
                 atomic(root / "backup-recipient", ("age1" + "a" * 58).encode())
 
                 def command(name, *args, **kwargs):
+                    from types import SimpleNamespace
+                    if name == "psql":
+                        return SimpleNamespace(stdout=b"legacy\n")
+                    if name == "pg_restore":
+                        return SimpleNamespace(stdout=b"42; 1259 123 TABLE public chezhi_cards owner\n")
                     if name == "pg_dump":
                         atomic(args[args.index("-f") + 1], b"fixture backup")
                     elif name == "age":
