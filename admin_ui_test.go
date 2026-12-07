@@ -59,7 +59,8 @@ func TestAdminSectionsAndIssuedKeyIsolation(t *testing.T) {
 	if js.Code != 200 || !strings.Contains(js.Body.String(), "navigator.clipboard") {
 		t.Fatal("script missing")
 	}
-	if !strings.Contains(call("GET", "/?view=audit", nil, true).Body.String(), ">生成卡密</td>") {
+	// The responsive cell separates its mobile field label from the actual audit action.
+	if !strings.Contains(call("GET", "/?view=audit", nil, true).Body.String(), `<td role="cell"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value">生成卡密</div></td>`) {
 		t.Fatal("audit label")
 	}
 	if !strings.Contains(call("GET", "/?q=new-ui", nil, true).Body.String(), "匹配 2 条") {
