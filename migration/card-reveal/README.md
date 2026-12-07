@@ -1,8 +1,18 @@
 # Owner-only key reveal: design, not a deployment
 
-The helper in internal/cardvault is intentionally unused by the application.
-It does not add a route, change issuing, handle secrets on disk or enable
-backfills. Existing one-way card digests cannot be turned into full keys.
+The internal/cardvault helper and PostgreSQL issuance adapter are exercised
+by an isolated real-database fixture. The adapter is unset in normal operation:
+no startup configuration, migration registration, runtime grants, HTTP reveal
+route or production backfill exists. Existing one-way card digests cannot be
+turned into full keys. The candidate schema is deliberately not in db-init.
+
+The candidate writes sealed rows inside the existing order/card/audit
+transaction, with no plaintext stored and no fallback if the adapter fails.
+Its independent, nonzero recovery namespace must be stable through signing
+scope rotation and recovery; never substitute the authorization signing scope.
+The fixture tests successful issuance, decryption after recreating the vault,
+historical digest-only cards, duplicate order rejection, a second-row failure,
+and rollback after audit failure. No production enablement is authorized.
 
 ## Storage and issue path
 

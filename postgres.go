@@ -58,6 +58,7 @@ type postgresStore struct {
 	db         *sql.DB
 	deployment *deploymentLease
 	projection *dashboardProjection
+	cardVault *cardRecoveryStore // unset until a separately reviewed configuration gate exists
 }
 
 func openPostgres(ctx context.Context, dsn string) (*postgresStore, error) {
@@ -354,6 +355,7 @@ func lockAccountRevision(ctx context.Context, tx *sql.Tx, exclusive bool) (int64
 
 type mutationScope struct {
 	order    string
+	issuedKeys *[]string // transient, consumed only by the issuing transaction
 	hash     string
 	ids      []string
 	support  bool
@@ -407,6 +409,14 @@ func (p *postgresStore) mutate(ctx context.Context, scope mutationScope, apply f
 			if err != nil { return err }
 			if err = insertIssuedCards(ctx, tx, next.Cards, policy != nil); err != nil {
 				return err
+			}
+			if p.cardVault != nil {
+				if scope.issuedKeys == nil {
+					return errDatabase
+				}
+				if err = p.cardVault.insertIssued(ctx, tx, next.Cards, *scope.issuedKeys); err != nil {
+					return err
+				}
 			}
 		} else {
 			for i, c := range next.Cards {
