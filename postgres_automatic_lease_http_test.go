@@ -159,4 +159,25 @@ func TestPostgresAutomaticLeaseHTTP(t *testing.T) {
 	decision,wire,status=sdk.AuthorizeWithLeaseDecision(ctx,config,proof.Renew,keys[0],device,bad)
 	if status==sdk.OK||decision!=(sdk.Decision{})||len(wire)!=0{t.Fatal("invalid request returned evidence")}
 	count(4)
+	// Synthetic ledger rows, isolated database only: exercise actual SQL paging
+	// without weakening the automatic signing budget or issuing new grants.
+	pgExec(t,s,`INSERT INTO chezhi_offline_activation.issuance(deployment,nonce,request_sha256,card_id,device,revision,issued_at,expires_at,grant_sha256,actor)
+		SELECT r.deployment,lpad(to_hex(i),64,'0'),r.request_sha256,r.card_id,r.device,r.revision,
+			r.issued_at-i,r.expires_at-i,r.grant_sha256,'automatic'
+		FROM (SELECT * FROM chezhi_offline_activation.issuance ORDER BY issued_at LIMIT 1) r CROSS JOIN generate_series(1,22) i`)
+	count(26)
+	first,err:=s.pg.readLeaseHistoryPage(ctx,scopeText,"automatic",1)
+	if err!=nil||len(first.Rows)!=20||first.Prev!=""||first.Next!="/?view=lease-history&actor=automatic&page=2"||!first.More{t.Fatal("first page",err)}
+	second,err:=s.pg.readLeaseHistoryPage(ctx,scopeText,"automatic",2)
+	if err!=nil||len(second.Rows)!=6||second.Prev!="/?view=lease-history&actor=automatic"||second.Next!=""||second.More{t.Fatal("second page",err)}
+	if second.Rows[0].Issued.After(first.Rows[19].Issued){t.Fatal("unordered pages")}
+	empty,err:=s.pg.readLeaseHistoryPage(ctx,scopeText,"automatic",3)
+	if err!=nil||len(empty.Rows)!=0||empty.Prev==""||empty.Next!=""{t.Fatal("empty page",err)}
+	manual,err=s.pg.readLeaseHistoryPage(ctx,scopeText,"admin",1)
+	if err!=nil||len(manual.Rows)!=0||manual.More{t.Fatal("source filter",err)}
+	req:=httptest.NewRequest("GET","https://example.invalid/?view=lease-history&actor=automatic&page=2",nil)
+	req=req.WithContext(context.WithValue(req.Context(),serverRequestKey{},serverRequest{config:&serverConfig{secure:true,demo:true,signer:signer},secure:true}))
+	req=withPrincipal(req,Principal{Name:"admin",Role:"owner"})
+	rec:=httptest.NewRecorder();w.ServeHTTP(rec,req)
+	if rec.Code!=200||!strings.Contains(rec.Body.String(),"第 2 页")||!strings.Contains(rec.Body.String(),"上一页")||strings.Contains(rec.Body.String(),"下一页")||strings.Contains(rec.Body.String(),keys[0]){t.Fatal("page rendering or exposure")}
 }

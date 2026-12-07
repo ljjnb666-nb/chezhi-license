@@ -136,3 +136,98 @@ if(saleRef&&typeof TextEncoder==='function'){
   saleRef.addEventListener('input',validate);
   validate();
 }
+
+
+// Local section navigation, progressively enhanced. Native anchors and all
+// panels remain available without JS. Never change the submitted form,
+// authorization, query parameters or the server's response. Errors and
+// one-time credentials must not be hidden by a tab.
+document.querySelectorAll('[data-section-tabs]').forEach(nav=>{
+ const links=Array.from(nav.querySelectorAll('a[href^="#"]'));
+ const allLink=links.find(a=>a.hash.endsWith('-all'));
+ const entries=links.map(a=>({link:a,panel:document.getElementById(a.hash.slice(1))})).filter(x=>x.panel);
+ if(!allLink||!entries.length)return;
+ const choose=()=>{
+   const hash=location.hash;
+   const selected=entries.find(x=>x.link.hash===hash);
+   const main=nav.closest('main');
+   const error=main&&main.querySelector('.error,[role="alert"],[aria-label="成员登录凭据"]');
+   const all=hash===allLink.hash||(!selected&&Boolean(error));
+   const active=all?null:(selected||entries[0]);
+   entries.forEach(({link,panel})=>{
+     if(active&&panel!==active.panel)panel.dataset.sectionHidden='true';
+     else delete panel.dataset.sectionHidden;
+     if(active&&link===active.link)link.setAttribute('aria-current','true');
+     else link.removeAttribute('aria-current');
+   });
+   if(all)allLink.setAttribute('aria-current','true');
+   else allLink.removeAttribute('aria-current');
+ };
+ // Handle clicks synchronously; hashchange remains necessary for back/forward.
+ nav.addEventListener('click',event=>{
+   const link=event.target.closest('a[href^="#"]');
+   if(!link||!links.includes(link)||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+   event.preventDefault();
+   if(location.hash!==link.hash)history.pushState(null,'',link.hash);
+   choose();
+ });
+ window.addEventListener('hashchange',choose);
+ window.addEventListener('popstate',choose);
+ // A server-side diagnostic filter should reopen its panel after submit.
+ if(!location.hash&&nav.classList.contains('ops-tabs')&&new URLSearchParams(location.search).has('ops_hours')){
+   history.replaceState(null,'','#ops-events');
+ }
+ choose();
+});
+
+
+// The ring is a read-only projection of the same mutually exclusive server
+// statistics shown in the legend. Reject inconsistent or unsafe counts.
+document.querySelectorAll('[data-status-ring]').forEach(ring=>{
+ const total=Number(ring.dataset.total);
+ const counts=['active','unused','unbound','expired','revoked'].map(k=>Number(ring.dataset[k]));
+ const note=ring.querySelector('[data-ring-note]');
+ if(!Number.isSafeInteger(total)||total<0||counts.some(n=>!Number.isSafeInteger(n)||n<0)||counts.reduce((a,b)=>a+b,0)!==total){
+   note.textContent='统计待核对';return;
+ }
+ if(total===0){note.textContent='暂无卡密';ring.dataset.chartState='empty';return;}
+ const colors=['#25866a','#8a9bb0','#407ab0','#d49a3f','#b85651'];
+ let cumulative=0;
+ const stops=[];
+ counts.forEach((n,i)=>{
+   if(!n)return;
+   const start=cumulative/total*100;
+   cumulative+=n;
+   stops.push(colors[i]+' '+start+'% '+(cumulative/total*100)+'%');
+ });
+ ring.style.background='conic-gradient('+stops.join(',')+')';
+ ring.dataset.chartState='ready';
+});
+
+// A direct history-page URL should display its selected release channel,
+// even when the browser has no fragment (e.g. a copied query).
+{
+ const nav=document.querySelector('[data-section-tabs][aria-label="版本管理分类"]');
+ const selected=new URLSearchParams(location.search).get('history');
+ if(nav&&!location.hash&&['stable','internal'].includes(selected)){
+   history.replaceState(null,'','#release-'+selected);
+   window.dispatchEvent(new Event('hashchange'));
+ }
+}
+
+
+// Only one row's actions should be expanded at a time. Do not close the
+// chosen row on canceling a destructive confirmation: its controls remain
+// available and the native summary retains keyboard accessibility.
+document.querySelectorAll('.card-action-menu').forEach(menu=>{
+ menu.addEventListener('toggle',()=>{
+   if(menu.open)document.querySelectorAll('.card-action-menu[open]').forEach(other=>{
+     if(other!==menu)other.open=false;
+   });
+ });
+ menu.addEventListener('keydown',event=>{
+   if(event.key==='Escape'&&menu.open&&!document.getElementById('confirm-dialog')?.open){
+     event.preventDefault();menu.open=false;menu.querySelector('summary')?.focus();
+   }
+ });
+});

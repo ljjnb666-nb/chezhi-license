@@ -4,6 +4,7 @@ Screenshots never include real data, issued keys, passwords or login tokens.
 """
 import json, os, signal, subprocess, sys, tempfile
 from pathlib import Path
+from urllib.parse import urlsplit, parse_qs
 from playwright.sync_api import sync_playwright
 
 binary, fixtures, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2]), Path(sys.argv[3])
@@ -95,11 +96,80 @@ with tempfile.TemporaryDirectory() as tmp:
                 for name,heading in views.items():
                     for width in widths:
                         inspect('production-template',name,heading,url+'ui-acceptance/'+name,width)
+
+                # Exercise real template links, not a front-end page-switching
+                # mock. The browser uses pre-rendered Go projection fixtures;
+                # PostgreSQL and authenticated HTTP are checked separately.
+                lease_paths = {
+                    ('automatic','1'): ('lease-auto-1',200),
+                    ('automatic','2'): ('lease-auto-2',200),
+                    ('automatic','3'): ('lease-auto-3',200),
+                    ('admin','1'): ('lease-admin-1',200),
+                }
+                fail_lease = False
+                def lease_route(route):
+                    if route.request.method!='GET':
+                        route.abort()
+                        return
+                    query=parse_qs(urlsplit(route.request.url).query)
+                    key=(query.get('actor',[''])[0],query.get('page',['1'])[0])
+                    if key not in lease_paths:
+                        route.abort()
+                        return
+                    name,status=lease_paths[key]
+                    if fail_lease:
+                        name,status='lease-error',503
+                    route.fulfill(status=status,content_type='text/html',
+                        body=(fixtures/(name+'.html')).read_text(),
+                        headers={'Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                page.route('**/?view=lease-history*',lease_route)
+                long_order='ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZAB'
+                listing=page.get_by_role('region',name='租约签发记录')
+                for width in (320,390,768,1024,1120,1121,1440):
+                    page.set_viewport_size({'width':width,'height':900})
+                    assert page.goto(url+'?view=lease-history&actor=automatic').status==200
+                    assert listing.locator('tbody tr').count()==20
+                    assert page.locator('.lease-sources a[aria-current=true]').inner_text()=='自动签发'
+                    assert listing.locator('tbody tr').first.locator('td').nth(1).inner_text().endswith(long_order)
+                    assert listing.evaluate('(el) => el.scrollWidth <= el.clientWidth'), ('lease',width)
+                    for cell in listing.locator('tbody td').all():
+                        assert cell.evaluate('(el) => el.scrollWidth <= el.clientWidth'), ('lease-cell',width)
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), ('lease',width)
+                    page.get_by_role('link',name='下一页',exact=True).click()
+                    assert 'actor=automatic&page=2' in page.url
+                    assert listing.locator('tbody tr').count()==6
+                    assert not page.get_by_role('link',name='下一页',exact=True).count()
+                    assert page.get_by_role('link',name='刷新',exact=True).get_attribute('href').endswith('actor=automatic&page=2')
+                    assert listing.evaluate('(el) => el.scrollWidth <= el.clientWidth'), ('lease-page2',width)
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), ('lease-page2',width)
+                    if width in (390,1440):
+                        page.screenshot(path=str(output/f'production-template-lease-populated-{width}.png'),full_page=True,animations='disabled')
+                    page.get_by_role('link',name='上一页',exact=True).click()
+                    assert listing.locator('tbody tr').count()==20
+                    page.get_by_role('link',name='人工签发',exact=True).click()
+                    assert 'actor=admin' in page.url and listing.locator('tbody tr').count()==2
+                    assert not page.get_by_role('link',name='上一页',exact=True).count()
+                    assert page.goto(url+'?view=lease-history&actor=automatic&page=3').status==200
+                    assert page.get_by_text('本页暂无签发记录',exact=True).is_visible()
+                    assert page.get_by_role('link',name='上一页',exact=True).is_visible()
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                    fail_lease=True
+                    try:
+                        assert page.goto(url+'?view=lease-history&actor=automatic&page=2').status==503
+                        assert page.get_by_role('alert').is_visible()
+                        assert listing.count()==0
+                        assert page.get_by_role('link',name='刷新',exact=True).get_attribute('href').endswith('actor=automatic&page=2')
+                        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                    finally:
+                        fail_lease=False
+                    assert not errors,errors
+                    results.append({'mode':'production-template','page':'lease-populated-navigation','width':width,'status':'PASS','screenshot':f'production-template-lease-populated-{width}.png' if width in (390,1440) else None})
+                    print('PASS populated lease paging and error state',width,flush=True)
             finally:
                 (output/'matrix.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
                 browser.close()
     finally:
         p.send_signal(signal.SIGINT)
         p.wait(timeout=7)
-assert len(results)==(1+len(views)-2+len(views))*len(widths)
+assert len(results)==(1+len(views)-2+len(views))*len(widths)+7
 print(f'PASS UI acceptance matrix {len(results)} checks')
