@@ -26,6 +26,9 @@ import (
 
 type serverConfig struct {
 	offlineActivation string
+	cardRecoveryMode string
+	cardRecoveryActive string
+	cardRecoveryRetained []string
 	automaticLease string
 	signedDecision string
 	demo                                               bool
@@ -119,6 +122,14 @@ func loadServerConfig(mode string) (serverConfig, error) {
 		return c, errors.New("CHEZHI_PUBLIC_ORIGIN must be an absolute HTTP(S) origin")
 	}
 	c.secure = u.Scheme == "https"
+	c.cardRecoveryMode = os.Getenv("CHEZHI_CARD_RECOVERY")
+	c.cardRecoveryActive = os.Getenv("CHEZHI_CARD_RECOVERY_ACTIVE_FILE")
+	if retained := os.Getenv("CHEZHI_CARD_RECOVERY_RETAINED_FILES"); retained != "" {
+		c.cardRecoveryRetained = strings.Split(retained, string(os.PathListSeparator))
+	}
+	if err := validateCardRecoveryConfig(c, mode); err != nil {
+		return c, err
+	}
 	c.offlineActivation = os.Getenv("CHEZHI_OFFLINE_ACTIVATION")
 	if !validOfflineActivationMode(c.offlineActivation, mode, c.secure) {
 		return c, errors.New("invalid CHEZHI_OFFLINE_ACTIVATION for server mode or transport")
@@ -477,6 +488,9 @@ func serveIndependent(ctx context.Context, c serverConfig, p *postgresStore) err
 	if err := p.transaction(ctx, &sql.TxOptions{ReadOnly: true}, verifyRuntimeRole); err != nil {
 		return errors.New("standalone server requires the restricted PostgreSQL runtime grants; run db-check --runtime")
 	}
+	if err := p.configureCardRecovery(ctx,c); err != nil {
+		return err
+	}
 	switch os.Getenv("CHEZHI_DASHBOARD_PROJECTION") {
 	case "":
 	case "v1":
@@ -634,5 +648,9 @@ func (p *postgresStore) serverReady(ctx context.Context) bool {
       AND EXISTS(SELECT FROM chezhi_config)
       AND to_regclass('public.chezhi_sessions') IS NOT NULL
       AND to_regclass('public.chezhi_rate_limits') IS NOT NULL`).Scan(&ready)
-	return err == nil && ready
+	if err != nil || !ready { return false }
+	if p.cardVault != nil {
+		return p.transaction(ctx,&sql.TxOptions{ReadOnly:true},p.cardVault.checkPolicy)==nil
+	}
+	return true
 }

@@ -410,6 +410,15 @@ func (p *postgresStore) mutate(ctx context.Context, scope mutationScope, apply f
 			if err = insertIssuedCards(ctx, tx, next.Cards, policy != nil); err != nil {
 				return err
 			}
+			if p.cardVault == nil {
+				// A registered recovery schema may not be bypassed by a local
+				// or accidentally disabled issuer. Old binaries must not be
+				// used with a recovery-enabled database.
+				var present bool
+				if err := tx.QueryRowContext(ctx,`SELECT to_regnamespace('chezhi_card_recovery') IS NOT NULL`).Scan(&present); err != nil || present {
+					return errDatabase
+				}
+			}
 			if p.cardVault != nil {
 				if scope.issuedKeys == nil {
 					return errDatabase

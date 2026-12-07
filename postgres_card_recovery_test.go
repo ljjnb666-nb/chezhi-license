@@ -15,6 +15,9 @@ func TestPostgresCardRecoveryCandidateTransaction(t *testing.T) {
 	s, _ := postgresFixture(t)
 	pgInitialize(t, s)
 	ctx := context.Background()
+	if _, err := s.issue(30, 1, 0, "test", "historical", "admin"); err != nil {
+		t.Fatal(err)
+	}
 	schema, err := os.ReadFile("migration/card-reveal/schema-candidate.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -30,9 +33,7 @@ func TestPostgresCardRecoveryCandidateTransaction(t *testing.T) {
 	active, err := vault.ActiveID()
 	if err != nil { t.Fatal(err) }
 	pgExec(t,s,`INSERT INTO chezhi_card_recovery.policy VALUES(true,$1,$2)`,namespace[:],active[:])
-	if _, err := s.issue(30, 1, 0, "test", "historical", "admin"); err != nil {
-		t.Fatal(err)
-	}
+	if keys,err:=s.issue(30,1,0,"test","disabled-vault","admin");err==nil||len(keys)!=0 { t.Fatal("registered vault bypassed") }
 	s.pg.cardVault = &cardRecoveryStore{namespace: namespace, vault: vault}
 	keys, err := s.issue(30, 2, 0, "test", "sealed-order", "admin")
 	if err != nil || len(keys) != 2 {

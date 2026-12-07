@@ -23,6 +23,8 @@ func TestPostgresCardRecoveryAdminPreview(t *testing.T) {
 	var dbname string
 	if err:=store.pg.db.QueryRow("SELECT current_database()").Scan(&dbname);err!=nil { t.Fatal(err) }
 	if err:=store.pg.offlineSecurity(ctx,dbname,"test");err!=nil { t.Fatal(err) }
+	historical,err:=store.issue(30,1,0,"test","legacy-preview","admin")
+	if err!=nil || len(historical)!=1 { t.Fatal("historical issue failed",err) }
 	schema,err:=os.ReadFile("migration/card-reveal/schema-candidate.sql")
 	if err!=nil { t.Fatal(err) }
 	pgExec(t,store,string(schema))
@@ -33,8 +35,6 @@ func TestPostgresCardRecoveryAdminPreview(t *testing.T) {
 	active,err:=ring.ActiveID()
 	if err!=nil { t.Fatal(err) }
 	pgExec(t,store,`INSERT INTO chezhi_card_recovery.policy VALUES(true,$1,$2)`,namespace[:],active[:])
-	historical,err:=store.issue(30,1,0,"test","legacy-preview","admin")
-	if err!=nil || len(historical)!=1 { t.Fatal("historical issue failed",err) }
 	adapter:=&cardRecoveryStore{namespace:namespace,vault:ring}
 	store.pg.cardVault=adapter
 	keys,err:=store.issue(30,2,0,"test","reveal-preview","admin")

@@ -151,3 +151,16 @@ func (p *postgresStore) revealCard(ctx context.Context, cardID string) (string, 
 	}
 	return raw,nil
 }
+
+// authenticateRecord checks a startup record without returning its plaintext.
+func (v *cardRecoveryStore) authenticateRecord(id,hash string,kid,nonce,ciphertext []byte) error {
+	var r cardvault.Record
+	if len(kid)!=len(r.KeyID)||len(nonce)!=len(r.Nonce)||len(ciphertext)!=len(r.Ciphertext){return errDatabase}
+	copy(r.KeyID[:],kid)
+	copy(r.Nonce[:],nonce)
+	copy(r.Ciphertext[:],ciphertext)
+	binding,err:=recoveryContext(v.namespace,Card{ID:id,Hash:hash})
+	if err!=nil{return err}
+	if _,err:=v.vault.Open(binding,r);err!=nil{return errDatabase}
+	return nil
+}

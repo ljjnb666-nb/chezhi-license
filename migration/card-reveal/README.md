@@ -2,8 +2,8 @@
 
 The internal/cardvault helper and PostgreSQL issuance adapter are exercised
 by an isolated real-database fixture. The adapter is unset in normal operation:
-no startup configuration, migration registration, runtime grants, HTTP reveal
-route or production backfill exists. Existing one-way card digests cannot be
+isolated HTTPS startup and owner reveal are available, but production
+configuration, formal migration registration and production backfill are absent. Existing one-way card digests cannot be
 turned into full keys. The candidate schema is deliberately not in db-init.
 
 The candidate writes sealed rows inside the existing order/card/audit
@@ -38,8 +38,7 @@ nonblocking open; Windows denies concurrent writers and opens reparse points
 without following them. Parent-directory custody remains an operator
 prerequisite. Errors do not include file paths or secret bytes. Buffers are
 cleared after ring construction (not a guarantee of full process-memory
-erasure). No key generation command, environment setting, startup activation,
-or database policy binding is introduced in this candidate.
+erasure). No production key generation command or activation is introduced in this candidate.
 
 ## Registered policy and reveal transaction candidate
 
@@ -109,8 +108,8 @@ Termux versions. No production migration is authorized by this design.
 
 The authenticated admin gateway now has an exact, POST-only card-reveal view
 and per-card owner action. The preview requires HTTPS, an initialized internal
-adapter, demo configuration and a matching test database. The normal startup
-path still cannot initialize the adapter. CSRF, same-origin, scalar fields,
+adapter, demo configuration and a matching test database. The explicit isolated startup configuration can initialize the adapter only
+on a matching test database; production enablement remains unavailable. CSRF, same-origin, scalar fields,
 current owner session and committed audit are mandatory. The response is
 no-store with a dedicated copy button; the normal list includes no plaintext.
 Page navigation clears displayed values as a best effort, not a guarantee of
@@ -118,3 +117,20 @@ browser memory or clipboard erasure. HTTP integration and PostgreSQL tests
 cover default-off, wrong mode, anonymous, GET, foreign origin, duplicate field,
 missing confirmation, historical records and failed audit. Production startup,
 formal migration, runtime grants and backups remain unapproved.
+
+## Isolated HTTPS startup and restricted runtime rehearsal
+
+Set CHEZHI_CARD_RECOVERY=development and CHEZHI_CARD_RECOVERY_ACTIVE_FILE to
+an absolute protected 32-byte key file in HTTPS test mode only. Optional
+CHEZHI_CARD_RECOVERY_RETAINED_FILES uses the platform path-list separator.
+The schema and policy must already be installed in an offline isolated
+fixture, with candidate grants applied. Startup checks the deployment lease,
+registered active key, every stored ciphertext and effective runtime grants,
+including PUBLIC and column-level rights. Incorrect or omitted configuration
+prevents startup; issuance with no vault refuses to proceed if the recovery
+schema exists. Runtime readiness checks the registered active policy.
+Old binaries predate these checks and must never be started against this
+schema. This is not a production upgrade or rollback procedure. Candidate
+schema installation, rotation and grants are still rehearsal-only; normal
+backup exclusions, formal catalog/migration integration and restore policy
+must be finished before production can be enabled.
