@@ -152,3 +152,32 @@ backups; they do not contain AES secret keys or recoverable ciphertext.
 Ordinary recovery is authorization-only; the dedicated restore/enablement
 procedure for a missing vault, separate encrypted recovery archive and
 independent key custody is still pending. Production startup remains fenced.
+
+## Independent encrypted archive candidate
+
+The isolated offline commands db-card-recovery-export <database> <new-absolute-archive>
+and db-card-recovery-restore <database> <absolute-archive> <trusted-sha256>
+require CHEZHI_MODE=test, CHEZHI_CARD_RECOVERY=development, the existing
+protected active/retained key files and the migrator database connection.
+All server instances must be stopped. The explicit database name, matching
+test identity, exclusive deployment lock and migrator role are checked.
+The archive has a versioned AES-GCM envelope using a domain-separated key
+derived from the active vault key; retained keys can read old archives.
+It includes sealed records and a digest/count of all card identities, not
+raw cards or secret key files. The whole envelope is authenticated before
+any restore transaction; each individual row is then authenticated again.
+The independently preserved SHA-256 printed on successful export is required
+for restore. The ordinary backup must have the identical card inventory and
+namespace; an empty sealed table is mandatory. Restore is all-or-nothing and
+does not change activation state, orders, owner credentials or signing keys.
+The isolated implementation caps inventory at 100,000 cards and archive
+payload at 32 MiB; no production capacity or runtime bound is claimed.
+Archive creation is exclusive, private and synced; a failed/interrupted
+write may leave an incomplete file, which must not be treated as a backup.
+Keep archives and all required key files separately under trusted custody.
+Never use a stale archive to replace newer records. Exact inventory matching
+is not a freshness proof for two archives with the same card identities;
+select the independently recorded archive digest. The fixture exercises
+wrong database, live lease, wrong key, tampering, inventory mismatch,
+nonempty destination and injected second-row rollback. A separately restored
+ordinary database and production upgrade/restore rehearsal remain required.

@@ -5,6 +5,7 @@ package cardvault
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -43,6 +44,7 @@ type Record struct {
 
 type Vault struct {
 	aead cipher.AEAD
+	archive cipher.AEAD
 	id   [16]byte
 }
 
@@ -64,7 +66,16 @@ func New(key []byte) (*Vault, error) {
 	h := sha256.New()
 	h.Write([]byte("chezhi/card-vault/key-id/v1\x00"))
 	h.Write(key)
-	v := &Vault{aead: aead}
+	// Domain-separated archive encryption never shares record nonces or keys.
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("chezhi/card-vault/archive-key/v1\x00"))
+	derived := mac.Sum(nil)
+	defer clear(derived)
+	archiveBlock, err := aes.NewCipher(derived)
+	if err != nil { return nil, ErrInvalid }
+	archive, err := cipher.NewGCM(archiveBlock)
+	if err != nil { return nil, ErrInvalid }
+	v := &Vault{aead: aead, archive: archive}
 	copy(v.id[:], h.Sum(nil))
 	return v, nil
 }

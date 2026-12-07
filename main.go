@@ -382,6 +382,8 @@ func run(ctx context.Context, args []string) error {
 				return errors.New("usage: license-key-generate <new-protected-file>")
 			}
 			return generateSigningKey(args[1])
+		case "db-card-recovery-export", "db-card-recovery-restore":
+			return cardRecoveryArchiveCommand(ctx,args)
 		case "db-owner-reset":
 			return ownerResetCommand(ctx, args)
 		case "db-init", "db-check", "db-import", "db-owner-init", "db-set-mode", "db-recover-security", "db-set-signing-key", "db-signing-info", "db-projection-install", "db-projection-rebuild", "db-projection-disable":
