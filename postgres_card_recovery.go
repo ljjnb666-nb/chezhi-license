@@ -14,7 +14,7 @@ import (
 // of the authorization signing scope and must survive signing key rotation.
 type cardRecoveryStore struct {
 	namespace proof.Digest
-	vault     *cardvault.Vault
+	vault     *cardvault.KeyRing
 }
 
 func recoveryContext(namespace proof.Digest, card Card) (cardvault.Context, error) {

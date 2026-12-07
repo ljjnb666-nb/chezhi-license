@@ -14,6 +14,18 @@ The fixture tests successful issuance, decryption after recreating the vault,
 historical digest-only cards, duplicate order rejection, a second-row failure,
 and rollback after audit failure. No production enablement is authorized.
 
+## Key lifecycle foundation
+
+The immutable in-memory key ring selects exactly one active key for new
+issuance and resolves old records by authenticated key ID. It rejects
+duplicate, invalid and missing key IDs and supports at most 16 keys including
+the active one. Rotation does not rewrite existing ciphertext. Inventory
+coverage is a prerequisite, not proof of successful decryption. No key may
+be retired while any live row or retained recovery backup depends on it.
+File custody, registered policy, authenticated startup checks, offline
+rotation authorization and backup inventory remain required before enabling
+production. No automatic retirement or production activation is implemented.
+
 ## Storage and issue path
 
 - Design a new, narrowly scoped PostgreSQL schema with one append-only sealed

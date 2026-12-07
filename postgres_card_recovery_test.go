@@ -21,7 +21,7 @@ func TestPostgresCardRecoveryCandidateTransaction(t *testing.T) {
 	}
 	pgExec(t, s, string(schema))
 	key := bytes.Repeat([]byte{7}, 32)
-	vault, err := cardvault.New(key)
+	vault, err := cardvault.NewKeyRing(key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestPostgresCardRecoveryCandidateTransaction(t *testing.T) {
 	if err != nil || len(keys) != 2 {
 		t.Fatal("sealed issuance failed", err)
 	}
-	reopened, err := cardvault.New(key)
+	reopened, err := cardvault.NewKeyRing(key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +72,31 @@ func TestPostgresCardRecoveryCandidateTransaction(t *testing.T) {
 		t.Fatal("duplicate order issued")
 	}
 	assertCounts()
+	// Changing the active key does not invalidate already issued records.
+	// The old key remains explicitly retained; no existing ciphertext is rewritten.
+	rotated, err := cardvault.NewKeyRing(bytes.Repeat([]byte{9}, 32), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.pg.cardVault = &cardRecoveryStore{namespace: namespace, vault: rotated}
+	for _, raw := range keys {
+		hash := license.HashKey(raw)
+		var kid, nonce, ciphertext []byte
+		if err := s.pg.db.QueryRowContext(ctx, `SELECT key_id,nonce,ciphertext FROM chezhi_card_recovery.sealed WHERE card_id=$1`, hash[:24]).Scan(&kid, &nonce, &ciphertext); err != nil {
+			t.Fatal("historical row unavailable")
+		}
+		var record cardvault.Record
+		copy(record.KeyID[:], kid)
+		copy(record.Nonce[:], nonce)
+		copy(record.Ciphertext[:], ciphertext)
+		binding, err := recoveryContext(namespace, Card{ID: hash[:24], Hash: hash})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := rotated.Open(binding, record); err != nil || got != raw {
+			t.Fatal("historical recovery failed after rotation")
+		}
+	}
 	// Fail the second insert after the first succeeds.
 	pgExec(t, s, `CREATE FUNCTION chezhi_card_recovery.reject_second() RETURNS trigger LANGUAGE plpgsql AS $$
 	BEGIN IF (SELECT count(*) FROM chezhi_card_recovery.sealed)>=3 THEN RAISE EXCEPTION 'fixture failure'; END IF; RETURN NEW; END $$;
