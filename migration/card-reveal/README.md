@@ -181,3 +181,18 @@ select the independently recorded archive digest. The fixture exercises
 wrong database, live lease, wrong key, tampering, inventory mismatch,
 nonempty destination and injected second-row rollback. A separately restored
 ordinary database and production upgrade/restore rehearsal remain required.
+
+## Approved admin UI integration
+
+The branch incorporates the merged admin UI and pagination without replacing
+unrelated files. The owner-only reveal action lives in the per-card more-actions
+menu, including revoked cards for historical lookup. The normal list contains
+no raw card. A same-origin POST requests the JSON presentation only when the
+isolated owner card page has the feature enabled; the original HTML response
+is the no-JavaScript fallback. Both go through the identical transaction and
+committed reveal audit before returning a value. No production enablement or
+edge route change is included. The modal clears its display on close, escape,
+and page navigation, and invalidates pending replies; clipboard contents
+remain under the operating system/user's control. Browser checks use only a
+synthetic value, and the PostgreSQL test separately verifies actual audited
+JSON retrieval and rejection. Production migration and restore still pending.

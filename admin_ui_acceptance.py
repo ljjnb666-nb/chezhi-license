@@ -165,11 +165,66 @@ with tempfile.TemporaryDirectory() as tmp:
                     assert not errors,errors
                     results.append({'mode':'production-template','page':'lease-populated-navigation','width':width,'status':'PASS','screenshot':f'production-template-lease-populated-{width}.png' if width in (390,1440) else None})
                     print('PASS populated lease paging and error state',width,flush=True)
+                # Test the real rendered modal and same-origin POST shape using
+                # a synthetic response. No real card is used or screenshotted.
+                fixture_card='ABCDE-FGHJK-MNPQR-STVWX-YZ012'
+                calls=[]
+                response_status=200
+                def reveal_fixture(route):
+                    route.fulfill(status=200,content_type='text/html',
+                        body=(fixtures/'reveal-owner.html').read_text(),
+                        headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                def reveal_post(route):
+                    assert route.request.method=='POST'
+                    assert route.request.headers.get('accept')=='application/json'
+                    form=parse_qs(route.request.post_data or '')
+                    assert set(form)=={'csrf','card_id','confirmed'} and form['confirmed']==['yes']
+                    calls.append(form['card_id'][0])
+                    route.fulfill(status=response_status,content_type='application/json' if response_status==200 else 'text/plain',
+                        body=json.dumps({'card':fixture_card}) if response_status==200 else 'unavailable',
+                        headers={'Cache-Control':'no-store'})
+                page.route('**/card-modal-fixture',reveal_fixture)
+                page.route('**/?view=card-reveal',reveal_post)
+                page.context.grant_permissions(['clipboard-read','clipboard-write'],origin=url.rstrip('/'))
+                for width in (320,390,1440):
+                    page.set_viewport_size({'width':width,'height':900})
+                    page.goto(url+'card-modal-fixture')
+                    assert fixture_card not in page.content()
+                    assert not calls or len(calls)%2==0
+                    menus=page.locator('.card-action-menu')
+                    menus.first.locator('summary').click()
+                    menus.first.get_by_role('button',name='查看完整卡密').click()
+                    modal=page.locator('#card-reveal-dialog')
+                    modal.wait_for(state='visible')
+                    from playwright.sync_api import expect
+                    expect(page.locator('#card-reveal-value')).to_have_value(fixture_card)
+                    assert calls[-1]=='a'*24
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                    rect=modal.bounding_box()
+                    assert rect['x']>=0 and rect['x']+rect['width']<=width+1
+                    page.locator('#card-reveal-copy').click()
+                    assert page.evaluate('navigator.clipboard.readText()')==fixture_card
+                    page.evaluate("navigator.clipboard.writeText('')")
+                    page.keyboard.press('Escape')
+                    assert not modal.is_visible()
+                    assert page.locator('#card-reveal-value').input_value()==''
+                    response_status=409
+                    menus.last.locator('summary').click()
+                    menus.last.get_by_role('button',name='查看完整卡密').click()
+                    expect(page.locator('#card-reveal-note')).to_have_text('该卡密没有可恢复的完整记录。')
+                    assert calls[-1]=='b'*24
+                    assert page.locator('#card-reveal-copy').is_disabled()
+                    page.locator('#card-reveal-close').click()
+                    assert page.locator('#card-reveal-value').input_value()==''
+                    response_status=200
+                    assert not errors,errors
+                    results.append({'mode':'isolated-template','page':'card-reveal-modal','width':width,'status':'PASS','screenshot':None})
+                    print('PASS isolated card reveal modal and clipboard',width,flush=True)
             finally:
                 (output/'matrix.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
                 browser.close()
     finally:
         p.send_signal(signal.SIGINT)
         p.wait(timeout=7)
-assert len(results)==(1+len(views)-2+len(views))*len(widths)+7
+assert len(results)==(1+len(views)-2+len(views))*len(widths)+7+3
 print(f'PASS UI acceptance matrix {len(results)} checks')

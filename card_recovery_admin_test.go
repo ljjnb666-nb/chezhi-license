@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -49,11 +50,12 @@ func TestPostgresCardRecoveryAdminPreview(t *testing.T) {
 	if err:=store.pg.createSharedSession(ctx,"",token,"admin","owner",g.revisions["admin"]);err!=nil { t.Fatal(err) }
 	owner,err:=store.pg.sharedSession(ctx,token)
 	if err!=nil { t.Fatal(err) }
-	call:=func(method,query string,values url.Values,cookie,requestOrigin string)*httptest.ResponseRecorder {
+	call:=func(method,query string,values url.Values,cookie,requestOrigin string,accept ...string)*httptest.ResponseRecorder {
 		t.Helper()
 		r:=httptest.NewRequest(method,origin+"/?"+query,strings.NewReader(values.Encode()))
 		r.Header.Set("Origin",requestOrigin)
 		r.Header.Set("Content-Type","application/x-www-form-urlencoded")
+		if len(accept)>0{r.Header.Set("Accept",accept[0])}
 		if cookie!="" { r.AddCookie(&http.Cookie{Name:"__Host-"+sessionCookie,Value:cookie}) }
 		r=r.WithContext(context.WithValue(r.Context(),serverRequestKey{},serverRequest{config:config,secure:true}))
 		w:=httptest.NewRecorder()
@@ -93,11 +95,18 @@ func TestPostgresCardRecoveryAdminPreview(t *testing.T) {
 		!strings.Contains(w.Body.String(),"copy-revealed-card") || !strings.Contains(w.Header().Get("Content-Security-Policy"),"script-src 'self'") {
 		t.Fatalf("owner reveal response invalid: %d",w.Code)
 	}
+	if !strings.Contains(list.Body.String(),`id="card-reveal-dialog"`) || !strings.Contains(list.Header().Get("Content-Security-Policy"),"connect-src 'self'"){t.Fatal("modal missing or blocked")}
+	if err:=store.change(cardID,"revoke");err!=nil{t.Fatal(err)}
+	j:=call("POST",cardRecoveryViewQuery,form,token,origin,"application/json")
+	var result map[string]string
+	if j.Code!=200||json.Unmarshal(j.Body.Bytes(),&result)!=nil||len(result)!=1||result["card"]!=keys[0]||j.Header().Get("Cache-Control")!="no-store"||j.Header().Get("Vary")!="Accept"||!strings.HasPrefix(j.Header().Get("Content-Type"),"application/json"){t.Fatal("JSON reveal invalid",j.Code)}
+	reject(call("POST",cardRecoveryViewQuery,form,token,"https://foreign.invalid","application/json"),403)
 	form.Set("card_id",license.HashKey(historical[0])[:24])
 	reject(call("POST",cardRecoveryViewQuery,form,token,origin),409)
+	reject(call("POST",cardRecoveryViewQuery,form,token,origin,"application/json"),409)
 	form.Set("card_id",cardID)
 	pgExec(t,store,`ALTER TABLE chezhi_card_recovery.reveal_audit ADD CONSTRAINT reject_preview CHECK(false) NOT VALID`)
 	reject(call("POST",cardRecoveryViewQuery,form,token,origin),503)
 	var audits int
-	if err:=store.pg.db.QueryRow("SELECT count(*) FROM chezhi_card_recovery.reveal_audit").Scan(&audits);err!=nil || audits!=1 { t.Fatal("unexpected reveal audit count",audits,err) }
+	if err:=store.pg.db.QueryRow("SELECT count(*) FROM chezhi_card_recovery.reveal_audit").Scan(&audits);err!=nil || audits!=2 { t.Fatal("unexpected reveal audit count",audits,err) }
 }

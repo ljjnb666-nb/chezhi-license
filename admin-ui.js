@@ -248,3 +248,72 @@ document.querySelectorAll('.card-action-menu').forEach(menu=>{
    });
  }
 }
+
+
+// Isolated owner-only reveal modal. The ordinary list never contains a raw
+// key. The same native POST remains available without this enhancement.
+// Never persist the value; closing/navigation invalidates in-flight replies.
+{
+ const dialog=document.getElementById('card-reveal-dialog');
+ const value=document.getElementById('card-reveal-value');
+ const wrap=document.getElementById('card-reveal-value-wrap');
+ const note=document.getElementById('card-reveal-note');
+ const copy=document.getElementById('card-reveal-copy');
+ const close=document.getElementById('card-reveal-close');
+ if(dialog&&value&&wrap&&note&&copy&&close&&typeof dialog.showModal==='function'&&typeof fetch==='function'&&typeof AbortController==='function'){
+   let generation=0, pending=null;
+   const erase=()=>{
+     ++generation;
+     if(pending){pending.abort();pending=null;}
+     value.value='';value.textContent='';wrap.hidden=true;copy.disabled=true;
+     note.textContent='卡密已隐藏。';
+   };
+   const dismiss=()=>{erase();if(dialog.open)dialog.close();};
+   close.addEventListener('click',dismiss);
+   dialog.addEventListener('cancel',e=>{e.preventDefault();dismiss();});
+   dialog.addEventListener('close',()=>{if(!dialog.open)erase();});
+   window.addEventListener('pagehide',dismiss);
+   window.addEventListener('pageshow',e=>{if(e.persisted)dismiss();});
+   document.addEventListener('submit',async e=>{
+     const form=e.target,button=e.submitter;
+     if(!form.matches('.card-recovery-form')||!button||button.name!=='confirmed'||button.value!=='yes')return;
+     if(form.getAttribute('action')!=='/?view=card-reveal'||form.method.toLowerCase()!=='post')return;
+     e.preventDefault();
+     if(dialog.open)return;
+     erase();
+     const current=generation, controller=new AbortController();
+     pending=controller;
+     note.textContent='正在核验…';
+     dialog.showModal();
+     close.focus();
+     try{
+       const body=new URLSearchParams(new FormData(form));
+       body.set('confirmed','yes');
+       const response=await fetch('/?view=card-reveal',{method:'POST',body,credentials:'same-origin',cache:'no-store',
+         redirect:'error',referrerPolicy:'no-referrer',headers:{Accept:'application/json'},signal:controller.signal});
+       if(current!==generation||!dialog.open)return;
+       if(!response.ok){
+         note.textContent=response.status===409?'该卡密没有可恢复的完整记录。':response.status===403||response.status===401?'权限不足或登录已失效，请重新登录。':'无法查看完整卡密，请稍后重试。';
+         return;
+       }
+       if(!(response.headers.get('content-type')||'').startsWith('application/json'))throw new Error('invalid response type');
+       const data=await response.json();
+       if(current!==generation||!dialog.open)return;
+       if(!data||typeof data.card!=='string'||!/^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{5}(-[0-9ABCDEFGHJKMNPQRSTVWXYZ]{5}){4}$/.test(data.card))throw new Error('invalid card response');
+       value.value=data.card;wrap.hidden=false;copy.disabled=false;
+       note.textContent='已通过核验。';
+     }catch(_){if(current===generation&&dialog.open)note.textContent='无法查看完整卡密，请稍后重试。';}
+     finally{if(current===generation)pending=null;}
+   });
+   copy.addEventListener('click',async()=>{
+     if(!dialog.open||!value.value||copy.disabled)return;
+     const current=generation;
+     try{
+       await navigator.clipboard.writeText(value.value);
+       if(current===generation&&dialog.open)note.textContent='已复制，请妥善保管。';
+     }catch(_){
+       if(current===generation&&dialog.open&&value.value){value.focus();value.select();note.textContent='已选中，请按 Ctrl+C 复制。';}
+     }
+   });
+ }
+}

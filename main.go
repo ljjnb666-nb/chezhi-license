@@ -295,6 +295,10 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			rw.WriteHeader(http.StatusServiceUnavailable)
 		}
 	}
+	if v.Section == "cards" && v.CardRecoveryEnabled {
+		// Only the isolated owner card page can use the same-origin reveal POST.
+		rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	}
 	if e := page.Execute(rw, v); e != nil {
 		log.Print("render failed")
 	}

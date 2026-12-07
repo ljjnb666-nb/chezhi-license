@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"html/template"
 	"net/http"
@@ -11,7 +12,7 @@ import (
 const cardRecoveryViewQuery = "view=card-reveal"
 
 // Deliberately confined to the isolated test environment. There is no
-// startup configuration that initializes cardVault in this candidate.
+// production startup configuration that initializes cardVault in this candidate.
 func cardRecoveryPreviewAvailable(settings serverRequest, p *postgresStore) bool {
 	return settings.config != nil && settings.secure && settings.config.secure &&
 		settings.config.demo && p != nil && p.cardVault != nil
@@ -69,6 +70,15 @@ func (g *adminGateway) handleCardRecovery(w http.ResponseWriter,r *http.Request,
 		default:
 			http.Error(w,"无法查看完整卡密，请稍后重试",http.StatusServiceUnavailable)
 		}
+		return
+	}
+	// JSON is a presentation alternative, not a second authorization path.
+	// Both responses are generated only after the same committed audit.
+	w.Header().Set("Vary","Accept")
+	if r.Header.Get("Accept")=="application/json" {
+		w.Header().Set("Content-Type","application/json; charset=utf-8")
+		w.Header().Set("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+		_ = json.NewEncoder(w).Encode(struct{Card string `json:"card"`}{Card:raw})
 		return
 	}
 	var rendered bytes.Buffer
