@@ -30,6 +30,7 @@ with tempfile.TemporaryDirectory() as d:
             assert not page.locator('[name=confirm_batch]').is_checked() and page.locator('button[value=batch-revoke]').is_disabled()
             page.locator('.status-shortcut').filter(has_text='未激活').click();assert page.locator('#exact-order strong').inner_text()=='browser-test'
             assert page.locator('#status').input_value()=='未激活'
+            page.locator('.card-action-menu summary').first.click()
             page.get_by_role('button',name='吊销',exact=True).first.click();page.locator('#confirm-dialog').wait_for();page.locator('#confirm-cancel').click();assert page.get_by_text('未激活',exact=True).count()>=2
             page.get_by_role('button',name='吊销',exact=True).first.click();page.locator('#confirm-ok').click();page.get_by_text('操作完成',exact=True).wait_for();assert page.locator('tbody .pill.已吊销').count()==1
             print('PASS browser cancellation and confirmed revocation')
@@ -57,6 +58,8 @@ with tempfile.TemporaryDirectory() as d:
                 assert page.locator('.card-list').evaluate('(el) => el.scrollWidth <= el.clientWidth'), width
                 assert row.locator('.card-order-text').evaluate('(el) => el.scrollWidth <= el.clientWidth'), width
                 assert row.locator('time').count()==3 and row.locator('time').last.is_visible(), width
+                menu=row.locator('.card-action-menu')
+                if not menu.evaluate('(el) => el.open'): menu.locator('summary').click()
                 revoke=row.get_by_role('button',name='吊销',exact=True)
                 assert revoke.is_visible() and revoke.bounding_box()['x']+revoke.bounding_box()['width']<=width, width
             page.set_viewport_size({'width':390,'height':844})
@@ -96,6 +99,26 @@ with tempfile.TemporaryDirectory() as d:
             assert page.evaluate("getComputedStyle(document.body).backgroundColor")=='rgb(244, 245, 247)'
             page.set_viewport_size({'width':390,'height':844})
             print('PASS approved visual theme, eleven real views and seven viewport widths')
+            page.goto(url+'?view=members')
+            assert page.locator('#members-list').is_visible() and not page.locator('#members-add').is_visible()
+            page.locator('[data-section-tabs] a[href="#members-add"]').click()
+            assert page.locator('#members-add').is_visible() and not page.locator('#members-list').is_visible()
+            page.locator('#member-name').fill('preview_member')
+            page.locator('[data-section-tabs] a[href="#members-all"]').click()
+            assert page.locator('#members-add').is_visible() and page.locator('#members-list').is_visible()
+            assert page.locator('#member-name').input_value()=='preview_member'
+            page.locator('[data-section-tabs] a[href="#members-list"]').click()
+            page.reload()
+            assert page.locator('#members-list').is_visible() and not page.locator('#members-add').is_visible()
+            page.goto(url+'?view=account#account-password')
+            assert page.locator('#account-password').is_visible() and not page.locator('#account-info').is_visible()
+            page.locator('[data-section-tabs] a[href="#account-info"]').click()
+            assert page.locator('#account-info').is_visible() and not page.locator('#account-password').is_visible()
+            page.locator('[data-section-tabs] a[href="#account-all"]').click()
+            assert page.locator('#account-info').is_visible() and page.locator('#account-password').is_visible()
+            assert not errors, errors
+            print('PASS member and account tabs, direct link, reload and form retention')
+
 
             # Rendered Go template fixture, real embedded JS served by the local
             # application. No fixture signature is treated as a real grant.

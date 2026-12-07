@@ -136,3 +136,33 @@ if(saleRef&&typeof TextEncoder==='function'){
   saleRef.addEventListener('input',validate);
   validate();
 }
+
+
+// Local section navigation, progressively enhanced. Native anchors and all
+// panels remain available without JS. Never change the submitted form,
+// authorization, query parameters or the server's response. Errors and
+// one-time credentials must not be hidden by a tab.
+document.querySelectorAll('[data-section-tabs]').forEach(nav=>{
+ const links=Array.from(nav.querySelectorAll('a[href^="#"]'));
+ const allLink=links.find(a=>a.hash.endsWith('-all'));
+ const entries=links.map(a=>({link:a,panel:document.getElementById(a.hash.slice(1))})).filter(x=>x.panel);
+ if(!allLink||!entries.length)return;
+ const choose=()=>{
+   const hash=location.hash;
+   const selected=entries.find(x=>x.link.hash===hash);
+   const main=nav.closest('main');
+   const error=main&&main.querySelector('.error,[role="alert"],[aria-label="成员登录凭据"]');
+   const all=hash===allLink.hash||(!selected&&Boolean(error));
+   const active=all?null:(selected||entries[0]);
+   entries.forEach(({link,panel})=>{
+     if(active&&panel!==active.panel)panel.dataset.sectionHidden='true';
+     else delete panel.dataset.sectionHidden;
+     if(active&&link===active.link)link.setAttribute('aria-current','true');
+     else link.removeAttribute('aria-current');
+   });
+   if(all)allLink.setAttribute('aria-current','true');
+   else allLink.removeAttribute('aria-current');
+ };
+ window.addEventListener('hashchange',choose);
+ choose();
+});

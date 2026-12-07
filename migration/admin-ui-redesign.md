@@ -14,8 +14,13 @@ existing Go templates rather than embedding the 137 static mock snapshots.
   matched palette, steps, responsive content/guide layout and right-aligned actions.
 - No new frontend runtime, CDN, synthetic metrics, storage or database migration.
 - Existing routes and pagination remain authoritative. True new member/lease
-  pagination, tabbed operations/version/member views, consolidated menus and
-  the secure card reveal dialog are follow-up work, not simulated features.
+  pagination and the secure card reveal dialog remain follow-up work.
+  Native per-card disclosure menus and progressive section navigation are
+  implemented for operations, release channels, members and account security.
+  Section navigation uses fragment links; it is presentation-only, not a
+  server-side query or pagination mechanism. All forms remain functional
+  without JavaScript; explicit all view is available. Error responses default
+  to all view; one-time member credentials remain outside hidden panels.
 - PR #31 remains separate; do not add mock plaintext or enable its recovery
   feature here.
 
@@ -24,3 +29,8 @@ business views across seven viewport widths and the isolated offline import
 fixture across five widths. Real server operations and version fixtures,
 role-specific and populated-list cases, and deployed-device checks remain
 necessary before final UI acceptance.
+
+Additional regression: open the native card disclosure before checking the
+existing revoke confirmation and long-reference action visibility; exercise
+member/account tabs, preserved input, fragment reload and all view. The
+server-operations and version sections still need populated browser fixtures.
