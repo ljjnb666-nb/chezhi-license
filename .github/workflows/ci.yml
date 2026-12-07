@@ -382,6 +382,7 @@ jobs:
           cache: false
       - name: Real database integration with race detector
         env:
+          CHEZHI_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           CHEZHI_TEST_DATABASE_URL: postgres://postgres:ci_ephemeral_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/chezhi?sslmode=disable
         run: |
           set -euo pipefail
