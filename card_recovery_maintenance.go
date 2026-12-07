@@ -48,8 +48,8 @@ func (p *postgresStore) cardRecoveryMaintenanceStatus(ctx context.Context,name,r
 			if err:=tx.QueryRowContext(ctx,"SELECT namespace FROM chezhi_card_recovery.policy WHERE singleton").Scan(&ns);err!=nil||len(ns)!=len(v.namespace){return errDatabase}
 			copy(v.namespace[:],ns)
 			if err:=v.checkPolicy(ctx,tx);err!=nil{return err}
-			// Authenticate all available sealed rows; this cannot establish
-			// archive completeness after a restore. That is a separate gate.
+			// Check the independent issuance inventory and authenticate every row.
+			if err:=verifyCardRecoveryCompleteness(ctx,tx);err!=nil{return err}
 			if _,_,err:=readRecoveryInventory(ctx,tx,v);err!=nil{return err}
 			status=recoveryStatusV12
 		default:

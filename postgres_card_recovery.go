@@ -56,6 +56,7 @@ func (v *cardRecoveryStore) insertIssued(ctx context.Context, tx *sql.Tx, cards 
 		}
 	}
 	for i, r := range records {
+		if err := dbExec(ctx,tx,"INSERT INTO chezhi_card_recovery.expected(card_id) VALUES($1)",cards[i].ID);err!=nil{return err}
 		if err := dbExec(ctx, tx, `INSERT INTO chezhi_card_recovery.sealed(card_id,namespace,key_id,nonce,ciphertext)
 			VALUES ($1,$2,$3,$4,$5)`, cards[i].ID, v.namespace[:], r.KeyID[:], r.Nonce[:], r.Ciphertext[:]); err != nil {
 			return err

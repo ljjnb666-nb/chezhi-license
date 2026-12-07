@@ -24,3 +24,9 @@ CREATE TABLE chezhi_card_recovery.reveal_audit (
     occurred_at timestamptz NOT NULL DEFAULT clock_timestamp() CHECK (isfinite(occurred_at))
 );
 REVOKE ALL ON TABLE chezhi_card_recovery.policy, chezhi_card_recovery.reveal_audit FROM PUBLIC;
+
+-- Independent non-secret issuance inventory, retained in ordinary backups.
+CREATE TABLE chezhi_card_recovery.expected (
+    card_id text PRIMARY KEY REFERENCES public.chezhi_cards(id)
+);
+REVOKE ALL ON TABLE chezhi_card_recovery.expected FROM PUBLIC;

@@ -36,7 +36,7 @@ func validateCardRecoveryConfig(c serverConfig, mode string) error {
 func verifyCardRecoveryRuntime(ctx context.Context,tx *sql.Tx) error {
 	var ok bool
 	err:=tx.QueryRowContext(ctx,`WITH expected(rel,readable,insertable) AS
-		(VALUES ('policy',true,false),('sealed',true,true),('reveal_audit',false,true))
+		(VALUES ('policy',true,false),('sealed',true,true),('expected',true,true),('reveal_audit',false,true))
 		SELECT has_schema_privilege('chezhi_card_recovery','USAGE')
 		AND NOT has_schema_privilege('chezhi_card_recovery','CREATE,USAGE WITH GRANT OPTION')
 		AND NOT EXISTS(SELECT FROM pg_namespace n,LATERAL aclexplode(coalesce(n.nspacl,acldefault('n',n.nspowner))) a WHERE n.nspname='chezhi_card_recovery' AND a.grantee=0)
@@ -88,6 +88,7 @@ func (p *postgresStore) configureCardRecovery(ctx context.Context,c serverConfig
 		copy(adapter.namespace[:],namespace)
 		if adapter.namespace==(proof.Digest{}){return errDatabase}
 		if err:=adapter.checkPolicy(ctx,tx);err!=nil{return err}
+		if err:=verifyCardRecoveryCompleteness(ctx,tx);err!=nil{return err}
 		// Authenticate every existing row in the isolated startup rehearsal.
 		// This also detects missing retained keys, substitutions and corruption.
 		rows,err:=tx.QueryContext(ctx,`SELECT c.id,c.hash,r.namespace,r.key_id,r.nonce,r.ciphertext

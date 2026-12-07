@@ -237,3 +237,16 @@ migration error explicitly directs the operator to this classification instead
 of retrying DDL. After V12 registration use forward recovery; never drop V12
 or restore a stale backup automatically. Final paired backup and actual
 stopped-maintenance rehearsal remain mandatory.
+
+## Independent completeness inventory (pre-release V12 schema)
+
+New sealed issuance atomically inserts its card ID in the append-only
+`chezhi_card_recovery.expected` table. Ordinary backups retain these IDs but
+exclude sealed records. Startup, offline export and maintenance require exact
+set equality; restore requires the expected row count and verifies exact
+set equality before commit. Digest-only historical cards are not inserted.
+This catches missing or substituted sealed records against a trusted ordinary
+backup; it is not protection against tampering with both backups. V12 remains
+unreleased; recreate earlier isolated V12 fixtures rather than silently adopt
+an older candidate schema. Keep verified paired backup digests and recovery
+keys independently protected.

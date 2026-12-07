@@ -52,7 +52,7 @@ func (p *postgresStore) offlineCardRecovery(ctx context.Context,name string,ring
 		}
 		// Existing clients respect deploymentLock. These table locks also
 		// prevent incidental SQL writes during inventory/restore.
-		if err:=dbExec(ctx,tx,"LOCK TABLE public.chezhi_cards,chezhi_card_recovery.policy IN SHARE MODE; LOCK TABLE chezhi_card_recovery.sealed IN SHARE ROW EXCLUSIVE MODE");err!=nil{return err}
+		if err:=dbExec(ctx,tx,"LOCK TABLE public.chezhi_cards,chezhi_card_recovery.policy,chezhi_card_recovery.expected IN SHARE MODE; LOCK TABLE chezhi_card_recovery.sealed IN SHARE ROW EXCLUSIVE MODE");err!=nil{return err}
 		v:=&cardRecoveryStore{vault:ring}
 		var ns []byte
 		if err:=tx.QueryRowContext(ctx,"SELECT namespace FROM chezhi_card_recovery.policy WHERE singleton").Scan(&ns);err!=nil||len(ns)!=len(v.namespace){return errDatabase}
@@ -97,6 +97,7 @@ func readRecoveryInventory(ctx context.Context,tx *sql.Tx,v *cardRecoveryStore)(
 func (p *postgresStore) exportCardRecovery(ctx context.Context,name string,ring *cardvault.KeyRing)([]byte,error){
 	var wire []byte
 	err:=p.offlineCardRecovery(ctx,name,ring,func(ctx context.Context,tx *sql.Tx,v *cardRecoveryStore)error{
+		if err:=verifyCardRecoveryCompleteness(ctx,tx);err!=nil{return err}
 		out,_,err:=readRecoveryInventory(ctx,tx,v)
 		if err!=nil{return err}
 		payload,err:=json.Marshal(out)
@@ -132,9 +133,11 @@ func (p *postgresStore) restoreCardRecovery(ctx context.Context,name string,ring
 			if !ok||row.ID<=previous||v.authenticateRecord(row.ID,hash,row.KeyID,row.Nonce,row.Ciphertext)!=nil{return errDatabase}
 			previous=row.ID
 		}
+		var expected int
+		if err:=tx.QueryRowContext(ctx,"SELECT count(*) FROM chezhi_card_recovery.expected").Scan(&expected);err!=nil||expected!=len(archive.Rows){return errDatabase}
 		for _,row:=range archive.Rows{
 			if err:=dbExec(ctx,tx,`INSERT INTO chezhi_card_recovery.sealed(card_id,namespace,key_id,nonce,ciphertext) VALUES($1,$2,$3,$4,$5)`,row.ID,v.namespace[:],row.KeyID,row.Nonce,row.Ciphertext);err!=nil{return err}
 		}
-		return nil
+		return verifyCardRecoveryCompleteness(ctx,tx)
 	})
 }

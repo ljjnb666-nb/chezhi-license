@@ -64,10 +64,11 @@ func TestPostgresCardRecoveryCandidateTransaction(t *testing.T) {
 	}
 	assertCounts := func() {
 		t.Helper()
-		var cards, orders, sealed, audits int
+		var cards, orders, sealed, audits, expected int
 		err := s.pg.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM chezhi_cards),(SELECT count(*) FROM chezhi_orders),
-			(SELECT count(*) FROM chezhi_card_recovery.sealed),(SELECT count(*) FROM chezhi_audit WHERE action='issue')`).Scan(&cards, &orders, &sealed, &audits)
-		if err != nil || cards != 3 || orders != 2 || sealed != 2 || audits != 3 {
+			(SELECT count(*) FROM chezhi_card_recovery.sealed),(SELECT count(*) FROM chezhi_audit WHERE action='issue'),
+			(SELECT count(*) FROM chezhi_card_recovery.expected)`).Scan(&cards, &orders, &sealed, &audits, &expected)
+		if err != nil || cards != 3 || orders != 2 || sealed != 2 || audits != 3 || expected != 2 {
 			t.Fatal("issuance not atomic", cards, orders, sealed, audits, err)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/url"
 	"os"
 	"os/exec"
@@ -108,7 +109,32 @@ func TestPostgresCardRecoveryDisasterRestore(t *testing.T) {
 	if err!=nil {t.Fatal(err)}
 	if err:=target.pg.restoreCardRecovery(ctx,dst,wrong,wire);err==nil {t.Fatal("wrong key restored")}
 	count(target,0)
+	if got,err:=target.pg.cardRecoveryMaintenanceStatus(ctx,dst,role,"test",reloaded);err==nil||got!="" {t.Fatal("missing vault accepted by maintenance")}
+	if _,err:=target.pg.exportCardRecovery(ctx,dst,reloaded);err==nil {t.Fatal("missing vault exported")}
+	// A valid encrypted archive containing only a subset must also fail.
+	payload,err:=reloaded.OpenArchive(wire)
+	if err!=nil {t.Fatal(err)}
+	var partial recoveryArchive
+	if err:=json.Unmarshal(payload,&partial);err!=nil {t.Fatal(err)}
+	partial.Rows=partial.Rows[:1]
+	partialPayload,err:=json.Marshal(partial)
+	if err!=nil {t.Fatal(err)}
+	partialWire,err:=reloaded.SealArchive(partialPayload)
+	if err!=nil {t.Fatal(err)}
+	if err:=target.pg.restoreCardRecovery(ctx,dst,reloaded,partialWire);err==nil {t.Fatal("authenticated incomplete archive restored")}
+	count(target,0)
 	if err:=target.pg.restoreCardRecovery(ctx,dst,reloaded,wire);err!=nil {t.Fatal("joint recovery failed",err)}
+	count(target,2)
+	if got,err:=target.pg.cardRecoveryMaintenanceStatus(ctx,dst,role,"test",reloaded);err!=nil||got!=recoveryStatusV12 {t.Fatal("complete vault not classified",got,err)}
+	// Simulate loss of one record after a restore. Maintenance and export
+	// must refuse; restore the saved row only through this isolated fixture.
+	id:=license.HashKey(keys[0])[:24]
+	// Use a regular isolated fixture table because pool connections may differ.
+	pgExec(t,target,"CREATE TABLE public.dr_lost_sealed AS SELECT * FROM chezhi_card_recovery.sealed WHERE card_id=$1",id)
+	pgExec(t,target,"DELETE FROM chezhi_card_recovery.sealed WHERE card_id=$1",id)
+	if _,err:=target.pg.exportCardRecovery(ctx,dst,reloaded);err==nil {t.Fatal("partial vault exported")}
+	if got,err:=target.pg.cardRecoveryMaintenanceStatus(ctx,dst,role,"test",reloaded);err==nil||got!="" {t.Fatal("partial vault classified")}
+	pgExec(t,target,"INSERT INTO chezhi_card_recovery.sealed SELECT * FROM public.dr_lost_sealed; DROP TABLE public.dr_lost_sealed")
 	count(target,2)
 	u,err:=url.Parse(targetDSN)
 	if err!=nil {t.Fatal(err)}

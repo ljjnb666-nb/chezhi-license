@@ -58,7 +58,7 @@ func (p *postgresStore) migrateCardRecoveryMode(ctx context.Context,name,role st
 		q := pq.QuoteIdentifier(role)
 		if err := dbExec(ctx,tx,"GRANT USAGE ON SCHEMA chezhi_card_recovery TO "+q+
 			"; GRANT SELECT ON chezhi_card_recovery.policy TO "+q+
-			"; GRANT SELECT, INSERT ON chezhi_card_recovery.sealed TO "+q+
+			"; GRANT SELECT, INSERT ON chezhi_card_recovery.sealed, chezhi_card_recovery.expected TO "+q+
 			"; GRANT INSERT ON chezhi_card_recovery.reveal_audit TO "+q); err != nil { return err }
 		if err := dbExec(ctx,tx,"INSERT INTO chezhi_schema(version) VALUES ($1)",cardRecoveryMigrationVersion); err != nil { return err }
 		// Verify the effective grants as the actual runtime role before commit.
