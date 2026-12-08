@@ -1,0 +1,44 @@
+# M14 — consistent paired backups, gated candidate
+
+Production V12 remains HOLD. No production operation is authorized here.
+Baseline: d51d76e5d2435af9ea5eca207ae0004862457921 (merged V5 UI).
+
+## M14.1 — shared snapshot primitive
+
+The existing ordinary dump excludes sealed TABLE DATA intentionally, and the
+existing offline vault exporter uses an exclusive deployment lock. Neither
+alone is a disaster recovery solution. Do not simply run them consecutively
+while writes continue.
+
+Candidate: acquire a dedicated shared deployment lease before starting a
+read-only repeatable-read transaction. Validate database identity, V12 catalog,
+migrator role, registered key policy and exact expected/ sealed inventory.
+Export the MVCC snapshot and read/authenticate/seal the vault in that same
+transaction. A synchronous native pg_dump imports the same snapshot, excluding
+sealed TABLE DATA. Keep the transaction and deployment lease alive until dump
+completion. The callback contract is internal; no executable or HTTP entry
+point is added. A successful callback alone is not sufficient for publication.
+
+Real PostgreSQL disaster test retains the original stopped path and adds an
+online path that holds a live deployment lease and issues a new card between
+snapshot creation and native dump import. Restored inventory must exclude the
+post-snapshot card, while the live source retains it. Existing wrong-key,
+missing-row, restore and post-restore authorization/reveal checks stay intact.
+CI must pass on PG18 before progressing.
+
+## Remaining mandatory gates
+
+- Trusted native dump runner, bounded timeout, protected connection config,
+  native TOC/full decode, exact pair manifest, independent authenticated digest,
+  durable private atomic publication, no overwrite, interruption injection.
+- Local automatic scheduling and verified retention; no deletion of last
+  usable pair, no production service outage or ordinary export regression.
+- Encrypted off-device copy, independently protected key custody, periodic
+  disposable restore and stale/failed-backup monitoring.
+- Owner read-only status in existing backup panel; no browser secret upload or
+  destructive restore endpoint. Preserve the approved V5 visual baseline.
+- Real Termux deployment compatibility, resource measurement, USB transfer
+  and authorized maintenance. No paid service required.
+
+No production activation, no new migration, no changed ordinary export or
+existing stopped archive semantics. M14.1 remains candidate until CI passes.

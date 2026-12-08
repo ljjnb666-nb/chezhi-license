@@ -21,6 +21,11 @@ import (
 // Use native tools from the same isolated PostgreSQL service container.
 // Never run this fixture against an arbitrary external or production server.
 func TestPostgresCardRecoveryDisasterRestore(t *testing.T) {
+	t.Run("offline",func(t *testing.T){ exerciseCardRecoveryDisasterRestore(t,false) })
+	t.Run("online_shared_snapshot",func(t *testing.T){ exerciseCardRecoveryDisasterRestore(t,true) })
+}
+
+func exerciseCardRecoveryDisasterRestore(t *testing.T, online bool) {
 	container := os.Getenv("CHEZHI_TEST_POSTGRES_CONTAINER")
 	if container == "" {
 		t.Skip("native isolated PostgreSQL container required")
@@ -70,11 +75,6 @@ func TestPostgresCardRecoveryDisasterRestore(t *testing.T) {
 	if got,err:=source.validate(legacy[0],"legacy-device");err!=nil||!got.Valid {t.Fatal("legacy validation failed",err)}
 	if got,err:=source.validate(keys[0],"bound-device");err!=nil||!got.Valid {t.Fatal("sealed validation failed",err)}
 	if err:=source.change(license.HashKey(keys[1])[:24],"revoke");err!=nil {t.Fatal(err)}
-	archive,err:=source.pg.exportCardRecovery(ctx,src,ring)
-	if err!=nil {t.Fatal(err)}
-	archivePath:=filepath.Join(dir,"vault.archive")
-	if err:=writeRecoveryArchive(archivePath,archive);err!=nil {t.Fatal(err)}
-	digest:=sha256.Sum256(archive)
 	docker:=func(input []byte,args ...string) []byte {
 		t.Helper()
 		cmd:=exec.CommandContext(ctx,"docker",append([]string{"exec","-i","-u","postgres",container},args...)...)
@@ -83,7 +83,31 @@ func TestPostgresCardRecoveryDisasterRestore(t *testing.T) {
 		if err!=nil {t.Fatalf("native PostgreSQL %s failed: %v",args[0],err)}
 		return out
 	}
-	dump:=docker(nil,"pg_dump","-U","postgres","-d",src,"-Fc","--no-owner","--no-acl","--exclude-table-data=chezhi_card_recovery.sealed")
+	var archive,dump []byte
+	sourceCount:=2
+	dumpArgs:=[]string{"pg_dump","-U","postgres","-d",src,"-Fc","--no-owner","--no-acl","--exclude-table-data=chezhi_card_recovery.sealed"}
+	if online {
+		// Maintain the real shared deployment lease while issuing a card
+		// between snapshot export and the native pg_dump import.
+		release,err:=source.pg.attachDeployment(ctx,"test")
+		if err!=nil {t.Fatal(err)}
+		defer release()
+		archive,err=source.pg.exportPairedSnapshot(ctx,src,"test",ring,func(snapshot string) error {
+			added,err:=source.issue(30,1,0,"test","after-backup-snapshot","admin")
+			if err!=nil||len(added)!=1 {t.Fatal("live issuance during snapshot",err)}
+			sourceCount++
+			dump=docker(nil,append(dumpArgs,"--snapshot="+snapshot)...)
+			return nil
+		})
+		if err!=nil {t.Fatal("online paired snapshot failed",err)}
+	} else {
+		archive,err=source.pg.exportCardRecovery(ctx,src,ring)
+		if err!=nil {t.Fatal(err)}
+		dump=docker(nil,dumpArgs...)
+	}
+	archivePath:=filepath.Join(dir,"vault.archive")
+	if err:=writeRecoveryArchive(archivePath,archive);err!=nil {t.Fatal(err)}
+	digest:=sha256.Sum256(archive)
 	toc:=docker(dump,"pg_restore","--list")
 	if bytes.Contains(toc,[]byte("TABLE DATA chezhi_card_recovery sealed ")) {t.Fatal("ordinary archive includes sealed records")}
 	docker(dump,"pg_restore","-U","postgres","-d",dst,"--exit-on-error","--single-transaction","--no-owner","--no-acl")
@@ -92,7 +116,9 @@ func TestPostgresCardRecoveryDisasterRestore(t *testing.T) {
 		var n int
 		if err:=s.pg.db.QueryRow("SELECT count(*) FROM chezhi_card_recovery.sealed").Scan(&n);err!=nil||n!=want {t.Fatal("unexpected sealed count",n,err)}
 	}
-	count(source,2);count(target,0)
+	count(source,sourceCount);count(target,0)
+	var restoredCards int
+	if err:=target.pg.db.QueryRow("SELECT count(*) FROM public.chezhi_cards").Scan(&restoredCards);err!=nil||restoredCards!=3 {t.Fatal("snapshot card count",restoredCards,err)}
 	if err:=target.pg.restoreCardRecovery(ctx,dst,ring,archive);err==nil {t.Fatal("unrecovered deployment accepted archive")}
 	if err:=target.pg.offlineSecurity(ctx,dst,"");err!=nil {t.Fatal("restored deployment recovery failed",err)}
 	grant(target,"migration/postgres_runtime_grants.sql")
@@ -175,5 +201,5 @@ func TestPostgresCardRecoveryDisasterRestore(t *testing.T) {
 	if got,err:=runtime.revealCard(ownerCtx,license.HashKey(legacy[0])[:24]);err==nil||got!="" {t.Fatal("historical plaintext fabricated")}
 	var audits int
 	if err:=target.pg.db.QueryRow("SELECT count(*) FROM chezhi_card_recovery.reveal_audit").Scan(&audits);err!=nil||audits!=2 {t.Fatal("restored reveal audit mismatch",err)}
-	count(source,2)
+	count(source,sourceCount)
 }
