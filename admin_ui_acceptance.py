@@ -232,6 +232,11 @@ with tempfile.TemporaryDirectory() as tmp:
                     assert fixture_card not in page.content()
                     assert not calls or len(calls)%2==0
                     menus=page.locator('.card-action-bar')
+                    assert menus.count()==2
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+                    for bar in menus.all():
+                        rect=bar.bounding_box()
+                        assert rect and rect['x']>=0 and rect['x']+rect['width']<=width+1,(width,rect)
                     menus.first.get_by_role('button',name='查看完整卡密').click()
                     modal=page.locator('#card-reveal-dialog')
                     modal.wait_for(state='visible')

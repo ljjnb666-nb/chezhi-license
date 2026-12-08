@@ -75,7 +75,10 @@ with tempfile.TemporaryDirectory() as d:
             page.goto(url+'?view=cards&order_ref='+long_ref)
             for width in (320,390,768,1024,1120,1121,1280,1440):
                 page.set_viewport_size({'width':width,'height':900})
-                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), page.evaluate("""() => ({
+                    viewport: innerWidth, scroll: document.documentElement.scrollWidth,
+                    overflow: [...document.querySelectorAll('main *')].map(el=>({el, r:el.getBoundingClientRect()})).filter(({r})=>r.width>0&&(r.right>innerWidth+1||r.left<-1)).slice(0,12).map(({el,r})=>({tag:el.tagName,cls:typeof el.className==='string'?el.className:'',left:r.left,right:r.right,width:r.width}))
+                })""")
                 row=page.locator('.card-list tbody tr')
                 assert row.locator('.card-order-text').inner_text()==long_ref
                 assert page.locator('.card-list').evaluate('(el) => el.scrollWidth <= el.clientWidth'), width
