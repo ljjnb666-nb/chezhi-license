@@ -191,8 +191,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     page.goto(url+'card-modal-fixture')
                     assert fixture_card not in page.content()
                     assert not calls or len(calls)%2==0
-                    menus=page.locator('.card-action-menu')
-                    menus.first.locator('summary').click()
+                    menus=page.locator('.card-action-bar')
                     menus.first.get_by_role('button',name='查看完整卡密').click()
                     modal=page.locator('#card-reveal-dialog')
                     modal.wait_for(state='visible')
@@ -209,7 +208,6 @@ with tempfile.TemporaryDirectory() as tmp:
                     assert not modal.is_visible()
                     assert page.locator('#card-reveal-value').input_value()==''
                     response_status=409
-                    menus.last.locator('summary').click()
                     menus.last.get_by_role('button',name='查看完整卡密').click()
                     expect(page.locator('#card-reveal-note')).to_have_text('该卡密没有可恢复的完整记录。')
                     assert calls[-1]=='b'*24

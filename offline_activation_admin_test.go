@@ -27,7 +27,7 @@ func TestOfflineActivationPage(t *testing.T) {
 	var page bytes.Buffer
 	data := struct { CSRF string; Preview *offlinePreview; Production bool }{"fixture-csrf",nil,true}
 	if err := offlineActivationPage.Execute(&page,data); err != nil { t.Fatal(err) }
-	for _, marker := range []string{"/admin-ui.js", "offline-preview-form", "offline-file", "offline-drop", "name=\"request\"", "name=\"card_id\""} {
+	for _, marker := range []string{"/admin-ui.js", "offline-preview-form", "offline-file", "offline-drop", "name=\"request\"", "name=\"card_id\"", "id=\"admin-navigation\"", "class=\"oa-grid\"", "class=\"oa-steps\""} {
 		if !strings.Contains(page.String(),marker) { t.Fatal("missing preview UI",marker) }
 	}
 	if path := os.Getenv("CHEZHI_OFFLINE_BROWSER_FIXTURE"); path != "" {

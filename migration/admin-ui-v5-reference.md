@@ -1,0 +1,23 @@
+# V5 layout reference integration
+
+Scope: presentation only. User's uploaded V5 HTML is the reference, not a live
+application. Do not embed fixture HTML/JSON, demo records, fake credentials
+or fake release status in the production application.
+
+- Shared workspace shell for offline import and verification; same sidebar,
+  same content width, same three-step flow, same two-column layout and real
+  signing protocol. No demo load button in production.
+- Overview defaults to business summary, trend data on a second tab.
+  Backups separate business snapshot and CSV export.
+- Server defaults to overview, with actual device/service/network/external/
+  diagnostics/backup views. Keep "全部" as optional aggregate inspection.
+- Keep card recovery immediately visible for the authorized owner, with
+  remaining actions in the existing disclosure. Preserve CSRF and confirmations.
+- Real member and client release controls are retained, including warnings
+  and one-time credentials. No fictitious data or weakened authorization.
+- Production omits redundant topbar; development retains its environment
+  indicator. Responsive desktop/mobile layout and progressive enhancement.
+
+Still required: CI, screenshot-by-screenshot comparison against the supplied
+reference, especially release forms, member table and data-rich adaptive
+lists; user visual approval before merge; no production deployment.

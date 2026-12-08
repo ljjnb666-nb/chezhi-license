@@ -44,6 +44,7 @@ var page = newAdminPage()
 func newAdminPage() *template.Template {
 	t := template.Must(template.New("index").Funcs(funcs).Parse(html))
 	template.Must(t.New("ops-components").Parse(opsHTML))
+	template.Must(t.New("offline-components").Parse(offlineActivationContent))
 	return t
 }
 
@@ -75,6 +76,7 @@ type View struct {
 	MemberPageNumber     int
 	OwnerConfigured      bool
 	OfflineIssuance      bool
+	OfflinePreview       *offlinePreview
 	CardRecoveryEnabled  bool
 	Production           bool
 	LeaseHistoryEnabled bool
