@@ -15,7 +15,9 @@ func TestAdminSessionLifecycle(t *testing.T) {
 	now := time.Now()
 	g.now = func() time.Time { return now }
 	call := func(method, path string, f url.Values, c *http.Cookie, origin string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, "http://"+g.w.host+path, strings.NewReader(f.Encode()))
+		// Match actual HTTP origin-form requests rather than absolute-form URLs.
+		r := httptest.NewRequest(method, path, strings.NewReader(f.Encode()))
+		r.Host = g.w.host
 		r.Header.Set("Accept", "text/html")
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.Header.Set("Origin", origin)
@@ -55,11 +57,17 @@ func TestAdminSessionLifecycle(t *testing.T) {
 		if call("GET", path, nil, nil, origin).Code != 401 { t.Fatal("unauthenticated preview",path) }
 		preview := call("GET", path, nil, c, origin)
 		if preview.Code != 200 || !strings.Contains(preview.Body.String(),"管理员只读预览") || !strings.Contains(preview.Header().Get("Content-Security-Policy"),"form-action 'none'") || strings.Contains(preview.Body.String(),"<form") { t.Fatal("readonly preview",path,preview.Code) }
-		if call("POST", path, nil, c, origin).Code != 405 || call("GET",path+"?x=1",nil,c,origin).Code != 404 { t.Fatal("preview route restrictions",path) }
+		if call("POST", path, nil, c, origin).Code != 405 { t.Fatal("preview POST",path) }
+		for _, target := range []string{path+"?x=1",path+"?",origin+path,strings.Replace(path,"/admin-preview/","/%61dmin-preview/",1)} {
+			if got := call("GET",target,nil,c,origin).Code; got != 404 {
+				t.Fatal("noncanonical preview route",target,got)
+			}
+		}
 	}
 	for _, role := range []string{"operator","viewer"} {
 		for _, path := range []string{"/admin-preview/activate", "/admin-preview/purchase"} {
-			r := httptest.NewRequest("GET", "http://"+g.w.host+path,nil)
+			r := httptest.NewRequest("GET", path,nil)
+			r.Host = g.w.host
 			denied := httptest.NewRecorder()
 			g.handleUserPreview(denied,r,adminSession{name:"member",role:role},true)
 			if denied.Code != 403 { t.Fatal("member preview",role,path,denied.Code) }
@@ -79,6 +87,9 @@ func TestAdminSessionLifecycle(t *testing.T) {
 	}
 	c = call("POST", "/login", f, nil, origin).Result().Cookies()[0]
 	now = now.Add(8 * time.Hour)
+	for _, path := range []string{"/admin-preview/activate", "/admin-preview/purchase"} {
+		if call("GET",path,nil,c,origin).Code != 401 {t.Fatal("expired preview session",path)}
+	}
 	if call("GET", "/", nil, c, origin).Code != 303 {
 		t.Fatal("expiry")
 	}
