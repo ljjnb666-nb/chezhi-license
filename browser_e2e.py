@@ -116,6 +116,7 @@ with tempfile.TemporaryDirectory() as d:
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (view,width)
                     assert page.locator('aside').evaluate('(el) => getComputedStyle(el).backgroundColor')=='rgb(255, 255, 255)', view
                     assert page.locator('main h1').is_visible(), (view,width)
+                    assert page.locator('.brand-logo').evaluate('(el) => el.complete && el.naturalWidth===128 && el.naturalHeight===73'), (view,width)
                     assert page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), (view,width)
             page.set_viewport_size({'width':1440,'height':900})
             assert 90 <= page.locator('aside').bounding_box()['width'] <= 94
@@ -258,11 +259,13 @@ with tempfile.TemporaryDirectory() as d:
                         route.fulfill(status=200,content_type='text/plain',body='fixture preview')
                     else:
                         route.fulfill(status=200,content_type='text/html',body=Path(fixture).read_text(),
-                                      headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                                      headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
                 page.route('**/?view=offline-activation',offline_route)
                 page.goto(url+'?view=offline-activation#card='+chosen)
                 expect(page.locator('#card')).to_have_value(chosen)
-                expect(page.locator('.steps [aria-current=step]')).to_contain_text('导入申请')
+                assert page.locator('#admin-navigation a[href="/?view=offline-activation"]').get_attribute('aria-current')=='page'
+                assert page.locator('.brand-logo').evaluate('(el) => el.complete && el.naturalWidth===128 && el.naturalHeight===73')
+                expect(page.locator('.oa-steps [aria-current=step]')).to_contain_text('导入申请')
                 page.locator('#offline-file').set_input_files({'name':'device.czrequest','mimeType':'text/plain','buffer':payload.encode()})
                 expect(page.locator('#request')).to_have_value(payload)
                 page.locator('#offline-file').set_input_files({'name':'invalid.czrequest','mimeType':'text/plain','buffer':b'z'*468})
@@ -276,7 +279,7 @@ with tempfile.TemporaryDirectory() as d:
                 for width in (320,390,768,1024,1440):
                     page.set_viewport_size({'width':width,'height':900})
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
-                    assert page.locator('.offline-side').is_visible()
+                    assert page.locator('.oa-side').is_visible()
                     assert page.locator('#offline-preview-submit').is_visible()
                 page.locator('#offline-preview-submit').click()
                 assert len(submitted)==1 and submitted[0]['card_id']==[chosen] and submitted[0]['request']==[payload]

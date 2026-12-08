@@ -91,11 +91,38 @@ with tempfile.TemporaryDirectory() as tmp:
                         return
                     route.fulfill(status=200,content_type='text/html',
                         body=(fixtures/(name+'.html')).read_text(),
-                        headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                        headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
                 page.route('**/ui-acceptance/*',fixture_route)
                 for name,heading in views.items():
                     for width in widths:
                         inspect('production-template',name,heading,url+'ui-acceptance/'+name,width)
+
+                # Check every secondary tab against its rendered DOM, not just
+                # navigation or the first screenshot. Preserve all-mode fallback.
+                for name in ('overview','server','client-releases','members','backup','account'):
+                    for width in (1440,390):
+                        page.set_viewport_size({'width':width,'height':900})
+                        page.goto(url+'ui-acceptance/'+name)
+                        assert page.locator('.brand-logo').evaluate('(el) => el.complete && el.naturalWidth===128 && el.naturalHeight===73'), (name,width)
+                        links=page.locator('[data-section-tabs] a[href^="#"]')
+                        targets=[a.get_attribute('href') for a in links.all()]
+                        assert len(targets)>=2,(name,width)
+                        for target in targets:
+                            page.locator('[data-section-tabs] a[href="'+target+'"]').click()
+                            if not target.endswith('-all'):
+                                assert page.locator(target).is_visible(),(name,width,target)
+                                for other in targets:
+                                    if other!=target and not other.endswith('-all'):
+                                        assert not page.locator(other).is_visible(),(name,width,target,other)
+                            else:
+                                for other in targets:
+                                    if not other.endswith('-all'):
+                                        assert page.locator(other).is_visible(),(name,width,other)
+                            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), (name,width,target)
+                            shot=f'production-template-{name}-{target[1:]}-{width}.png'
+                            page.screenshot(path=str(output/shot),full_page=True,animations='disabled')
+                            results.append({'mode':'production-template','page':name+target,'width':width,'status':'PASS','screenshot':shot})
+                assert not errors,errors
 
                 # Exercise real template links, not a front-end page-switching
                 # mock. The browser uses pre-rendered Go projection fixtures;
@@ -121,7 +148,7 @@ with tempfile.TemporaryDirectory() as tmp:
                         name,status='lease-error',503
                     route.fulfill(status=status,content_type='text/html',
                         body=(fixtures/(name+'.html')).read_text(),
-                        headers={'Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                        headers={'Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
                 page.route('**/?view=lease-history*',lease_route)
                 long_order='ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZAB'
                 listing=page.get_by_role('region',name='租约签发记录')
@@ -173,7 +200,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 def reveal_fixture(route):
                     route.fulfill(status=200,content_type='text/html',
                         body=(fixtures/'reveal-owner.html').read_text(),
-                        headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                        headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
                 def reveal_post(route):
                     assert route.request.method=='POST'
                     assert route.request.headers.get('accept')=='application/json'

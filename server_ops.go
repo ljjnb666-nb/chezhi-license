@@ -183,7 +183,7 @@ func (w Web) serveOps(rw http.ResponseWriter, r *http.Request, v View, authentic
 	v.LeaseHistoryEnabled = w.leaseHistoryEnabled(r)
 	v.Ops = opsPresentation(snapshot, v.Now, hours, kind)
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	if err := page.Execute(rw, v); err != nil {
 		log.Print("ops render failed")
 	}

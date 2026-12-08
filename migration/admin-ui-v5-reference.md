@@ -21,3 +21,5 @@ or fake release status in the production application.
 Still required: CI, screenshot-by-screenshot comparison against the supplied
 reference, especially release forms, member table and data-rich adaptive
 lists; user visual approval before merge; no production deployment.
+
+Second integration: crop and embed the supplied blue wordmark as a 128x73 WebP (no external request), preserve aspect ratio, allow only data: images in the admin page CSP, align member controls and channel-specific release forms, and verify the shared offline layout and each secondary tab in Chromium. The optional all-panels fallback remains; production business data and authorization fields are unchanged.

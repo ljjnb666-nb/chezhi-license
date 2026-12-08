@@ -156,7 +156,7 @@ func (g *adminGateway) handleOfflineActivation(w http.ResponseWriter,r *http.Req
 	}
 	render:=func(p *offlinePreview){
 		w.Header().Set("Content-Type","text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		_ = page.Execute(w,View{Section:"offline-activation",CSRF:s.csrf,OfflinePreview:p,Production:production,OfflineIssuance:true,LeaseHistoryEnabled:g.w.leaseHistoryEnabled(r),OwnerConfigured:true,Principal:Principal{Name:s.name,Role:s.role,OwnerConfigured:true}})
 	}
 	if r.Method=="GET"{render(nil);return}
