@@ -17,6 +17,15 @@ views = {
     'offline-activation':'离线授权签发','purchase':'选择适合你的授权期限。','activate':'澈知科技',
 }
 widths = (1440, 768, 390, 320)
+tab_widths = (1440, 390)
+expected_tabs = {
+    'overview': ('#overview-summary','#overview-trend'),
+    'server': ('#ops-overview','#ops-device','#ops-services','#ops-network','#ops-external','#ops-events','#ops-backup','#ops-all'),
+    'client-releases': ('#release-stable','#release-internal','#release-all'),
+    'members': ('#members-list','#members-add','#members-all'),
+    'backup': ('#backup-snapshot','#backup-export'),
+    'account': ('#account-info','#account-password','#account-all'),
+}
 results = []
 with tempfile.TemporaryDirectory() as tmp:
     env = {**os.environ, 'CHEZHI_MODE':'local', 'CHEZHI_STORAGE':'json', 'CHEZHI_LISTEN':'127.0.0.1:0'}
@@ -102,14 +111,14 @@ with tempfile.TemporaryDirectory() as tmp:
 
                 # Check every secondary tab against its rendered DOM, not just
                 # navigation or the first screenshot. Preserve all-mode fallback.
-                for name in ('overview','server','client-releases','members','backup','account'):
-                    for width in (1440,390):
+                for name, expected_targets in expected_tabs.items():
+                    for width in tab_widths:
                         page.set_viewport_size({'width':width,'height':900})
                         page.goto(url+'ui-acceptance/'+name)
                         assert page.locator('.brand-logo').evaluate('(el) => el.complete && el.naturalWidth===128 && el.naturalHeight===73'), (name,width)
                         links=page.locator('[data-section-tabs] a[href^="#"]')
                         targets=[a.get_attribute('href') for a in links.all()]
-                        assert len(targets)>=2,(name,width)
+                        assert tuple(targets)==expected_targets,(name,width,targets,expected_targets)
                         for target in targets:
                             page.locator('[data-section-tabs] a[href="'+target+'"]').click()
                             if not target.endswith('-all'):
@@ -125,6 +134,7 @@ with tempfile.TemporaryDirectory() as tmp:
                             shot=f'production-template-{name}-{target[1:]}-{width}.png'
                             page.screenshot(path=str(output/shot),full_page=True,animations='disabled')
                             results.append({'mode':'production-template','page':name+target,'width':width,'status':'PASS','screenshot':shot})
+                            print('PASS secondary tab',name,target,width,flush=True)
                 assert not errors,errors
 
                 # Exercise real template links, not a front-end page-switching
@@ -254,5 +264,11 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         p.send_signal(signal.SIGINT)
         p.wait(timeout=7)
-assert len(results)==(1+len(views)-2+len(views))*len(widths)+7+3
+expected_count=(1+len(views)-2+len(views))*len(widths)+7+3+sum(map(len,expected_tabs.values()))*len(tab_widths)
+actual_tabs={(r['page'],r['width']) for r in results if '#' in r['page']}
+required_tabs={(name+target,width) for name,targets in expected_tabs.items() for target in targets for width in tab_widths}
+assert actual_tabs==required_tabs,(required_tabs-actual_tabs,actual_tabs-required_tabs)
+assert len(results)==expected_count,(len(results),expected_count)
+assert len({(r['mode'],r['page'],r['width']) for r in results})==expected_count
+assert all(r['status']=='PASS' for r in results)
 print(f'PASS UI acceptance matrix {len(results)} checks')
