@@ -153,7 +153,7 @@ func (g *adminGateway) handleOwnerPassword(rw http.ResponseWriter, r *http.Reque
 	}
 	render := func(msg string) {
 		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-		rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		rw.Header().Set("Content-Security-Policy", adminWorkspaceCSP)
 		_ = page.Execute(rw, View{Section: "account", CSRF: s.csrf, Principal: Principal{Name: s.name, Role: s.role}, Error: msg, OwnerConfigured: g.owner != nil})
 	}
 	p := r.PostForm.Get("new_password")

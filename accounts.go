@@ -342,7 +342,7 @@ func (g *adminGateway) handleMembers(rw http.ResponseWriter, r *http.Request, s 
 		}
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	rw.Header().Set("Content-Security-Policy", adminWorkspaceCSP)
 	_ = page.Execute(rw, v)
 }
 

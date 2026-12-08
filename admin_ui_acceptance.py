@@ -43,6 +43,9 @@ with tempfile.TemporaryDirectory() as tmp:
                 })""")
                 assert layout['scroll'] <= width + 1, (mode,name,width,layout)
                 assert layout['headings']==1 and not layout['duplicates'] and not layout['brokenImages'], (mode,name,width,layout)
+                if page.locator('.brand-logo').count():
+                    assert page.locator('.brand-logo').evaluate('(el) => el.complete && el.naturalWidth===128 && el.naturalHeight===73'), (mode,name,width)
+                    assert 'img-src data:' in response.headers.get('content-security-policy',''), (mode,name,width)
                 if mode=='production-template':
                     assert page.locator('.environment').count()==0
                     assert '测试环境 · 请勿用于正式客户交易' not in page.locator('body').inner_text()
