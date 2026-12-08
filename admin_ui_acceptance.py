@@ -17,6 +17,15 @@ views = {
     'offline-activation':'离线授权签发','purchase':'选择适合你的授权期限。','activate':'澈知科技',
 }
 widths = (1440, 768, 390, 320)
+tab_widths = (1440, 390)
+expected_tabs = {
+    'overview': ('#overview-summary','#overview-trend'),
+    'server': ('#ops-overview','#ops-device','#ops-services','#ops-network','#ops-external','#ops-events','#ops-backup','#ops-all'),
+    'client-releases': ('#release-stable','#release-internal','#release-all'),
+    'members': ('#members-list','#members-add','#members-all'),
+    'backup': ('#backup-snapshot','#backup-export'),
+    'account': ('#account-info','#account-password','#account-all'),
+}
 results = []
 with tempfile.TemporaryDirectory() as tmp:
     env = {**os.environ, 'CHEZHI_MODE':'local', 'CHEZHI_STORAGE':'json', 'CHEZHI_LISTEN':'127.0.0.1:0'}
@@ -43,6 +52,9 @@ with tempfile.TemporaryDirectory() as tmp:
                 })""")
                 assert layout['scroll'] <= width + 1, (mode,name,width,layout)
                 assert layout['headings']==1 and not layout['duplicates'] and not layout['brokenImages'], (mode,name,width,layout)
+                if page.locator('.brand-logo').count():
+                    assert page.locator('.brand-logo').evaluate('(el) => el.complete && el.naturalWidth===128 && el.naturalHeight===73'), (mode,name,width)
+                    assert 'img-src data:' in response.headers.get('content-security-policy',''), (mode,name,width)
                 if mode=='production-template':
                     assert page.locator('.environment').count()==0
                     assert '测试环境 · 请勿用于正式客户交易' not in page.locator('body').inner_text()
@@ -91,11 +103,39 @@ with tempfile.TemporaryDirectory() as tmp:
                         return
                     route.fulfill(status=200,content_type='text/html',
                         body=(fixtures/(name+'.html')).read_text(),
-                        headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                        headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
                 page.route('**/ui-acceptance/*',fixture_route)
                 for name,heading in views.items():
                     for width in widths:
                         inspect('production-template',name,heading,url+'ui-acceptance/'+name,width)
+
+                # Check every secondary tab against its rendered DOM, not just
+                # navigation or the first screenshot. Preserve all-mode fallback.
+                for name, expected_targets in expected_tabs.items():
+                    for width in tab_widths:
+                        page.set_viewport_size({'width':width,'height':900})
+                        page.goto(url+'ui-acceptance/'+name)
+                        assert page.locator('.brand-logo').evaluate('(el) => el.complete && el.naturalWidth===128 && el.naturalHeight===73'), (name,width)
+                        links=page.locator('[data-section-tabs] a[href^="#"]')
+                        targets=[a.get_attribute('href') for a in links.all()]
+                        assert tuple(targets)==expected_targets,(name,width,targets,expected_targets)
+                        for target in targets:
+                            page.locator('[data-section-tabs] a[href="'+target+'"]').click()
+                            if not target.endswith('-all'):
+                                assert page.locator(target).is_visible(),(name,width,target)
+                                for other in targets:
+                                    if other!=target and not other.endswith('-all'):
+                                        assert not page.locator(other).is_visible(),(name,width,target,other)
+                            else:
+                                for other in targets:
+                                    if not other.endswith('-all'):
+                                        assert page.locator(other).is_visible(),(name,width,other)
+                            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), (name,width,target)
+                            shot=f'production-template-{name}-{target[1:]}-{width}.png'
+                            page.screenshot(path=str(output/shot),full_page=True,animations='disabled')
+                            results.append({'mode':'production-template','page':name+target,'width':width,'status':'PASS','screenshot':shot})
+                            print('PASS secondary tab',name,target,width,flush=True)
+                assert not errors,errors
 
                 # Exercise real template links, not a front-end page-switching
                 # mock. The browser uses pre-rendered Go projection fixtures;
@@ -121,7 +161,7 @@ with tempfile.TemporaryDirectory() as tmp:
                         name,status='lease-error',503
                     route.fulfill(status=status,content_type='text/html',
                         body=(fixtures/(name+'.html')).read_text(),
-                        headers={'Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                        headers={'Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
                 page.route('**/?view=lease-history*',lease_route)
                 long_order='ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZAB'
                 listing=page.get_by_role('region',name='租约签发记录')
@@ -173,7 +213,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 def reveal_fixture(route):
                     route.fulfill(status=200,content_type='text/html',
                         body=(fixtures/'reveal-owner.html').read_text(),
-                        headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                        headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
                 def reveal_post(route):
                     assert route.request.method=='POST'
                     assert route.request.headers.get('accept')=='application/json'
@@ -191,8 +231,12 @@ with tempfile.TemporaryDirectory() as tmp:
                     page.goto(url+'card-modal-fixture')
                     assert fixture_card not in page.content()
                     assert not calls or len(calls)%2==0
-                    menus=page.locator('.card-action-menu')
-                    menus.first.locator('summary').click()
+                    menus=page.locator('.card-action-bar')
+                    assert menus.count()==2
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+                    for bar in menus.all():
+                        rect=bar.bounding_box()
+                        assert rect and rect['x']>=0 and rect['x']+rect['width']<=width+1,(width,rect)
                     menus.first.get_by_role('button',name='查看完整卡密').click()
                     modal=page.locator('#card-reveal-dialog')
                     modal.wait_for(state='visible')
@@ -209,7 +253,6 @@ with tempfile.TemporaryDirectory() as tmp:
                     assert not modal.is_visible()
                     assert page.locator('#card-reveal-value').input_value()==''
                     response_status=409
-                    menus.last.locator('summary').click()
                     menus.last.get_by_role('button',name='查看完整卡密').click()
                     expect(page.locator('#card-reveal-note')).to_have_text('该卡密没有可恢复的完整记录。')
                     assert calls[-1]=='b'*24
@@ -226,5 +269,11 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         p.send_signal(signal.SIGINT)
         p.wait(timeout=7)
-assert len(results)==(1+len(views)-2+len(views))*len(widths)+7+3
+expected_count=(1+len(views)-2+len(views))*len(widths)+7+3+sum(map(len,expected_tabs.values()))*len(tab_widths)
+actual_tabs={(r['page'],r['width']) for r in results if '#' in r['page']}
+required_tabs={(name+target,width) for name,targets in expected_tabs.items() for target in targets for width in tab_widths}
+assert actual_tabs==required_tabs,(required_tabs-actual_tabs,actual_tabs-required_tabs)
+assert len(results)==expected_count,(len(results),expected_count)
+assert len({(r['mode'],r['page'],r['width']) for r in results})==expected_count
+assert all(r['status']=='PASS' for r in results)
 print(f'PASS UI acceptance matrix {len(results)} checks')

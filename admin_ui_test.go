@@ -112,6 +112,12 @@ func TestOperationalUIMode(t *testing.T) {
 				strings.Contains(body,"测试环境 · 请勿用于正式客户交易")==production {
 				t.Fatal("incorrect admin environment",section,production)
 			}
+			for _, path := range []string{"activate","purchase"} {
+				want := "/"+path
+				if production {want="/admin-preview/"+path}
+				if !strings.Contains(body, `href="`+want+`"`) {t.Fatal("user service nav",section,want)}
+				if production && strings.Contains(body,`href="/`+path+`"`) {t.Fatal("legacy user service link",section,path)}
+			}
 			if section=="issue" && strings.Contains(body,"请选择登记方式")!=production {
 				t.Fatal("incorrect payment default")
 			}

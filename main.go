@@ -44,6 +44,7 @@ var page = newAdminPage()
 func newAdminPage() *template.Template {
 	t := template.Must(template.New("index").Funcs(funcs).Parse(html))
 	template.Must(t.New("ops-components").Parse(opsHTML))
+	template.Must(t.New("offline-components").Parse(offlineActivationContent))
 	return t
 }
 
@@ -75,6 +76,7 @@ type View struct {
 	MemberPageNumber     int
 	OwnerConfigured      bool
 	OfflineIssuance      bool
+	OfflinePreview       *offlinePreview
 	CardRecoveryEnabled  bool
 	Production           bool
 	LeaseHistoryEnabled bool
@@ -87,6 +89,13 @@ type View struct {
 // Display mode is derived from trusted server configuration, never a
 // request parameter, hostname string, or browser header. Local and test
 // deployments retain an explicit non-production indicator.
+// Navigation availability is derived from the same trusted request context
+// as the existing offline authorization handler, never from the UI route.
+func (w Web) offlineIssuanceNav(r *http.Request, role string) bool {
+	settings,ok:=r.Context().Value(serverRequestKey{}).(serverRequest)
+	return role=="owner" && ok && settings.secure && offlineActivationAvailable(settings.config,w.s.pg)
+}
+
 func productionUI(r *http.Request) bool {
 	settings,ok:=r.Context().Value(serverRequestKey{}).(serverRequest)
 	return ok && settings.config!=nil && settings.config.secure && settings.secure && !settings.config.demo
@@ -160,10 +169,10 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		http.NotFound(rw, r)
 		return
 	}
-	rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	rw.Header().Set("Content-Security-Policy", adminWorkspaceCSP)
 	v := View{Production: productionUI(r), LeaseHistoryEnabled:w.leaseHistoryEnabled(r), OwnerConfigured: principal(r).OwnerConfigured, CSRF: w.csrf, Now: w.s.now().UTC(), Section: adminSection(r.URL.Query()), Principal: principal(r)}
 	if settings,ok:=r.Context().Value(serverRequestKey{}).(serverRequest);ok && v.Principal.Role=="owner" && settings.secure {
-		v.OfflineIssuance=offlineActivationAvailable(settings.config,w.s.pg)
+		v.OfflineIssuance=w.offlineIssuanceNav(r,v.Principal.Role)
 		v.CardRecoveryEnabled=hasPrincipal && cardRecoveryPreviewAvailable(settings,w.s.pg)
 	}
 	if !viewAllowed(v.Principal.Role, v.Section) {
@@ -297,7 +306,7 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	if v.Section == "cards" && v.CardRecoveryEnabled {
 		// Only the isolated owner card page can use the same-origin reveal POST.
-		rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+		rw.Header().Set("Content-Security-Policy", adminWorkspaceRevealCSP)
 	}
 	if e := page.Execute(rw, v); e != nil {
 		log.Print("render failed")

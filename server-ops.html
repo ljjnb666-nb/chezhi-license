@@ -20,12 +20,18 @@
 .ops-health-card{border-radius:10px}.ops-health-card>span{font-weight:600}.ops-badge{border-radius:4px}
 .ops-filter{background:#f8f9fa;border-bottom:1px solid var(--line);padding:14px 22px}.ops-filter label{min-width:0;max-width:100%}.ops-filter select{max-width:100%}
 @media(max-width:720px){.ops-rows,.ops-resources{padding:14px}.ops-tabs a{padding:8px}.ops-health-card{padding:12px}}
+/* A focused tab fills the workspace; the aggregate view stays aligned. */
+.ops-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+.ops-grid>.ops-panel{margin:0}
+.ops-grid:not(:has(>.ops-panel:not([data-section-hidden=true]) ~ .ops-panel:not([data-section-hidden=true])))>.ops-panel{grid-column:1/-1}
+.ops-grid>.ops-panel:last-child:nth-child(odd){grid-column:1/-1}
+@media(max-width:900px){.ops-grid{grid-template-columns:minmax(0,1fr)}}
 </style>
 <div class="page-head ops-summary"><div><h1>服务器管理</h1><p class="ops-sample">最近采样 {{.Sample}} · {{.Freshness}}{{if .Fresh}} · {{.Age}}{{end}}</p></div><a class="button secondary" href="/?view=server&amp;ops_hours={{.Hours}}{{if .Category}}&amp;ops_event={{.Category}}{{end}}">刷新</a></div>
 {{if not .Fresh}}<div class="ops-warning" role="status">当前监控数据不可用。下方状态不代表实时健康，也不代表服务器已宕机。请核对手机上的采集服务、系统时间与快照更新情况。</div>{{end}}
-<div class="ops-health" aria-label="监控摘要">{{range .Summary}}<a class="ops-health-card" href="#{{.Target}}"><span>{{.Name}}</span><strong class="ops-badge {{.Tone}}">{{.Value}}</strong><small>{{.Detail}}</small></a>{{end}}</div>
+<nav class="ops-tabs section-tabs" data-section-tabs aria-label="服务器管理分区"><a href="#ops-overview">概览</a><a href="#ops-device">设备</a><a href="#ops-services">服务</a><a href="#ops-network">网络与证书</a><a href="#ops-external">外部监控</a><a href="#ops-events">故障诊断</a><a href="#ops-backup">备份恢复</a><a href="#ops-all">全部</a></nav><div id="ops-overview"><div class="ops-health" aria-label="监控摘要">{{range .Summary}}<a class="ops-health-card" href="#{{.Target}}"><span>{{.Name}}</span><strong class="ops-badge {{.Tone}}">{{.Value}}</strong><small>{{.Detail}}</small></a>{{end}}</div>
 <p class="ops-explainer">摘要仅反映最近一次有效采样；本地就绪与公网可达相互独立。</p>
-<nav class="ops-tabs section-tabs" data-section-tabs aria-label="服务器管理分区"><a href="#ops-device">设备概览</a><a href="#ops-services">服务监控</a><a href="#ops-network">网络与证书</a><a href="#ops-external">外部监控</a><a href="#ops-events">故障诊断</a><a href="#ops-backup">备份</a><a href="#ops-all">全部</a></nav>
+</div>
 <div class="ops-grid">
 <section class="panel ops-panel" id="ops-device"><div class="panel-head"><h2>设备概览</h2></div><div class="ops-resources">{{range .Resources}}<div><span>{{.Name}}</span><strong>{{.Value}}</strong>{{if .Known}}<progress aria-label="{{.Name}}" max="100" value="{{.Percent}}">{{.Value}}</progress>{{else}}<span class="ops-no-meter">暂无采样</span>{{end}}</div>{{end}}</div>{{template "opsRows" .Device}}</section>
 <section class="panel ops-panel" id="ops-services"><div class="panel-head"><h2>服务监控</h2></div>{{template "opsRows" .Services}}</section>

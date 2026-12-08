@@ -171,6 +171,10 @@ func (g *adminGateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	} else {
 		id, s, ok = g.session(r)
 	}
+	if r.URL.Path == "/admin-preview/activate" || r.URL.Path == "/admin-preview/purchase" {
+		g.handleUserPreview(rw,r,s,ok)
+		return
+	}
 	if r.URL.Path == "/login" {
 		if r.Method == http.MethodGet {
 			if ok {

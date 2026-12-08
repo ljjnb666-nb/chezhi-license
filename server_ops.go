@@ -181,9 +181,10 @@ func (w Web) serveOps(rw http.ResponseWriter, r *http.Request, v View, authentic
 	}
 	v.Production = productionUI(r)
 	v.LeaseHistoryEnabled = w.leaseHistoryEnabled(r)
+	v.OfflineIssuance = w.offlineIssuanceNav(r,v.Principal.Role)
 	v.Ops = opsPresentation(snapshot, v.Now, hours, kind)
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	rw.Header().Set("Content-Security-Policy", adminWorkspaceOpsCSP)
 	if err := page.Execute(rw, v); err != nil {
 		log.Print("ops render failed")
 	}

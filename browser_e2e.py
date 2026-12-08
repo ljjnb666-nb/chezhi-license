@@ -64,6 +64,24 @@ with tempfile.TemporaryDirectory() as d:
                 page.goto(url+'?view='+view);assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), view
                 assert page.locator('.list-summary').count()==1
             print('PASS operational list navigation, selection reset and mobile layout')
+            # The owner-only previews must be usable as pages, but cannot
+            # submit credentials or trigger real device binding.
+            for width in (320,390,768,1440):
+                page.set_viewport_size({'width':width,'height':900})
+                response=page.goto(url+'admin-preview/activate')
+                assert response.status==200
+                assert page.locator('form').count()==0
+                assert page.locator('#key').is_disabled() and page.locator('#device').is_disabled()
+                assert page.locator('img[alt="澈知科技"]').evaluate('(el) => el.complete && el.naturalWidth===128')
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), ('preview activate',width)
+                page.get_by_role('link',name='查看套餐与购买说明',exact=False).click()
+                assert page.url.endswith('/admin-preview/purchase')
+                assert page.get_by_role('heading',name='选择适合你的授权期限。').is_visible()
+                assert page.locator('img[alt="澈知科技"]').evaluate('(el) => el.complete && el.naturalWidth===128')
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), ('preview purchase',width)
+                page.get_by_role('link',name='返回管理后台',exact=True).click()
+                assert page.get_by_role('heading',name='概览',exact=True,level=1).is_visible()
+            print('PASS owner user-service previews and return navigation at four widths')
             # A full-length order reference (often used as a note) must not
             # widen even the inner list or hide selection/actions.
             long_ref='R'*80
@@ -75,16 +93,37 @@ with tempfile.TemporaryDirectory() as d:
             page.goto(url+'?view=cards&order_ref='+long_ref)
             for width in (320,390,768,1024,1120,1121,1280,1440):
                 page.set_viewport_size({'width':width,'height':900})
-                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), page.evaluate("""() => ({
+                    viewport: innerWidth, scroll: document.documentElement.scrollWidth,
+                    overflow: [...document.querySelectorAll('main *')].map(el=>({el, r:el.getBoundingClientRect()})).filter(({r})=>r.width>0&&(r.right>innerWidth+1||r.left<-1)).slice(0,12).map(({el,r})=>({tag:el.tagName,cls:typeof el.className==='string'?el.className:'',left:r.left,right:r.right,width:r.width}))
+                })""")
                 row=page.locator('.card-list tbody tr')
                 assert row.locator('.card-order-text').inner_text()==long_ref
                 assert page.locator('.card-list').evaluate('(el) => el.scrollWidth <= el.clientWidth'), width
                 assert row.locator('.card-order-text').evaluate('(el) => el.scrollWidth <= el.clientWidth'), width
                 assert row.locator('time').count()==3 and row.locator('time').last.is_visible(), width
                 menu=row.locator('.card-action-menu')
-                if not menu.evaluate('(el) => el.open'): menu.locator('summary').click()
+                if menu.evaluate('(el) => el.open'): menu.locator('summary').click()
+                exact=page.locator('#exact-order strong')
+                def check_exact_order():
+                    assert exact.inner_text()==long_ref
+                    assert exact.evaluate('(el) => el.scrollWidth <= el.clientWidth'), width
+                    rect=exact.bounding_box()
+                    assert rect and rect['x']>=0 and rect['x']+rect['width']<=width+1,(width,rect)
+                check_exact_order()
+                closed_height=row.bounding_box()['height']
+                menu.locator('summary').click()
                 revoke=row.get_by_role('button',name='吊销',exact=True)
-                assert revoke.is_visible() and revoke.bounding_box()['x']+revoke.bounding_box()['width']<=width, width
+                assert revoke.is_visible() and revoke.bounding_box()['x']>=0 and revoke.bounding_box()['x']+revoke.bounding_box()['width']<=width, width
+                assert abs(row.bounding_box()['height']-closed_height)<=1, (width,closed_height,row.bounding_box())
+                revoke.click(trial=True)
+                check_exact_order()
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), page.evaluate("""() => ({
+                    viewport: innerWidth, scroll: document.documentElement.scrollWidth,
+                    overflow: [...document.querySelectorAll('main *')].map(el=>({el,r:el.getBoundingClientRect()})).filter(({r})=>r.width>0&&(r.right>innerWidth+1||r.left<-1)).slice(0,12).map(({el,r})=>({tag:el.tagName,cls:typeof el.className==='string'?el.className:'',left:r.left,right:r.right,width:r.width}))
+                })""")
+                menu.locator('summary').click()
+                check_exact_order()
             page.set_viewport_size({'width':390,'height':844})
             page.locator('#select-all').check()
             assert page.locator('.card-list input[name=ids]').is_checked()
@@ -116,6 +155,7 @@ with tempfile.TemporaryDirectory() as d:
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (view,width)
                     assert page.locator('aside').evaluate('(el) => getComputedStyle(el).backgroundColor')=='rgb(255, 255, 255)', view
                     assert page.locator('main h1').is_visible(), (view,width)
+                    assert page.locator('.brand-logo').evaluate('(el) => el.complete && el.naturalWidth===128 && el.naturalHeight===73'), (view,width)
                     assert page.locator('main').evaluate('(el) => el.scrollWidth <= el.clientWidth'), (view,width)
             page.set_viewport_size({'width':1440,'height':900})
             assert 90 <= page.locator('aside').bounding_box()['width'] <= 94
@@ -258,11 +298,13 @@ with tempfile.TemporaryDirectory() as d:
                         route.fulfill(status=200,content_type='text/plain',body='fixture preview')
                     else:
                         route.fulfill(status=200,content_type='text/html',body=Path(fixture).read_text(),
-                                      headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
+                                      headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"})
                 page.route('**/?view=offline-activation',offline_route)
                 page.goto(url+'?view=offline-activation#card='+chosen)
                 expect(page.locator('#card')).to_have_value(chosen)
-                expect(page.locator('.steps [aria-current=step]')).to_contain_text('导入申请')
+                assert page.locator('#admin-navigation a[href="/?view=offline-activation"]').get_attribute('aria-current')=='page'
+                assert page.locator('.brand-logo').evaluate('(el) => el.complete && el.naturalWidth===128 && el.naturalHeight===73')
+                expect(page.locator('.oa-steps [aria-current=step]')).to_contain_text('导入申请')
                 page.locator('#offline-file').set_input_files({'name':'device.czrequest','mimeType':'text/plain','buffer':payload.encode()})
                 expect(page.locator('#request')).to_have_value(payload)
                 page.locator('#offline-file').set_input_files({'name':'invalid.czrequest','mimeType':'text/plain','buffer':b'z'*468})
@@ -276,7 +318,7 @@ with tempfile.TemporaryDirectory() as d:
                 for width in (320,390,768,1024,1440):
                     page.set_viewport_size({'width':width,'height':900})
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
-                    assert page.locator('.offline-side').is_visible()
+                    assert page.locator('.oa-side').is_visible()
                     assert page.locator('#offline-preview-submit').is_visible()
                 page.locator('#offline-preview-submit').click()
                 assert len(submitted)==1 and submitted[0]['card_id']==[chosen] and submitted[0]['request']==[payload]

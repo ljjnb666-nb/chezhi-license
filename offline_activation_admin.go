@@ -9,7 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"html/template"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -37,53 +37,33 @@ type offlinePreview struct {
 	Days int
 }
 
-var offlineActivationPage = template.Must(template.New("offline-activation").Parse(`<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>离线授权 · 澈知科技</title><script src="/admin-ui.js" defer></script><style>
-body{font:15px/1.6 system-ui,sans-serif;background:#f5f5f7;color:#1d1d1f;margin:0;padding:24px}
-main{max-width:760px;margin:auto}section{background:white;padding:24px;border:1px solid #e5e5ea;border-radius:14px;margin:20px 0}
-label{display:block;margin:14px 0 6px}input:not([type=checkbox]),textarea{box-sizing:border-box;width:100%;padding:10px;border:1px solid #c9c9ce;border-radius:8px;font:inherit}
-textarea{height:110px;overflow-wrap:anywhere}button{background:#0066cc;color:white;border:0;border-radius:8px;padding:10px 20px;font:inherit;margin-top:18px;cursor:pointer}
-a{color:#0066cc}code{overflow-wrap:anywhere}.file-drop{border:1px dashed #a7b1c2;border-radius:10px;padding:16px;background:#fafbfc;margin-top:8px}.file-drop[data-drag="yes"]{border-color:#0066cc;background:#edf5ff}button:disabled{opacity:.5;cursor:not-allowed}.helper{font-size:13px;margin:6px 0;color:#626268}details{margin-top:14px}summary{cursor:pointer;color:#0066cc}input:focus,textarea:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid #0066cc;outline-offset:2px}small,p{color:#626268}dt{font-weight:600}dd{margin:0 0 12px;overflow-wrap:anywhere}
-.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:16px 0}.steps span{padding:10px 12px;background:#eaeaf0;border:1px solid #e0e0e6;border-radius:9px;font-size:13px;color:#626268}.steps span[aria-current=step]{background:#e7f0fc;color:#075eb8;border-color:#9abde7;font-weight:600}.back-action{display:inline-block;margin:16px 0 0 12px}input[type=file]{max-width:100%;color:#424249}@media(max-width:480px){body{padding:14px}section{padding:16px}.steps span{font-size:12px;padding:8px 6px}.back-action{margin-left:0;display:block}}
+// The offline signing flow uses the same authenticated workspace template.
+// Only presentation changes: request fields, CSRF, ticket and password remain
+// validated by the original handler and transaction.
+const offlineActivationContent = `{{define "offlineActivationContent"}}
+<div class="page-head"><div><h1>离线授权签发</h1><p class="muted">为暂时无法联网的设备签发授权文件。</p></div><a class="button secondary" href="/?view=cards">返回卡密管理</a></div>
+<div class="oa-flow">
+<ol class="oa-steps" aria-label="签发步骤"><li {{if .OfflinePreview}}class="oa-done"{{else}}aria-current="step"{{end}}><span>1</span>导入申请</li><li {{if .OfflinePreview}}aria-current="step"{{end}}><span>2</span>核对申请</li><li><span>3</span>下载授权文件</li></ol>
+<p class="caption">{{if .Production}}正式授权入口。{{else}}隔离测试入口，请勿用于正式客户发卡。{{end}}离线授权最长 7 天，且不超过卡密期限。</p>
+<div class="oa-grid">
+{{if .OfflinePreview}}<section class="panel" aria-labelledby="oa-review-title"><div class="panel-head"><h2 id="oa-review-title">核对并签发</h2></div><div class="panel-body">
+<dl class="oa-summary"><div><dt>卡密 ID</dt><dd><code>{{.OfflinePreview.Card}}</code></dd></div><div><dt>当前状态</dt><dd>{{.OfflinePreview.Status}}</dd></div><div class="oa-wide"><dt>订单</dt><dd>{{.OfflinePreview.Order}}</dd></div><div><dt>套餐天数（0 为永久）</dt><dd>{{.OfflinePreview.Days}}</dd></div><div><dt>授权版本</dt><dd>{{.OfflinePreview.Epoch}}</dd></div><div class="oa-wide"><dt>设备公钥指纹</dt><dd><code>{{.OfflinePreview.Fingerprint}}</code></dd></div></dl>
+<form id="offline-issue-form" method="post" action="/?view=offline-activation"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="issue"><input type="hidden" name="card_id" value="{{.OfflinePreview.Card}}"><input type="hidden" name="request" value="{{.OfflinePreview.Request}}"><input type="hidden" name="epoch" value="{{.OfflinePreview.Epoch}}"><input type="hidden" name="ticket" value="{{.OfflinePreview.Ticket}}">
+<div class="field"><label for="password">当前管理员密码</label><input id="password" name="current_password" type="password" autocomplete="current-password" required maxlength="128"></div><label class="oa-confirm"><input class="checkbox" type="checkbox" name="confirmed" value="yes" required><span>已核对订单、设备指纹及授权期限，确认签发。</span></label><div class="oa-actions"><a class="button secondary" href="/?view=offline-activation#card={{.OfflinePreview.Card}}">返回修改申请</a><button type="submit">签发并下载授权文件</button></div></form></div></section>
+{{else}}<section class="panel" aria-labelledby="oa-import-title"><div class="panel-head"><h2 id="oa-import-title">导入设备申请</h2></div><div class="panel-body"><form id="offline-preview-form" method="post" action="/?view=offline-activation"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="preview">
+<div class="field"><label for="card">已购买的卡密 ID</label><input id="card" name="card_id" required maxlength="24" pattern="[0-9a-f]{24}" placeholder="输入 24 位卡密 ID" autocomplete="off" aria-describedby="oa-card-help"><p class="caption" id="oa-card-help">不知道 ID？<a href="/?view=cards">前往卡密管理</a>，找到对应订单后点「离线签发」。</p></div>
+<div class="oa-drop" id="offline-drop" hidden><label for="offline-file">设备申请文件（.czrequest）</label><div class="oa-file-control"><span aria-hidden="true">选择申请文件</span><input id="offline-file" type="file" accept=".czrequest" aria-describedby="offline-file-status"></div><p class="caption">选择文件或拖到这里。</p><p class="caption" id="offline-file-status" role="status" aria-live="polite">尚未选择申请文件。</p></div>
+<div class="field" id="offline-manual"><label for="request">设备申请码</label><textarea id="request" name="request" required maxlength="1024" spellcheck="false" placeholder="也可粘贴完整的十六进制申请码"></textarea></div><p class="caption">文件格式检查不等于签名验证，点击核对后由服务端验证。</p><div class="oa-actions"><button id="offline-preview-submit" type="submit">核对申请</button></div></form></div></section>{{end}}
+<section class="panel oa-side" aria-labelledby="oa-notes-title"><div class="panel-head"><h2 id="oa-notes-title">签发须知</h2></div><div class="panel-body"><ul><li>在客户端选择离线激活，导出 <code>.czrequest</code> 文件。申请文件不含卡密和私钥。</li><li>离线授权最长 7 天，且不超过卡密的剩余有效期。签发前请核对订单和设备。</li><li>把下载的 <code>.czlicense</code> 文件交给用户，在客户端导入。</li></ul>{{if .LeaseHistoryEnabled}}<a class="quick" href="/?view=lease-history"><div>查看授权租约记录</div><b class="chev">›</b></a>{{end}}</div></section>
+</div></div>{{end}}`
 
-/* Match the approved admin workspace without changing the signing protocol. */
-:root{--bg:#f4f5f7;--surface:#fff;--text:#1f2933;--muted:#667380;--line:#dde1e6;--blue:#1b5e9e;--blue-soft:#e8f0f8}
-*{box-sizing:border-box}body{background:var(--bg);color:var(--text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;padding:26px 32px}
-main{max-width:1160px;margin:auto;min-width:0}main>a{font-size:13px;color:var(--blue)}h1{font-size:24px;margin:16px 0 4px;font-weight:650}h2{font-size:17px;margin:0 0 10px}
-a,summary{color:var(--blue)}section{margin:0;border:1px solid var(--line);border-radius:10px;padding:24px 26px;min-width:0}
-.steps{gap:12px;margin:18px 0}.steps span{display:flex;align-items:center;min-height:56px;background:var(--surface);border-color:var(--line);color:var(--muted);border-radius:8px;font-size:14px}.steps span[aria-current=step]{background:var(--blue-soft);color:var(--blue);border-color:#c5d8ea}
-.offline-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,290px);gap:18px;align-items:start;margin-top:18px}
-.offline-side{background:#fff;border:1px solid var(--line);border-radius:10px;padding:20px;min-width:0}.offline-side ul{padding-left:18px;margin:8px 0;display:grid;gap:10px;color:var(--muted)}
-input:not([type=checkbox]),textarea{border-color:#cdd3da;background:#fff;border-radius:8px;min-width:0}
-.file-drop{background:#f7fafd;border-color:#b4c6d8;border-radius:8px;padding:18px}.file-drop[data-drag=yes]{background:var(--blue-soft);border-color:var(--blue)}
-textarea{resize:vertical;min-height:110px}button{background:var(--blue);border-radius:8px;min-height:44px;font-weight:500;margin:0}button:hover{background:#164c80}
-.offline-actions{display:flex;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:16px;margin-top:20px}.back-action{margin:0}
-dl{display:grid;grid-template-columns:minmax(0,1fr);gap:0;margin:14px 0}dt{padding:10px 12px 0;background:#f8f9fa;border:1px solid var(--line);border-bottom:0;border-radius:6px 6px 0 0;font-size:12px;color:var(--muted)}dd{padding:4px 12px 10px;background:#f8f9fa;border:1px solid var(--line);border-top:0;border-radius:0 0 6px 6px}
-.helper{overflow-wrap:anywhere;color:var(--muted)}input[type=file]{max-width:100%;min-width:0;font-size:12px}
-@media(max-width:900px){.offline-layout{grid-template-columns:minmax(0,1fr)}}@media(max-width:720px){body{padding:18px 14px}section{padding:16px}.steps{gap:5px}.steps span{min-height:50px;font-size:12px;padding:8px 6px;overflow-wrap:anywhere}.offline-actions>*{max-width:100%;white-space:normal}}
-</style></head><body><main><a href="/?view=cards">返回卡密管理</a>
-<h1>离线授权签发</h1><nav class="steps" aria-label="签发步骤"><span {{if not .Preview}}aria-current="step"{{end}}>1. 导入申请</span><span {{if .Preview}}aria-current="step"{{end}}>2. 核对与确认</span><span>3. 下载授权文件</span></nav>{{if .Production}}<p>正式授权入口。请核对购买订单和设备申请；离线授权最长有效期为 7 天，并且不超过卡密期限。</p>{{else}}<p>隔离测试入口。请核对购买订单和设备申请；不用于正式客户发卡。</p>{{end}}
-<div class="offline-layout">{{if .Preview}}<section><h2>核对申请</h2><p class="helper">请确认购买订单和对应设备。签发后将下载 .czlicense 文件，交给用户在客户端导入。</p><dl><dt>卡密 ID</dt><dd><code>{{.Preview.Card}}</code></dd>
-<dt>订单</dt><dd>{{.Preview.Order}}</dd><dt>套餐天数（0 为永久）</dt><dd>{{.Preview.Days}}</dd>
-<dt>当前状态</dt><dd>{{.Preview.Status}}</dd><dt>授权版本</dt><dd>{{.Preview.Epoch}}</dd>
-<dt>设备公钥指纹</dt><dd><code>{{.Preview.Fingerprint}}</code></dd></dl>
-<form method="post" action="/?view=offline-activation">
-<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="issue">
-<input type="hidden" name="card_id" value="{{.Preview.Card}}"><input type="hidden" name="request" value="{{.Preview.Request}}">
-<input type="hidden" name="epoch" value="{{.Preview.Epoch}}"><input type="hidden" name="ticket" value="{{.Preview.Ticket}}">
-<label for="password">当前管理员密码</label><input id="password" name="current_password" type="password" autocomplete="current-password" required maxlength="128">
-<label><input type="checkbox" name="confirmed" value="yes" required> 已核对订单、设备指纹及授权期限，确认签发。</label>
-<div class="offline-actions"><a class="back-action" href="/?view=offline-activation">返回修改申请</a><button>签发并下载授权文件</button></div></form></section>{{else}}
-<section><h2>导入设备申请</h2><p class="helper">请用户在客户端选择离线激活并导出 .czrequest 文件。优先从卡密管理选择对应订单，再导入申请。</p><form id="offline-preview-form" method="post" action="/?view=offline-activation">
-<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="preview">
-<label for="card">已购买的卡密</label><input id="card" name="card_id" required maxlength="24" pattern="[0-9a-f]{24}" placeholder="24 位卡密 ID" autocomplete="off">
-<p class="helper"><a href="/?view=cards">从卡密管理选择</a>（可按卡密前缀或订单编号搜索），也可直接输入 ID。</p>
-<div id="offline-drop" class="file-drop" hidden><label for="offline-file">设备申请文件（.czrequest）</label>
-<input id="offline-file" type="file" accept=".czrequest" aria-describedby="offline-file-status">
-<p class="helper">选择文件或将文件拖到此区域，浏览器会读取申请码。</p><p id="offline-file-status" role="status" aria-live="polite">尚未选择申请文件。</p></div>
-<div id="offline-manual"><label for="request">设备申请码（十六进制）</label><textarea id="request" name="request" required maxlength="1024" spellcheck="false" placeholder="可粘贴完整申请码"></textarea></div>
-<p class="helper">申请文件不包含卡密或私钥。文件格式检查不等于签名验证，点击核对后由服务端验证。</p><div class="offline-actions"><button id="offline-preview-submit">核对申请</button></div></form></section>{{end}}<aside class="offline-side"><h2>签发说明</h2><ul><li>先核对购买订单与对应卡密。</li><li>导入设备申请后，由服务端进行签名和身份校验。</li><li>授权期限不超过卡密期限，最长 7 天。</li><li>确认签发后下载授权文件并交付给对应用户。</li></ul><a href="/?view=lease-history">查看授权租约记录</a></aside></div></main></body></html>`))
+// Retain the existing fixture renderer contract; the live handler passes the
+// actual authenticated session and feature flags to the same shared page.
+type offlinePageRenderer struct{}
+var offlineActivationPage offlinePageRenderer
+func (offlinePageRenderer) Execute(w io.Writer, data struct{CSRF string; Preview *offlinePreview; Production bool}) error {
+	return page.Execute(w,View{Section:"offline-activation",CSRF:data.CSRF,OfflinePreview:data.Preview,Production:data.Production,OfflineIssuance:true,LeaseHistoryEnabled:true,OwnerConfigured:true,Principal:Principal{Name:"admin",Role:"owner",OwnerConfigured:true}})
+}
 
 func offlinePreviewMAC(secret, session, card string, epoch uint64, raw []byte, expires int64) string {
 	m := hmac.New(sha256.New, []byte(secret))
@@ -176,8 +156,8 @@ func (g *adminGateway) handleOfflineActivation(w http.ResponseWriter,r *http.Req
 	}
 	render:=func(p *offlinePreview){
 		w.Header().Set("Content-Type","text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-		_ = offlineActivationPage.Execute(w,struct{CSRF string;Preview *offlinePreview;Production bool}{s.csrf,p,production})
+		w.Header().Set("Content-Security-Policy", adminWorkspaceCSP)
+		_ = page.Execute(w,View{Section:"offline-activation",CSRF:s.csrf,OfflinePreview:p,Production:production,OfflineIssuance:true,LeaseHistoryEnabled:g.w.leaseHistoryEnabled(r),OwnerConfigured:true,Principal:Principal{Name:s.name,Role:s.role,OwnerConfigured:true}})
 	}
 	if r.Method=="GET"{render(nil);return}
 	r.Body=http.MaxBytesReader(w,r.Body,4096)

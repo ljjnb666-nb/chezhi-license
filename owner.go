@@ -153,7 +153,8 @@ func (g *adminGateway) handleOwnerPassword(rw http.ResponseWriter, r *http.Reque
 	}
 	render := func(msg string) {
 		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = page.Execute(rw, View{Section: "account", CSRF: s.csrf, Principal: Principal{Name: s.name, Role: s.role}, Error: msg, OwnerConfigured: g.owner != nil})
+		rw.Header().Set("Content-Security-Policy", adminWorkspaceCSP)
+		_ = page.Execute(rw, View{Section: "account", CSRF: s.csrf, Principal: Principal{Name: s.name, Role: s.role}, Error: msg, OwnerConfigured: g.owner != nil, Production:productionUI(r), LeaseHistoryEnabled:g.w.leaseHistoryEnabled(r), OfflineIssuance:g.w.offlineIssuanceNav(r,s.role)})
 	}
 	p := r.PostForm.Get("new_password")
 	if !validOwnerPassword(p) || p != r.PostForm.Get("confirm_password") {

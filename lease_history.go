@@ -130,7 +130,7 @@ func (w Web) serveLeaseHistory(rw http.ResponseWriter,r *http.Request,authentica
 		OfflineIssuance:offlineActivationAvailable(settings.config,w.s.pg),LeaseHistory:&history}
 	rw.Header().Set("Cache-Control","no-store")
 	rw.Header().Set("Content-Type","text/html; charset=utf-8")
-	rw.Header().Set("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	rw.Header().Set("Content-Security-Policy",adminWorkspaceCSP)
 	if err!=nil{v.Error="暂时无法读取租约记录，请稍后刷新。";rw.WriteHeader(503)}
 	_ = page.Execute(rw,v)
 }
