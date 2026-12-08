@@ -181,6 +181,7 @@ func (w Web) serveOps(rw http.ResponseWriter, r *http.Request, v View, authentic
 	}
 	v.Production = productionUI(r)
 	v.LeaseHistoryEnabled = w.leaseHistoryEnabled(r)
+	v.OfflineIssuance = w.offlineIssuanceNav(r,v.Principal.Role)
 	v.Ops = opsPresentation(snapshot, v.Now, hours, kind)
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Content-Security-Policy", adminWorkspaceOpsCSP)

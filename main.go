@@ -89,6 +89,13 @@ type View struct {
 // Display mode is derived from trusted server configuration, never a
 // request parameter, hostname string, or browser header. Local and test
 // deployments retain an explicit non-production indicator.
+// Navigation availability is derived from the same trusted request context
+// as the existing offline authorization handler, never from the UI route.
+func (w Web) offlineIssuanceNav(r *http.Request, role string) bool {
+	settings,ok:=r.Context().Value(serverRequestKey{}).(serverRequest)
+	return role=="owner" && ok && settings.secure && offlineActivationAvailable(settings.config,w.s.pg)
+}
+
 func productionUI(r *http.Request) bool {
 	settings,ok:=r.Context().Value(serverRequestKey{}).(serverRequest)
 	return ok && settings.config!=nil && settings.config.secure && settings.secure && !settings.config.demo
@@ -165,7 +172,7 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	rw.Header().Set("Content-Security-Policy", adminWorkspaceCSP)
 	v := View{Production: productionUI(r), LeaseHistoryEnabled:w.leaseHistoryEnabled(r), OwnerConfigured: principal(r).OwnerConfigured, CSRF: w.csrf, Now: w.s.now().UTC(), Section: adminSection(r.URL.Query()), Principal: principal(r)}
 	if settings,ok:=r.Context().Value(serverRequestKey{}).(serverRequest);ok && v.Principal.Role=="owner" && settings.secure {
-		v.OfflineIssuance=offlineActivationAvailable(settings.config,w.s.pg)
+		v.OfflineIssuance=w.offlineIssuanceNav(r,v.Principal.Role)
 		v.CardRecoveryEnabled=hasPrincipal && cardRecoveryPreviewAvailable(settings,w.s.pg)
 	}
 	if !viewAllowed(v.Principal.Role, v.Section) {

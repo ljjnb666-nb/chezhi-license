@@ -82,9 +82,15 @@ with tempfile.TemporaryDirectory() as d:
                 assert row.locator('.card-order-text').evaluate('(el) => el.scrollWidth <= el.clientWidth'), width
                 assert row.locator('time').count()==3 and row.locator('time').last.is_visible(), width
                 menu=row.locator('.card-action-menu')
-                if not menu.evaluate('(el) => el.open'): menu.locator('summary').click()
+                if menu.evaluate('(el) => el.open'): menu.locator('summary').click()
+                closed_height=row.bounding_box()['height']
+                menu.locator('summary').click()
                 revoke=row.get_by_role('button',name='吊销',exact=True)
-                assert revoke.is_visible() and revoke.bounding_box()['x']+revoke.bounding_box()['width']<=width, width
+                assert revoke.is_visible() and revoke.bounding_box()['x']>=0 and revoke.bounding_box()['x']+revoke.bounding_box()['width']<=width, width
+                assert abs(row.bounding_box()['height']-closed_height)<=1, (width,closed_height,row.bounding_box())
+                revoke.click(trial=True)
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+                menu.locator('summary').click()
             page.set_viewport_size({'width':390,'height':844})
             page.locator('#select-all').check()
             assert page.locator('.card-list input[name=ids]').is_checked()

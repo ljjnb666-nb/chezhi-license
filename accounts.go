@@ -332,7 +332,7 @@ func (g *adminGateway) handleMembers(rw http.ResponseWriter, r *http.Request, s 
 	number,ok:=memberPageQuery(r.PostForm)
 	if !ok {http.Error(rw,"无效分页",http.StatusBadRequest);return}
 	credential, e := g.updateMemberContext(r.Context(), r.PostForm.Get("name"), r.PostForm.Get("role"), r.PostForm.Get("action"), s.name)
-	v := View{Section: "members", CSRF: s.csrf, Principal: Principal{Name: s.name, Role: s.role, Members: g.memberList()}, Credential: credential, Production: productionUI(r), LeaseHistoryEnabled: g.w.leaseHistoryEnabled(r), MemberPageNumber:number}
+	v := View{Section: "members", CSRF: s.csrf, Principal: Principal{Name: s.name, Role: s.role, Members: g.memberList()}, Credential: credential, Production: productionUI(r), LeaseHistoryEnabled: g.w.leaseHistoryEnabled(r), OfflineIssuance:g.w.offlineIssuanceNav(r,s.role), MemberPageNumber:number}
 	if e != nil {
 		v.Error = e.Error()
 	} else {

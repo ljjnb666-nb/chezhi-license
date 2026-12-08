@@ -99,7 +99,7 @@ func (w Web) serveClientReleases(rw http.ResponseWriter, r *http.Request, who Pr
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
 	rw.Header().Set("Content-Security-Policy", adminWorkspaceCSP)
-	_ = page.Execute(rw, View{Production: productionUI(r), LeaseHistoryEnabled:w.leaseHistoryEnabled(r), Section: "client-releases", Principal: who, ClientReleases: entries, CSRF: w.csrf})
+	_ = page.Execute(rw, View{Production: productionUI(r), LeaseHistoryEnabled:w.leaseHistoryEnabled(r), OfflineIssuance:w.offlineIssuanceNav(r,who.Role), Section: "client-releases", Principal: who, ClientReleases: entries, CSRF: w.csrf})
 }
 
 func releaseHistoryQuery(raw string)(string,int,bool){
