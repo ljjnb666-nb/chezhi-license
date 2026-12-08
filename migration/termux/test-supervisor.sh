@@ -46,6 +46,10 @@ cat > "$tmp/mock/curl" <<'FIXTURE'
 #!/bin/bash
 [ ! -f "$HOME/fixture-unready" ]
 FIXTURE
+cat > "$tmp/mock/psql" <<'FIXTURE'
+#!/bin/bash
+printf 'V11\n'
+FIXTURE
 cat > "$tmp/mock/pg_dump" <<'FIXTURE'
 #!/bin/bash
 set -e

@@ -87,7 +87,9 @@ func publishRecoveryPair(ctx context.Context,root,id,db string,makePair func(con
 	a,err:=pairDigest(work,"database.dump",maxPairDump);if err!=nil{return "",err}
 	b,err:=pairDigest(work,"vault.archive",maxRecoveryArchiveFile);if err!=nil{return "",err}
 	if b.SHA256!=fmt.Sprintf("%x",sha256.Sum256(wire)){return "",errDatabase}
-	m:=pairManifest{Version:1,ID:id,Created:time.Now().UTC().Format(time.RFC3339Nano),Database:db,Files:[]pairFile{a,b}}
+	created:=time.Now().UTC()
+	// ID is the capture start; midnight crossings are valid for the start day.
+	m:=pairManifest{Version:1,ID:id,Created:created.Format(time.RFC3339Nano),Database:db,Files:[]pairFile{a,b}}
 	raw,err:=json.Marshal(m);if err!=nil{return "",err}
 	if err:=writePairFile(filepath.Join(work,"manifest.json"),raw);err!=nil{return "",err}
 	if err:=ctx.Err();err!=nil{return "",err}

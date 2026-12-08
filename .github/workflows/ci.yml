@@ -578,6 +578,7 @@ jobs:
           fi
           timeout 180s bash migration/termux/test-supervisor.sh
           timeout 30s bash migration/termux/test-card-recovery-startup.sh
+          timeout 30s bash migration/termux/test-paired-daily-dispatch.sh
       - name: Syntax, cross-build and unsigned candidate evidence
         shell: bash
         run: |

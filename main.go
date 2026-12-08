@@ -406,6 +406,8 @@ func run(ctx context.Context, args []string) error {
 			return cardRecoveryStatusCommand(ctx,args)
 		case "db-card-recovery-migrate":
 			return cardRecoveryMigrationCommand(ctx, args)
+		case "db-card-recovery-pair-daily":
+			return cardRecoveryPairDailyCommand(ctx,args)
 		case "db-card-recovery-pair":
 			return cardRecoveryPairCommand(ctx,args)
 		case "db-card-recovery-export", "db-card-recovery-restore":
