@@ -92,7 +92,7 @@ func exerciseCardRecoveryDisasterRestore(t *testing.T, online bool) {
 		release,err:=source.pg.attachDeployment(ctx,"test")
 		if err!=nil {t.Fatal(err)}
 		defer release()
-		archive,err=source.pg.exportPairedSnapshot(ctx,src,"test",ring,func(snapshot string) error {
+		archive,err=source.pg.exportPairedSnapshot(ctx,src,"test",ring,func(_ context.Context,snapshot string) error {
 			added,err:=source.issue(30,1,0,"test","after-backup-snapshot","admin")
 			if err!=nil||len(added)!=1 {t.Fatal("live issuance during snapshot",err)}
 			sourceCount++

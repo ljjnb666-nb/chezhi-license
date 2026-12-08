@@ -42,3 +42,5 @@ CI must pass on PG18 before progressing.
 
 No production activation, no new migration, no changed ordinary export or
 existing stopped archive semantics. M14.1 remains candidate until CI passes.
+
+M14.1 evidence: dfdb169 PR CI 13/13, real PG17.10 and PG18.7 online and offline disaster restore subtests PASS. M14.2 candidate adds a Linux/Android-only CLI publisher with exact loopback DSN and protected pgpass, no inherited PG overrides, bounded native dump, TOC and full decode checks, private staging, synced manifest and atomic no-replace directory publication. The manifest digest must be independently retained; local hashes alone do not authenticate an off-device backup. A partial directory is never a valid pair, and a post-rename fsync failure is HOLD. Caps: 512 MiB ordinary dump, existing 100k inventory and vault envelope limit, 1 GiB minimum free, 2-minute snapshot and 4-minute total context. No automatic deletion, scheduler, or production enablement. Test-only publication fault and TOC checks plus existing native disaster recovery tests; real native CLI invocation on Termux remains a gate. Trusted tool installation and parent-directory custody required.
