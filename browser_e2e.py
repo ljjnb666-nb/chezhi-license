@@ -64,6 +64,24 @@ with tempfile.TemporaryDirectory() as d:
                 page.goto(url+'?view='+view);assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), view
                 assert page.locator('.list-summary').count()==1
             print('PASS operational list navigation, selection reset and mobile layout')
+            # The owner-only previews must be usable as pages, but cannot
+            # submit credentials or trigger real device binding.
+            for width in (320,390,768,1440):
+                page.set_viewport_size({'width':width,'height':900})
+                response=page.goto(url+'admin-preview/activate')
+                assert response.status==200
+                assert page.locator('form').count()==0
+                assert page.locator('#key').is_disabled() and page.locator('#device').is_disabled()
+                assert page.locator('img[alt="澈知科技"]').evaluate('(el) => el.complete && el.naturalWidth===128')
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), ('preview activate',width)
+                page.get_by_role('link',name='查看套餐与购买说明',exact=False).click()
+                assert page.url.endswith('/admin-preview/purchase')
+                assert page.get_by_role('heading',name='选择适合你的授权期限。').is_visible()
+                assert page.locator('img[alt="澈知科技"]').evaluate('(el) => el.complete && el.naturalWidth===128')
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), ('preview purchase',width)
+                page.get_by_role('link',name='返回管理后台',exact=True).click()
+                assert page.get_by_role('heading',name='概览',exact=True,level=1).is_visible()
+            print('PASS owner user-service previews and return navigation at four widths')
             # A full-length order reference (often used as a note) must not
             # widen even the inner list or hide selection/actions.
             long_ref='R'*80

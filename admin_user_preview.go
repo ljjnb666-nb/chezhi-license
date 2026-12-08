@@ -34,7 +34,7 @@ func (g *adminGateway) handleUserPreview(rw http.ResponseWriter, r *http.Request
 		http.Error(rw, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	state, plans, err := g.w.s.readView(r.Context(), true)
+	state, plans, err := g.w.s.readView(r.Context(), false)
 	if err != nil {
 		http.Error(rw, "service unavailable", http.StatusServiceUnavailable)
 		return
