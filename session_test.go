@@ -54,7 +54,7 @@ func TestAdminSessionLifecycle(t *testing.T) {
 	for _, path := range []string{"/admin-preview/activate", "/admin-preview/purchase"} {
 		if call("GET", path, nil, nil, origin).Code != 401 { t.Fatal("unauthenticated preview",path) }
 		preview := call("GET", path, nil, c, origin)
-		if preview.Code != 200 || !strings.Contains(preview.Body.String(),"管理员只读预览") || !strings.Contains(preview.Header().Get("Content-Security-Policy"),"form-action \'none\'") || strings.Contains(preview.Body.String(),"<form") { t.Fatal("readonly preview",path,preview.Code) }
+		if preview.Code != 200 || !strings.Contains(preview.Body.String(),"管理员只读预览") || !strings.Contains(preview.Header().Get("Content-Security-Policy"),"form-action 'none'") || strings.Contains(preview.Body.String(),"<form") { t.Fatal("readonly preview",path,preview.Code) }
 		if call("POST", path, nil, c, origin).Code != 405 || call("GET",path+"?x=1",nil,c,origin).Code != 404 { t.Fatal("preview route restrictions",path) }
 	}
 	for _, role := range []string{"operator","viewer"} {
