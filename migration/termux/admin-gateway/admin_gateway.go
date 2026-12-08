@@ -112,7 +112,7 @@ func allowedRoute(r *http.Request) bool {
 	switch r.URL.Path {
 	case "/login":
 		return true
-	case "/admin-ui.js", "/server.webmanifest":
+	case "/admin-ui.js", "/server.webmanifest", "/admin-preview/activate", "/admin-preview/purchase":
 		return r.Method == http.MethodGet
 	case "/logout", "/logout-all", "/members", "/account/password":
 		return r.Method == http.MethodPost
