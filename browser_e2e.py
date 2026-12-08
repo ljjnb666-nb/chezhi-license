@@ -86,14 +86,26 @@ with tempfile.TemporaryDirectory() as d:
                 assert row.locator('time').count()==3 and row.locator('time').last.is_visible(), width
                 menu=row.locator('.card-action-menu')
                 if menu.evaluate('(el) => el.open'): menu.locator('summary').click()
+                exact=page.locator('#exact-order strong')
+                def check_exact_order():
+                    assert exact.inner_text()==long_ref
+                    assert exact.evaluate('(el) => el.scrollWidth <= el.clientWidth'), width
+                    rect=exact.bounding_box()
+                    assert rect and rect['x']>=0 and rect['x']+rect['width']<=width+1,(width,rect)
+                check_exact_order()
                 closed_height=row.bounding_box()['height']
                 menu.locator('summary').click()
                 revoke=row.get_by_role('button',name='吊销',exact=True)
                 assert revoke.is_visible() and revoke.bounding_box()['x']>=0 and revoke.bounding_box()['x']+revoke.bounding_box()['width']<=width, width
                 assert abs(row.bounding_box()['height']-closed_height)<=1, (width,closed_height,row.bounding_box())
                 revoke.click(trial=True)
-                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+                check_exact_order()
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), page.evaluate("""() => ({
+                    viewport: innerWidth, scroll: document.documentElement.scrollWidth,
+                    overflow: [...document.querySelectorAll('main *')].map(el=>({el,r:el.getBoundingClientRect()})).filter(({r})=>r.width>0&&(r.right>innerWidth+1||r.left<-1)).slice(0,12).map(({el,r})=>({tag:el.tagName,cls:typeof el.className==='string'?el.className:'',left:r.left,right:r.right,width:r.width}))
+                })""")
                 menu.locator('summary').click()
+                check_exact_order()
             page.set_viewport_size({'width':390,'height':844})
             page.locator('#select-all').check()
             assert page.locator('.card-list input[name=ids]').is_checked()
