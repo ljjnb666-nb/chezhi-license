@@ -74,3 +74,44 @@ for name in manifest.json database.dump vault.archive; do cmp "$pair/$name" "$tm
 if receive "$wire" "$tmp/keys/identity" "$cipher" "$manifest"; then echo 'receive overwrite accepted'; exit 1; fi
 test "$(find "$tmp/received" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 1
 printf 'PASS PAIRED_TRANSFER real age and PG18 native archive, trusted digest and wrong-key/tamper/overwrite/lock denial, exact pair restored to private storage (not database restore)\n'
+
+# Exercise the receiver sync against the same real native PG18 dump and age
+# ciphertext. Transport is a local fixture directory, not an actual phone.
+mkdir -m 700 "$tmp/custody" "$tmp/queue"
+python3 - "$tmp/queue/jobs.json" "$pair_id" "$manifest" "$cipher" <<'PY'
+import json,sys
+from pathlib import Path
+Path(sys.argv[1]).write_text(json.dumps({"schema":"chezhi.pair.sync-queue.v1","pairs":[
+    {"id":sys.argv[2],"manifest_sha256":sys.argv[3],"ciphertext_sha256":sys.argv[4]},
+    {"id":"20261208T170000Z-fedcba9876543210","manifest_sha256":"a"*64,"ciphertext_sha256":"b"*64}]}))
+PY
+queue_digest="$(sha256sum "$tmp/queue/jobs.json" | cut -d ' ' -f1)"
+sync_pair() { python3 "$src/paired-sync.py" "$tmp/out" "$tmp/custody" "$1" "$tmp/queue/jobs.json" "$2"; }
+if sync_pair "$tmp/keys/identity" "$(printf '0%.0s' {1..64})"; then echo 'wrong queue accepted'; exit 1; fi
+if sync_pair "$tmp/keys/wrong" "$queue_digest"; then echo 'wrong key accepted by sync'; exit 1; fi
+test ! -e "$tmp/custody/$pair_id"
+(
+    flock -x 9
+    if sync_pair "$tmp/keys/identity" "$queue_digest" 9>&-; then echo 'concurrent sync accepted'; exit 1; fi
+) 9<"$tmp/custody/.sync.lock"
+sync_pair "$tmp/keys/identity" "$queue_digest" > "$tmp/sync-first.json"
+sync_pair "$tmp/keys/identity" "$queue_digest" > "$tmp/sync-repeat.json"
+python3 - "$tmp/sync-first.json" "$tmp/sync-repeat.json" <<'PY'
+import json,sys
+from pathlib import Path
+for file,status in zip(sys.argv[1:],("copied_verified","already_verified")):
+    result=json.loads(Path(file).read_text())
+    assert result["restore_verified"] is False and result["deletion_authorized"] is False
+    assert [x["status"] for x in result["pairs"]]==[status,"awaiting_transport"]
+PY
+cmp "$wire" "$tmp/custody/$pair_id/$pair_id.pair.age"
+test "$(find "$tmp/custody/$pair_id" -mindepth 1 -maxdepth 1 -type f | wc -l)" -eq 2
+mv "$wire" "$tmp/saved-wire"
+sync_pair "$tmp/keys/identity" "$queue_digest" > "$tmp/sync-offline.json"
+grep -F 'already_verified' "$tmp/sync-offline.json"
+mv "$tmp/saved-wire" "$wire"
+printf 'tamper' >> "$tmp/custody/$pair_id/$pair_id.pair.age"
+if sync_pair "$tmp/keys/identity" "$queue_digest"; then echo 'corrupt custody accepted'; exit 1; fi
+cmp "$wire" "$tmp/out/$pair_id.pair.age"
+test -e "$pair/database.dump"
+printf 'PASS PAIRED_SYNC real age and PG18, independent queue, atomic encrypted custody, retry, absent transport, corrupt custody denial, no source deletion\n'
