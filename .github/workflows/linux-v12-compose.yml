@@ -1,0 +1,61 @@
+name: Linux V12 Compose network contract
+
+on:
+  pull_request:
+    paths:
+      - 'migration/linux/**'
+      - '.github/workflows/linux-v12-compose.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'migration/linux/**'
+      - '.github/workflows/linux-v12-compose.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  pg18-loopback-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      COMPOSE_PROJECT_NAME: chezhi-l2-fixture
+      CHEZHI_TEST_PASSWORD_FILE: ${{ runner.temp }}/chezhi-l2-fixture-password
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Resolve fixture image (not production approval)
+        run: |
+          set -euo pipefail
+          docker compose version
+          docker pull postgres:18.7-alpine
+          digest="$(docker image inspect postgres:18.7-alpine --format '{{index .RepoDigests 0}}')"
+          [[ "$digest" =~ ^(docker\.io/library/)?postgres@sha256:[0-9a-f]{64}$ ]]
+          printf 'CHEZHI_TEST_PG_IMAGE=%s\n' "$digest" >> "$GITHUB_ENV"
+          printf '%s\n' "$digest"
+          # Synthetic disposable password only; never use production secrets here.
+          umask 077
+          openssl rand -hex 32 | tr -d '\n' > "$CHEZHI_TEST_PASSWORD_FILE"
+          chmod 0444 "$CHEZHI_TEST_PASSWORD_FILE"
+      - name: Validate Compose configuration and live PG18 namespace
+        run: |
+          set -euo pipefail
+          c=(docker compose -f migration/linux/compose.loopback-fixture.yml)
+          "${c[@]}" config --quiet
+          "${c[@]}" up -d --wait --wait-timeout 90 postgres
+          "${c[@]}" run --rm --no-deps probe
+          "${c[@]}" run --rm --no-deps outside
+          id="$("${c[@]}" ps -q postgres)"
+          test -n "$id"
+          test "$(docker inspect "$id" --format '{{.HostConfig.PublishAllPorts}}')" = false
+          test "$(docker inspect "$id" --format '{{len .HostConfig.PortBindings}}')" = 0
+          test "$(docker inspect "$id" --format '{{.HostConfig.Memory}}')" = 402653184
+      - name: Remove disposable fixture
+        if: always()
+        run: |
+          set -euo pipefail
+          if test -n "${CHEZHI_TEST_PG_IMAGE:-}"; then
+            docker compose -f migration/linux/compose.loopback-fixture.yml down --volumes --remove-orphans
+          fi
+          rm -f "$CHEZHI_TEST_PASSWORD_FILE"
