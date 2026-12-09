@@ -23,20 +23,20 @@ import (
 	"time"
 )
 
-//go:embed admin-ui.js
+//go:embed web/admin-ui.js
 var adminJS string
 
-//go:embed index.html
+//go:embed web/index.html
 var html string
 
-//go:embed server-ops.html
+//go:embed web/server-ops.html
 var opsHTML string
 
-//go:embed purchase.html
+//go:embed web/purchase.html
 var purchaseHTML string
 var purchasePage = template.Must(template.New("purchase").Parse(purchaseHTML))
 
-//go:embed activate.html
+//go:embed web/activate.html
 var activationHTML string
 var funcs = template.FuncMap{"plan": plan, "when": when, "localTime": localTime, "status": cardStatus, "money": money, "unitMoney": func(c int) string { return money(int64(c)) }, "channel": channelName, "auditLabel": auditLabel, "roleLabel": roleLabel, "viewAllowed": viewAllowed, "actionAllowed": actionAllowed}
 var page = newAdminPage()

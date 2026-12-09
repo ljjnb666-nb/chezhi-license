@@ -13,31 +13,31 @@ import (
 	"github.com/lib/pq"
 )
 
-//go:embed postgres_v1.sql
+//go:embed database/postgres_v1.sql
 var postgresV1 string
 
-//go:embed postgres_v2.sql
+//go:embed database/postgres_v2.sql
 var postgresV2 string
 
-//go:embed postgres_v3.sql
+//go:embed database/postgres_v3.sql
 var postgresV3 string
 
-//go:embed postgres_v4.sql
+//go:embed database/postgres_v4.sql
 var postgresV4 string
 
-//go:embed postgres_v5.sql
+//go:embed database/postgres_v5.sql
 var postgresV5 string
 
-//go:embed postgres_v6.sql
+//go:embed database/postgres_v6.sql
 var postgresV6 string
 
-//go:embed postgres_v7.sql
+//go:embed database/postgres_v7.sql
 var postgresV7 string
 
-//go:embed postgres_v8.sql
+//go:embed database/postgres_v8.sql
 var postgresV8 string
 
-//go:embed postgres_v9.sql
+//go:embed database/postgres_v9.sql
 var postgresV9 string
 
 //go:embed migration/offline-activation/ledger.sql

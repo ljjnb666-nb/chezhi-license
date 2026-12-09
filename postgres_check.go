@@ -12,31 +12,31 @@ import (
 	"time"
 )
 
-//go:embed postgres_catalog.sql
+//go:embed database/postgres_catalog.sql
 var postgresCatalogSQL string
 
-//go:embed postgres_catalog_v4.json
+//go:embed database/postgres_catalog_v4.json
 var postgresCatalogV4 string
 
-//go:embed postgres_catalog_v5.json
+//go:embed database/postgres_catalog_v5.json
 var postgresCatalogV5 string
 
-//go:embed postgres_catalog_v6.json
+//go:embed database/postgres_catalog_v6.json
 var postgresCatalogV6 string
 
-//go:embed postgres_catalog_v7.json
+//go:embed database/postgres_catalog_v7.json
 var postgresCatalogV7 string
 
-//go:embed postgres_catalog_v8.json
+//go:embed database/postgres_catalog_v8.json
 var postgresCatalogV8 string
 
-//go:embed postgres_catalog_v9.json
+//go:embed database/postgres_catalog_v9.json
 var postgresCatalogV9 string
 
-//go:embed postgres_catalog_v10.json
+//go:embed database/postgres_catalog_v10.json
 var postgresCatalogV10 string
 
-//go:embed postgres_catalog_v11.json
+//go:embed database/postgres_catalog_v11.json
 var postgresCatalogV11 string
 
 func verifyPostgresCatalog(ctx context.Context, tx *sql.Tx) error {
