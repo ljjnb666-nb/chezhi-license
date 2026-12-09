@@ -8,7 +8,7 @@ test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 prefix="chezhi-l2-real-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 root="$(mktemp -d "$RUNNER_TEMP/chezhi-l2-real.XXXXXXXX")"
 cleanup() {
-    docker rm -f "$prefix-gateway" "$prefix-origin" "$prefix-pg" >/dev/null 2>&1 || true
+    docker rm -fv "$prefix-gateway" "$prefix-origin" "$prefix-pg" >/dev/null 2>&1 || true
     docker network rm "$prefix-net" >/dev/null 2>&1 || true
     sudo rm -rf -- "$root"
 }
@@ -65,14 +65,17 @@ SET password_encryption = 'scram-sha-256';
 CREATE ROLE chezhi_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'runtime_password';
 SQL
 common=(--network "container:$prefix-pg" --read-only --cap-drop ALL --security-opt no-new-privileges --memory 192m --pids-limit 64)
+recovery_mode=
+recovery_active=
 migrate() {
     docker run --rm "${common[@]}" \
       --mount "type=bind,src=$root/setup,dst=/setup,readonly" \
       --mount "type=bind,src=$root/runtime,dst=/runtime" \
       --env CHEZHI_DATABASE_URL_FILE=/setup/migration-url \
       --env CHEZHI_OWNER_PASSWORD_FILE=/setup/owner-password \
-      --env CHEZHI_MODE=server --env CHEZHI_CARD_RECOVERY=production \
-      --env CHEZHI_CARD_RECOVERY_ACTIVE_FILE=/runtime/recovery/active \
+      --env CHEZHI_MODE=server \
+      --env CHEZHI_CARD_RECOVERY="$recovery_mode" \
+      --env CHEZHI_CARD_RECOVERY_ACTIVE_FILE="$recovery_active" \
       chezhi-l2-origin:ci "$@"
 }
 # Use ordinary V11 initialization without enabling recovery mode until
@@ -87,6 +90,8 @@ migrate db-owner-init
 public="$(migrate license-key-generate /runtime/signing-key | awk 'END {print $NF}')"
 [[ "$public" =~ ^[0-9a-f]{64}$ ]]
 migrate db-set-signing-key chezhi none "$public"
+recovery_mode=production
+recovery_active=/runtime/recovery/active
 migrate db-card-recovery-status chezhi chezhi_runtime | grep -F V11_UNMIGRATED
 migrate db-card-recovery-migrate chezhi chezhi_runtime
 migrate db-card-recovery-status chezhi chezhi_runtime | grep -F V12_REGISTERED
