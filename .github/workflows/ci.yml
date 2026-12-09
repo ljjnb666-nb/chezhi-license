@@ -2,9 +2,9 @@ name: CheZhi License CI
 
 on:
   pull_request:
-    branches: [main, feature/p6-termux-staging, feature/m5-m6-local-api-gateway, feature/m5-m6-reliability]
+    branches: [main, deploy/mobile-termux, deploy/cloud-docker, feature/p6-termux-staging, feature/m5-m6-local-api-gateway, feature/m5-m6-reliability]
   push:
-    branches: [main, feature/m7-maintenance-lifecycle, codex/m861-admin-recovery]
+    branches: [main, deploy/mobile-termux, deploy/cloud-docker, feature/m7-maintenance-lifecycle, codex/m861-admin-recovery]
   workflow_dispatch:
     inputs:
       enforce_dashboard_slo:
@@ -24,6 +24,7 @@ concurrency:
 
 jobs:
   compose-loopback-contract:
+    if: github.base_ref == 'deploy/cloud-docker' || github.ref == 'refs/heads/deploy/cloud-docker'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -39,6 +40,7 @@ jobs:
           export CHEZHI_TEST_PASSWORD_FILE="$RUNNER_TEMP/chezhi-l2-fixture-password"
           bash migration/linux/test-compose-loopback.sh
   compose-service-images:
+    if: github.base_ref == 'deploy/cloud-docker' || github.ref == 'refs/heads/deploy/cloud-docker'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
