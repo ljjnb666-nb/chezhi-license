@@ -192,4 +192,71 @@ with tempfile.TemporaryDirectory() as tmp:
     assert (root / pairs[0]).exists() and (root / pairs[7]).exists()
     print("PASS PAIRED_RETIREMENT real signatures, locked policy recheck, atomic reversible move, post-rename and partial inbox interruption recovery, no backup erasure")
 
+    # Explicit one-pair payload purge, only inside the disposable fixture.
+    spec=importlib.util.spec_from_file_location("purge",Path(__file__).with_name("paired-purge.py"))
+    purge=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(purge)
+    ledger,permits=base/"purge-ledger",base/"permits"
+    for d in (ledger,permits):
+        d.mkdir(mode=0o700)
+    permit,sig=permits/"permit.json",permits/"permit.sig"
+    target=pairs[8]
+    receipt_raw=(quarantine/target/(target+".json")).read_bytes()
+    claims={"schema":purge.SCHEMA,"pair_id":target,"database":"fixture",
+            "manifest_sha256":metas[8]["manifest_sha256"],"receipt_sha256":hash_bytes(receipt_raw),
+            "ciphertext_sha256":metas[8]["ciphertext_sha256"],"verified_at":now.isoformat().replace("+00:00","Z"),
+            "expires_at":(now+dt.timedelta(hours=1)).isoformat().replace("+00:00","Z"),
+            "checks":purge.CHECKS,"confirmation":purge.CONFIRM}
+    def sign_permit(overrides=None,signer=key):
+        write(permit,json.dumps(claims|(overrides or {}),separators=(",",":")).encode())
+        openssl("pkeyutl","-sign","-rawin","-inkey",signer,"-in",permit,"-out",sig)
+        sig.chmod(0o600)
+    def erase(**overrides):
+        args=dict(root=root,receipts=receipts,quarantine=quarantine,ledger=ledger,public_key=pub,
+                  public_digest=hash_bytes(pub.read_bytes()),database="fixture",pair_id=target,
+                  manifest_digest=metas[8]["manifest_sha256"],permit_file=permit,signature_file=sig,
+                  confirm=purge.CONFIRM,now=now)
+        return purge.purge(**(args|overrides))
+    def deny(fn):
+        try:
+            fn()
+        except (purge.t.Hold,OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
+            return
+        raise AssertionError("unsafe purge accepted")
+    sign_permit()
+    deny(lambda:erase(confirm=""))
+    deny(lambda:erase(now=now+dt.timedelta(hours=2)))
+    deny(lambda:erase(pair_id=pairs[0],manifest_digest=metas[0]["manifest_sha256"]))
+    for change in ({"receipt_sha256":"0"*64},{"ciphertext_sha256":"0"*64},{"checks":purge.CHECKS[:-1]},
+                   {"expires_at":(now+dt.timedelta(days=2)).isoformat().replace("+00:00","Z")}):
+        sign_permit(change)
+        deny(erase)
+    sign_permit(signer=wrong)
+    deny(erase)
+    sign_permit()
+    assert (quarantine/target/target/"database.dump").exists() and not list(ledger.iterdir())
+    original_unlink=purge.unlink_payload
+    def interrupted_unlink(path):
+        original_unlink(path)
+        if path.name=="database.dump":
+            raise OSError("fixture interruption after first payload unlink")
+    purge.unlink_payload=interrupted_unlink
+    try:
+        deny(erase)
+    finally:
+        purge.unlink_payload=original_unlink
+    partial=ledger/target/"retired"/target
+    assert not (partial/"database.dump").exists() and (partial/"vault.archive").exists()
+    assert (partial/"manifest.json").exists()
+    result=erase()
+    assert result["payload_removed"] is True and erase()==result
+    assert result["logical_bytes"]==len(before[target+"/database.dump"])+len(before[target+"/vault.archive"])
+    assert {x.name for x in partial.iterdir()}=={"manifest.json"}
+    assert (ledger/target/"retired"/(target+".json")).read_bytes()==receipt_raw
+    assert (ledger/target/"permit.sig").exists() and (ledger/target/"result.json").exists()
+    assert (quarantine/pairs[15]/pairs[15]/"database.dump").exists()
+    assert (root/pairs[0]/"database.dump").exists() and (root/pairs[7]/"database.dump").exists()
+    print("PASS PAIRED_PURGE signed short-lived permit, active anchor, exact one-pair payload cleanup, interruption and audit evidence preservation (synthetic only)")
+
+
 print("PASS PAIRED_RETENTION real Ed25519 signatures, 7-day/4-week buckets, newest anchor, stale/missing receipt preservation, tamper/lock/partial/clock denial, unchanged backup files")
