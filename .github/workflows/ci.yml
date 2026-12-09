@@ -676,6 +676,7 @@ jobs:
           timeout 180s bash migration/termux/test-encrypted-backup.sh | tee bin/pg18-encrypted-backup.txt
           timeout 180s bash migration/termux/test-paired-transfer.sh | tee bin/pg18-paired-transfer.txt
           timeout 60s python3 migration/termux/test-paired-retention.py | tee bin/pg18-paired-retention.txt
+          timeout 120s python3 migration/termux/test-paired-receipt.py | tee bin/pg18-paired-receipt.txt
       - name: End-to-end received pair disaster restoration
         env:
           CHEZHI_TEST_DATABASE_URL: postgres://postgres:ci_ephemeral_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/chezhi?sslmode=disable
