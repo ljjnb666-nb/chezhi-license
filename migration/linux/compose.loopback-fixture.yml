@@ -1,5 +1,5 @@
 # Disposable L2 network-contract fixture only. Not a production deployment.
-# CI supplies a resolved PostgreSQL 18 image digest and a synthetic secret.
+# CI supplies a resolved PostgreSQL 18 image digest and synthetic secrets. The named volume is disposable.
 services:
   postgres:
     image: ${CHEZHI_TEST_PG_IMAGE:?resolved PostgreSQL 18 test image required}
@@ -42,14 +42,14 @@ services:
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        export PGPASSWORD="$(cat /run/secrets/fixture_runtime_password)"
+        export PGPASSWORD="$$(cat /run/secrets/fixture_runtime_password)"
         test ! -e /run/secrets/fixture_password
         test ! -e /run/secrets/fixture_migrator_password
         export PGCONNECT_TIMEOUT=3
         test "$$(psql -X -w -h 127.0.0.1 -p 55439 -U fixture_runtime -d fixture_db -Atc "select current_setting('server_version_num')::int / 10000")" = 18
         test "$$(psql -X -w -h 127.0.0.1 -p 55439 -U fixture_runtime -d fixture_db -Atc "show listen_addresses")" = 127.0.0.1
-        test "$(psql -X -w -h 127.0.0.1 -p 55439 -U fixture_runtime -d fixture_db -Atc "select value from fixture_app.probe where id=1")" = persisted
-        test "$(psql -X -w -h 127.0.0.1 -p 55439 -U fixture_runtime -d fixture_db -Atc "select has_schema_privilege(current_user,'fixture_app','CREATE') or has_table_privilege(current_user,'fixture_app.probe','DELETE') or pg_has_role(current_user,'fixture_migrator','MEMBER')")" = f
+        test "$$(psql -X -w -h 127.0.0.1 -p 55439 -U fixture_runtime -d fixture_db -Atc "select value from fixture_app.probe where id=1")" = persisted
+        test "$$(psql -X -w -h 127.0.0.1 -p 55439 -U fixture_runtime -d fixture_db -Atc "select has_schema_privilege(current_user,'fixture_app','CREATE') or has_table_privilege(current_user,'fixture_app.probe','DELETE') or pg_has_role(current_user,'fixture_migrator','MEMBER')")" = f
         if psql -X -w -h 127.0.0.1 -p 55439 -U fixture_runtime -d fixture_db -v ON_ERROR_STOP=1 -c 'DELETE FROM fixture_app.probe'; then exit 1; fi
         echo 'shared_namespace_pg18_loopback_and_runtime_role PASS'
 
