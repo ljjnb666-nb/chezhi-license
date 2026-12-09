@@ -9,9 +9,52 @@ case "$HOME" in /data/data/com.termux/files/home|/data/user/0/com.termux/files/h
 root="$HOME/.chezhi-license-staging"
 [ -d "$root" ] && [ ! -L "$root" ] && [ "$(stat -c %a "$root")" = 700 ] || die 'Invalid staging root.'
 [ "$(cat "$root/initialized")" = loopback-staging-v1 ] || die 'Not initialized.'
-for cmd in pg_dump pg_restore curl flock sha256sum mktemp df date; do
+for cmd in pg_dump pg_restore psql curl flock sha256sum mktemp df date; do
     command -v "$cmd" >/dev/null || die "Missing dependency: $cmd"
 done
+# Identify the actual schema before choosing the backup mechanism. Never
+# silently fall back to an authorization-only dump on V12.
+for variable in $(compgen -v PG); do unset "$variable"; done
+export PGPASSFILE="$root/pgpass" PGCONNECT_TIMEOUT=3 PGSSLMODE=disable
+schema="$(psql -X -w -h 127.0.0.1 -p 55439 -U chezhi_migrator -d chezhi -At -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN max(version)=11 AND count(*)=11 AND min(version)=1 AND to_regnamespace('chezhi_card_recovery') IS NULL THEN 'V11' WHEN max(version)=12 AND count(*)=12 AND min(version)=1 AND to_regnamespace('chezhi_card_recovery') IS NOT NULL THEN 'V12' ELSE 'HOLD' END FROM public.chezhi_schema")" || die 'Backup schema check failed.'
+marker="$root/card-recovery-enabled"
+if [ "$schema" = V12 ]; then
+    [ -f "$marker" ] && [ ! -L "$marker" ] &&
+        [ "$(stat -c '%a:%u:%s:%h' "$marker")" = "600:$(id -u):11:1" ] &&
+        [ "$(cat "$marker")" = production ] || die 'V12 backup requires registered production marker.'
+    vault="$root/card-recovery-keys"
+    [ -d "$vault" ] && [ ! -L "$vault" ] &&
+        [ "$(stat -c '%a:%u' "$vault")" = "700:$(id -u)" ] || die 'Invalid recovery key directory.'
+    private_key() {
+        [ -f "$1" ] && [ ! -L "$1" ] &&
+            [ "$(stat -c '%a:%u:%s:%h' "$1")" = "600:$(id -u):32:1" ] || die 'Invalid recovery key file.'
+    }
+    private_key "$vault/active"
+    retained="" count=0
+    for key in "$vault"/retained-*; do
+        [ -e "$key" ] || [ -L "$key" ] || continue
+        [[ "${key##*/}" =~ ^retained-[0-9a-f]{32}$ ]] || die 'Invalid retained key name.'
+        private_key "$key"
+        count=$((count+1))
+        [ "$count" -le 15 ] || die 'Too many retained keys.'
+        retained="${retained:+$retained:}$key"
+    done
+    bin="$root/chezhi-server"
+    [ -f "$bin" ] && [ ! -L "$bin" ] && [ -x "$bin" ] &&
+        [ -f "$root/binary-sha256" ] && [ ! -L "$root/binary-sha256" ] &&
+        [ "$(sha256sum "$bin" | cut -d ' ' -f1)" = "$(cat "$root/binary-sha256")" ] || die 'Unverified backup binary.'
+    pairs="$root/managed-pairs"
+    mkdir -p -m 700 "$pairs"
+    [ ! -L "$pairs" ] && [ "$(stat -c '%a:%u' "$pairs")" = "700:$(id -u)" ] || die 'Invalid pair root.'
+    curl --noproxy '*' --fail --silent --show-error --max-time 5 \
+        --cacert "$root/tls-cert" https://127.0.0.1:18443/readyz >/dev/null
+    exec env -i PATH="$PATH" HOME="$HOME" PREFIX="${PREFIX:-}" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" TMPDIR="${TMPDIR:-}" \
+        CHEZHI_MODE=server CHEZHI_CARD_RECOVERY=production \
+        CHEZHI_DATABASE_URL_FILE="$root/migration-url" CHEZHI_CARD_RECOVERY_ACTIVE_FILE="$vault/active" \
+        CHEZHI_CARD_RECOVERY_RETAINED_FILES="$retained" "$bin" db-card-recovery-pair-daily chezhi "$pairs" \
+        "$(command -v pg_dump)" "$(command -v pg_restore)" "$root/pgpass"
+fi
+[ "$schema" = V11 ] && [ ! -e "$marker" ] && [ ! -L "$marker" ] || die 'Backup schema/marker mismatch; preserve all backups.'
 # Ordinary authorization backups must never carry recoverable card ciphertext.
 # The TOC is checked independently of dump options; a failed listing is fatal.
 ordinary_archive() {

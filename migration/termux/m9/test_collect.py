@@ -44,6 +44,31 @@ class CollectorTests(unittest.TestCase):
             target.write_text(json.dumps(record))
             self.assertEqual(collect.external(folder), {})
 
+    def test_paired_backup_mode_and_redaction(self):
+        with tempfile.TemporaryDirectory() as path:
+            folder=Path(path)
+            root=folder/".chezhi-license-staging"
+            root.mkdir()
+            self.assertEqual(collect.paired_backup_info(folder,folder),("ordinary",{}))
+            marker=root/"card-recovery-enabled"
+            marker.write_text("invalid")
+            marker.chmod(0o600)
+            self.assertEqual(collect.paired_backup_info(folder,folder),("hold",{}))
+            marker.write_text("production\n")
+            self.assertEqual(collect.paired_backup_info(folder,folder),("paired",{}))
+            sample=folder/"paired-status.json"
+            sample.write_text(json.dumps({"schema":"chezhi.pair.ops.v1","sampled_at":"2026-12-09T12:00:00Z",
+                 "state":"verified","count":1,"secret":"PRIVATE_CANARY","receipt_state":"unconfigured"}))
+            sample.chmod(0o600)
+            mode,observed=collect.paired_backup_info(folder,folder)
+            self.assertEqual(mode,"paired")
+            self.assertEqual(observed["count"],1)
+            self.assertEqual(observed["sampled_at"],"2026-12-09T12:00:00Z")
+            self.assertNotIn("secret",observed)
+            marker.unlink()
+            (root/"managed-pairs").mkdir()
+            self.assertEqual(collect.paired_backup_info(folder,folder),("hold",{}))
+
     def test_backup_digest_is_not_restore_evidence(self):
         with tempfile.TemporaryDirectory() as path:
             folder = Path(path)

@@ -17,6 +17,9 @@ async function run() {
         local: { source: { status: "pass", http: 200 }, database: { status: "fail" } },
         events: [{ at: sample, service: "license", kind: "dns" },
                  { at: sample, service: "admin", kind: "network" }],
+        backup_mode: "paired", paired_backup: {schema:"chezhi.pair.ops.v1",sampled_at:sample,state:"verified",
+            count:3,logical_bytes:2048,free_bytes:2147483648,capacity_bytes:8589934592,latest_at:sample,
+            receipt_state:"verified",attested:1,stale:1,missing:1,retirement_review:0,secret:"M14_SECRET_CANARY"},
         unused: "M9_RAW_LOG_CANARY" };
     const snapshotPath = path.join(snapshotDir, "snapshot.json");
     await fs.writeFile(snapshotPath, JSON.stringify(snapshot), { mode: 0o600 });
@@ -54,6 +57,18 @@ async function run() {
             assert.equal(await page.locator("progress[aria-label=\"内存使用率\"]").getAttribute("value"),"75");
         }
         assert.match(await page.locator("#ops-external").innerText(), /认证后的管理后台/);
+        await page.locator('.ops-tabs a[href="#ops-backup"]').click();
+        await page.locator("#ops-backup").waitFor({state:"visible"});
+        if(process.platform!=="win32"){
+            assert.match(await page.locator("#ops-backup").innerText(),/完整性通过/);
+            assert.match(await page.locator("#ops-backup").innerText(),/有效 1 \/ 3 份/);
+            assert.match(await page.locator("#ops-backup").innerText(),/当前异地状态仍未知/);
+        }
+        assert.doesNotMatch(await page.content(),/M14_SECRET_CANARY/);
+        for(const width of [320,390,768,1440]){
+            await page.setViewportSize({width,height:900});
+            assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+        }
         assert.doesNotMatch(await page.content(), /M9_RAW_LOG_CANARY/);
         const manifest = await page.request.get(url + "/server.webmanifest");
         assert.equal(manifest.status(), 200);
