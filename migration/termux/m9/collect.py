@@ -241,6 +241,52 @@ def public_cert(host):
     return None
 
 
+def paired_backup_info(home, work):
+    root = home / ".chezhi-license-staging"
+    marker = root / "card-recovery-enabled"
+    pairs = root / "managed-pairs"
+    if not os.path.lexists(marker) and not os.path.lexists(pairs):
+        return "ordinary", {}
+    try:
+        info = marker.lstat()
+        if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or
+                info.st_uid != os.geteuid() or info.st_nlink != 1 or
+                bounded(marker, 11, private=True) != b"production\n"):
+            return "hold", {}
+    except OSError:
+        return "hold", {}
+    path = work / "paired-status.json"
+    try:
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or
+                info.st_uid != os.geteuid() or info.st_nlink != 1 or info.st_size > 8192):
+            return "paired", {}
+    except OSError:
+        return "paired", {}
+    data = read_json(path)
+    if data.get("schema") != "chezhi.pair.ops.v1":
+        return "paired", {}
+    # Producer timestamp is independent of M9 sampling. Never refresh it.
+    def safe_stamp(value):
+        try:
+            parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if isinstance(value, str) and value.endswith("Z") and parsed.utcoffset() == dt.timedelta(0):
+                return value
+        except (AttributeError, TypeError, ValueError):
+            pass
+        return None
+    sample = {"schema": "chezhi.pair.ops.v1", "sampled_at": safe_stamp(data.get("sampled_at")),
+              "state": data.get("state") if data.get("state") in ("verified", "empty", "hold") else "hold"}
+    if sample["state"] == "hold":
+        return "paired", sample
+    sample.update(latest_at=safe_stamp(data.get("latest_at")),
+                  receipt_state=data.get("receipt_state") if data.get("receipt_state") in ("verified", "unconfigured") else None)
+    for key, limit in (("count",35),("logical_bytes",35*(550<<20)),("free_bytes",1<<50),
+                       ("capacity_bytes",1<<50),("attested",35),("stale",35),("missing",35),("retirement_review",35)):
+        sample[key] = integer(data.get(key),0,limit)
+    return "paired", sample
+
+
 def backup_info(home, work, cached):
     parent = home / ".chezhi-license-staging/managed-daily"
     out = {}
@@ -315,9 +361,11 @@ def external(work):
 def collect(home, work, cache):
     stamp = utc()
     snapshot = read_r2(home)
+    backup_mode, paired = paired_backup_info(home, work)
     data = {"schema": "chezhi.ops.v1", "sampled_at": stamp, **hardware(home),
             "local": {}, "processes": {}, "connectors": {}, "external": external(work),
-            "backup": backup_info(home, work, cache["backup"])}
+            "backup_mode": backup_mode, "paired_backup": paired,
+            "backup": backup_info(home, work, cache["backup"]) if backup_mode == "ordinary" else {}}
     for key in ("source", "license_gateway", "admin_gateway", "database"):
         layer = mapping(mapping(snapshot, "local"), key)
         if layer.get("status") in ("pass","fail"):

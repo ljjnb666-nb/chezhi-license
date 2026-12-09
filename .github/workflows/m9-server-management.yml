@@ -57,6 +57,7 @@ jobs:
           install -m 0700 "$RUNNER_TEMP/chezhi-android" "$candidate/chezhi-server-android-arm64"
           install -m 0700 "$RUNNER_TEMP/admin-android" "$candidate/chezhi-admin-gateway-android-arm64"
           install -m 0700 migration/termux/m9/{collect,opsctl}.py "$candidate/"
+          install -m 0700 migration/termux/paired-{status,retention,transfer}.py "$candidate/"
           install -m 0600 migration/termux/m9/README.md "$candidate/README.md"
           git rev-parse HEAD > "$candidate/source-commit.txt"
           (cd "$candidate" && sha256sum -- * > SHA256SUMS && sha256sum -c SHA256SUMS)
@@ -75,6 +76,7 @@ jobs:
       - name: Projection privacy and external monitoring state
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/termux/m9 -v
+          timeout 60s python3 migration/termux/test-paired-status.py
           node --check migration/termux/m87-r2/external-worker.mjs
           node --test migration/termux/m87-r2/test_external.mjs
   browser:

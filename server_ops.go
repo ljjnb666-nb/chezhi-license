@@ -47,7 +47,23 @@ type opsBackup struct {
 	Restore          string
 	RestoreAt        time.Time `json:"restore_at"`
 }
+type opsPairedBackup struct {
+	Schema string
+	SampledAt time.Time `json:"sampled_at"`
+	State string
+	Count *int
+	LogicalBytes *int64 `json:"logical_bytes"`
+	FreeBytes *int64 `json:"free_bytes"`
+	CapacityBytes *int64 `json:"capacity_bytes"`
+	LatestAt time.Time `json:"latest_at"`
+	ReceiptState string `json:"receipt_state"`
+	Attested, Stale, Missing *int
+	RetirementReview *int `json:"retirement_review"`
+}
+
 type opsSnapshot struct {
+	BackupMode string `json:"backup_mode"`
+	PairedBackup opsPairedBackup `json:"paired_backup"`
 	Schema                                                                                                          string
 	SampledAt                                                                                                       time.Time `json:"sampled_at"`
 	Model, System, CPU, Version                                                                                     string
@@ -68,6 +84,7 @@ type opsResource struct { Name, Value string; Percent int; Known bool }
 type opsSummary struct { Name, Value, Detail, Tone, Target string }
 type opsView struct {
 	Freshness, Age string
+	BackupMode string
 	Summary []opsSummary
 	Resources []opsResource
 	Fresh                                                     bool
@@ -329,6 +346,12 @@ func opsPresentation(s opsSnapshot, now time.Time, hours, kind string) *opsView 
 			status = s.Connectors[service.key].State
 			detail = "连接器就绪"
 		}
+		if service.key == "backup" && (s.BackupMode=="paired" || s.BackupMode=="hold") {
+			rows:=pairedBackupRows(s.BackupMode,s.PairedBackup,now)
+			row:=rows[0]
+			v.Services=append(v.Services,opsRow{service.name,row.Value,"配对归档观察；不代表恢复成功",row.Tone})
+			continue
+		}
 		if service.key == "backup" {
 			status = s.Backup.Checksum
 			detail="归档摘要；不代表恢复成功"
@@ -370,6 +393,11 @@ func opsPresentation(s opsSnapshot, now time.Time, hours, kind string) *opsView 
 		summarizeOps("公网探测","ops-external",v.External),
 		summarizeOps("证书有效期","ops-network",v.Certificates),
 		summarizeOps("备份与恢复","ops-backup",[]opsRow{v.Backup[1],v.Backup[2],v.Backup[3],v.Backup[5]}),
+	}
+	if s.BackupMode=="paired" || s.BackupMode=="hold" {
+		v.BackupMode="paired"
+		v.Backup=pairedBackupRows(s.BackupMode,s.PairedBackup,now)
+		v.Summary[3]=summarizeOps("备份与恢复","ops-backup",v.Backup)
 	}
 	v.History = opsDate(s.HistorySince)
 	h, _ := strconv.Atoi(hours)

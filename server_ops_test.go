@@ -143,3 +143,28 @@ func TestOpsOperationalSummary(t *testing.T){
 	}
 	if s:=summarizeOps("x","y",[]opsRow{{Tone:"good"},{Tone:"neutral"}});s.Tone!="neutral"{t.Fatal("partial evidence advertised as healthy")}
 }
+
+func TestOpsPairedBackupNoLegacyFallback(t *testing.T){
+	now:=time.Date(2026,12,9,12,0,0,0,time.UTC)
+	n:=func(v int)*int{return &v};b:=func(v int64)*int64{return &v}
+	s:=opsSnapshot{SampledAt:now,BackupMode:"paired",Backup:opsBackup{At:now,Checksum:"pass",Decode:"pass",Restore:"pass"},
+		PairedBackup:opsPairedBackup{Schema:"chezhi.pair.ops.v1",SampledAt:now,State:"verified",Count:n(3),
+			LogicalBytes:b(1000),FreeBytes:b(1<<30),CapacityBytes:b(8<<30),LatestAt:now.Add(-time.Hour),
+			ReceiptState:"verified",Attested:n(1),Stale:n(1),Missing:n(1),RetirementReview:n(0)}}
+	v:=opsPresentation(s,now,"24","")
+	if v.BackupMode!="paired"||len(v.Backup)!=10||v.Backup[0].Value!="完整性通过"||v.Backup[6].Value!="有效 1 / 3 份"||v.Backup[7].Value!="未知"||v.Summary[3].Tone=="good"{t.Fatal("invalid paired projection",v.Backup)}
+	for _,mutate:=range []func(*opsPairedBackup){
+		func(p *opsPairedBackup){p.SampledAt=now.Add(-21*time.Minute)},
+		func(p *opsPairedBackup){p.Count=nil},
+		func(p *opsPairedBackup){p.Attested=n(4)},
+		func(p *opsPairedBackup){p.FreeBytes=b(9<<30)},
+		func(p *opsPairedBackup){p.State="hold"},
+		func(p *opsPairedBackup){p.ReceiptState="unconfigured"},
+	}{
+		x:=s;mutate(&x.PairedBackup);v=opsPresentation(x,now,"24","")
+		if v.Backup[0].Value!="待确认"||v.Summary[3].Tone=="good"{t.Fatal("invalid paired sample promoted")}
+		for _,row:=range v.Backup{if row.Value=="正常"{t.Fatal("legacy restore leaked")}}
+	}
+	s.BackupMode="hold";v=opsPresentation(s,now,"24","")
+	if v.Backup[0].Value!="待确认"||v.Summary[3].Tone!="warn"{t.Fatal("marker hold lost")}
+}
