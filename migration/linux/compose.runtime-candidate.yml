@@ -1,0 +1,108 @@
+# Engineering runtime candidate only; NOT a complete installer.
+# Requires explicitly provisioned external PG18 volume and protected inputs.
+# No host ports, no public ingress, no automatic initialization.
+name: chezhi-cloud
+services:
+  postgres:
+    profiles: [runtime]
+    image: ${CHEZHI_PG_IMAGE:?approved immutable PG18 image required}
+    pull_policy: never
+    environment:
+      PGDATA: /var/lib/postgresql/18/docker
+      PGPORT: '55439'
+    entrypoint: ["/bin/sh", "-ec", "test -f \"$$PGDATA/PG_VERSION\" && test \"$$(cat \"$$PGDATA/PG_VERSION\")\" = 18 || { echo 'existing PG18 data required' >&2; exit 1; }; exec docker-entrypoint.sh postgres \"$$@\"", "--"]
+    command: ["-c", "listen_addresses=127.0.0.1", "-c", "port=55439", "-c", "shared_buffers=64MB", "-c", "max_connections=20"]
+    volumes:
+      - data:/var/lib/postgresql
+    networks: [private]
+    mem_limit: 384m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "55439", "-d", "chezhi"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    stop_grace_period: 30s
+    restart: "no"
+    logging: &bounded_logs
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  origin:
+    profiles: [runtime]
+    image: ${CHEZHI_ORIGIN_IMAGE:?approved immutable origin image required}
+    pull_policy: never
+    network_mode: "service:postgres"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+    pids_limit: 64
+    environment:
+      CHEZHI_MODE: server
+      CHEZHI_LISTEN: 127.0.0.1:18443
+      CHEZHI_PUBLIC_ORIGIN: https://127.0.0.1:18443
+      CHEZHI_DIAGNOSTICS: 127.0.0.1:18444
+      CHEZHI_DATABASE_URL_FILE: /runtime/runtime-url
+      CHEZHI_CSRF_KEY_FILE: /runtime/csrf-key
+      CHEZHI_TLS_CERT: /runtime/tls-cert
+      CHEZHI_TLS_KEY: /runtime/tls-key
+      CHEZHI_SIGNING_KEY_FILE: /runtime/signing-key
+      CHEZHI_CARD_RECOVERY: production
+      CHEZHI_CARD_RECOVERY_ACTIVE_FILE: /runtime/recovery/active
+    volumes:
+      - type: bind
+        source: ${CHEZHI_ORIGIN_INPUTS:?protected origin directory required}
+        target: /runtime
+        read_only: true
+        bind:
+          create_host_path: false
+    stop_grace_period: 25s
+    restart: "no"
+    logging: *bounded_logs
+
+  license-gateway:
+    profiles: [runtime]
+    image: ${CHEZHI_LICENSE_GATEWAY_IMAGE:?approved immutable gateway image required}
+    pull_policy: never
+    network_mode: "service:postgres"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      origin:
+        condition: service_healthy
+    user: "65533:65533"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 96m
+    pids_limit: 64
+    environment:
+      CHEZHI_GATEWAY_HOST: ${CHEZHI_LICENSE_HOST:?explicit authorized license hostname required}
+      CHEZHI_GATEWAY_ORIGIN_CA: /gateway/origin-ca
+      CHEZHI_GATEWAY_TLS_CERT: /gateway/tls-cert
+      CHEZHI_GATEWAY_TLS_KEY: /gateway/tls-key
+    volumes:
+      - type: bind
+        source: ${CHEZHI_GATEWAY_INPUTS:?protected gateway directory required}
+        target: /gateway
+        read_only: true
+        bind:
+          create_host_path: false
+    stop_grace_period: 25s
+    restart: "no"
+    logging: *bounded_logs
+
+networks:
+  private:
+    internal: true
+volumes:
+  data:
+    external: true
+    name: ${CHEZHI_PG_VOLUME:?existing authorized PG18 volume required}
