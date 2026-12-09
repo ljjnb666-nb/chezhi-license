@@ -7,9 +7,18 @@ test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 [[ "${GITHUB_RUN_ATTEMPT:-}" =~ ^[0-9]+$ ]]
 prefix="chezhi-l2-real-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 root="$(mktemp -d "$RUNNER_TEMP/chezhi-l2-real.XXXXXXXX")"
+compose=(docker compose -p "$prefix" -f migration/linux/compose.runtime-candidate.yml --profile runtime)
+export CHEZHI_PG_VOLUME="$prefix-data"
+export CHEZHI_ORIGIN_INPUTS="$root/runtime"
+export CHEZHI_GATEWAY_INPUTS="$root/gateway"
+export CHEZHI_LICENSE_HOST=license.fixture.invalid
+export CHEZHI_ORIGIN_IMAGE=chezhi-l2-origin:ci
+export CHEZHI_LICENSE_GATEWAY_IMAGE=chezhi-l2-license-gateway:ci
 cleanup() {
+    if test -n "${CHEZHI_PG_IMAGE:-}"; then "${compose[@]}" down --remove-orphans >/dev/null 2>&1 || true; fi
     docker rm -fv "$prefix-gateway" "$prefix-origin" "$prefix-pg" >/dev/null 2>&1 || true
     docker network rm "$prefix-net" >/dev/null 2>&1 || true
+    docker volume rm "$prefix-data" "$prefix-empty" >/dev/null 2>&1 || true
     sudo rm -rf -- "$root"
 }
 trap cleanup EXIT
@@ -40,8 +49,11 @@ sudo chown -R 65533:65533 "$root/gateway"
 docker pull postgres:18.7-alpine
 image="$(docker image inspect postgres:18.7-alpine --format '{{index .RepoDigests 0}}')"
 [[ "$image" =~ ^(docker\.io/library/)?postgres@sha256:[0-9a-f]{64}$ ]]
+export CHEZHI_PG_IMAGE="$image"
+docker volume create "$prefix-data" >/dev/null
 docker network create --internal "$prefix-net" >/dev/null
 docker run -d --name "$prefix-pg" --network "$prefix-net" --memory 384m --pids-limit 128 \
+    --mount "type=volume,src=$prefix-data,dst=/var/lib/postgresql" \
     --env POSTGRES_USER=chezhi_migrator --env POSTGRES_DB=chezhi \
     --env POSTGRES_PASSWORD_FILE=/run/pg-password --env PGPORT=55439 \
     --mount "type=bind,src=$root/pg-password,dst=/run/pg-password,readonly" \
@@ -139,3 +151,40 @@ status="$(probe -o /dev/null -w '%{http_code}' -H 'Content-Type: application/jso
     -d '{}' https://127.0.0.1:18445/api/v2/licenses/challenge)"
 case "$status" in 400|403) ;; *) exit 1;; esac
 echo 'fresh_v12_container_origin_and_v2_gateway PASS'
+
+# Stop every writer before changing the namespace anchor. Keep the same
+# external volume and exact fixture signing/recovery inputs.
+docker stop "$prefix-gateway" "$prefix-origin" "$prefix-pg" >/dev/null
+docker rm "$prefix-gateway" "$prefix-origin" "$prefix-pg" >/dev/null
+"${compose[@]}" config --quiet
+"${compose[@]}" up -d --wait --wait-timeout 90
+anchor="$("${compose[@]}" ps -q postgres)"
+origin_id="$("${compose[@]}" ps -q origin)"
+gateway_id="$("${compose[@]}" ps -q license-gateway)"
+test -n "$anchor" && test -n "$origin_id" && test -n "$gateway_id"
+for id in "$anchor" "$origin_id" "$gateway_id"; do
+    test "$(docker inspect "$id" --format '{{len .HostConfig.PortBindings}}')" = 0
+    test "$(docker inspect "$id" --format '{{.HostConfig.RestartPolicy.Name}}')" = no
+done
+common=(--network "container:$anchor" --read-only --cap-drop ALL --security-opt no-new-privileges --memory 192m --pids-limit 64)
+docker exec "$origin_id" /chezhi-server health-probe
+docker run --rm "${common[@]}" "${runtime_flags[@]}" chezhi-l2-origin:ci db-check --runtime
+for i in $(seq 1 15); do
+    if status="$(probe -o /dev/null -w '%{http_code}' https://127.0.0.1:18445/)"; then break; fi
+    sleep 1
+done
+test "$status" = 404
+status="$(probe -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+    -d '{}' https://127.0.0.1:18445/api/v2/licenses/challenge)"
+case "$status" in 400|403) ;; *) exit 1;; esac
+"${compose[@]}" down
+docker volume inspect "$prefix-data" >/dev/null
+# A missing PG_VERSION must fail rather than silently initialize a new cluster.
+docker volume create "$prefix-empty" >/dev/null
+export CHEZHI_PG_VOLUME="$prefix-empty"
+if "${compose[@]}" run --rm --no-deps postgres; then
+    echo 'unexpected startup on empty volume' >&2
+    exit 1
+fi
+export CHEZHI_PG_VOLUME="$prefix-data"
+echo 'compose_existing_pg18_runtime_and_empty_volume_rejection PASS'
