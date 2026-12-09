@@ -135,4 +135,61 @@ with tempfile.TemporaryDirectory() as tmp:
     assert next(x for x in run()["pairs"] if x["age_days"] == 35)["action"] == "KEEP_POLICY"
     after = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
     assert before == after
+
+    # Real signatures; synthetic backup data. Reversible retirement and
+    # interruption after the pair rename and after one inbox metadata unlink.
+    spec = importlib.util.spec_from_file_location("retire", Path(__file__).with_name("paired-retire.py"))
+    retire = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(retire)
+    quarantine = base / "retired"
+    quarantine.mkdir(mode=0o700)
+    for age in (0, 7, 8, 14, 15):
+        attest(age)
+    def move(age, **overrides):
+        options = dict(root=root, receipts=receipts, quarantine=quarantine, public_key=pub,
+                       public_digest=hash_bytes(pub.read_bytes()), database="fixture", pair_id=pairs[age],
+                       expected_manifest=metas[age]["manifest_sha256"], confirm=retire.CONFIRM, now=now)
+        return retire.retire(**(options | overrides))
+    # Imported modules have distinct Hold classes; check the new module directly.
+    def refuse(fn):
+        try:
+            fn()
+        except (retire.t.Hold, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+            return
+        raise AssertionError("unsafe retirement accepted")
+    refuse(lambda: move(0))
+    refuse(lambda: move(7))
+    refuse(lambda: move(36))
+    refuse(lambda: move(8, confirm=""))
+    refuse(lambda: move(8, expected_manifest="0"*64))
+    # Inject a failure precisely after atomic move. All backup bytes and
+    # receipt copies must survive; the next invocation completes metadata.
+    original_publish = retire.t.publish_dir
+    def interrupted(src, dst):
+        original_publish(src, dst)
+        if src == root / pairs[8]:
+            raise OSError("synthetic post-rename interruption")
+    retire.t.publish_dir = interrupted
+    try:
+        refuse(lambda: move(8))
+    finally:
+        retire.t.publish_dir = original_publish
+    entry = quarantine / pairs[8]
+    assert not (root / pairs[8]).exists() and (entry / pairs[8]).is_dir()
+    assert (receipts / (pairs[8]+".json")).exists()
+    # Another retirement must not skip the unresolved metadata handoff.
+    refuse(lambda: move(15))
+    (receipts / (pairs[8]+".json")).unlink()
+    result = move(8)
+    assert result["status"] == "retired_preserved" and result["backup_erased"] is False
+    assert result["purge_authorized"] is False and move(8) == result
+    for name in ("manifest.json","database.dump","vault.archive"):
+        assert (entry / pairs[8] / name).read_bytes() == before[pairs[8]+"/"+name]
+    assert not (receipts / (pairs[8]+".sig")).exists()
+    assert (entry / (pairs[8]+".json")).exists() and (entry / (pairs[8]+".sig")).exists()
+    assert next(x for x in run()["pairs"] if x["age_days"] == 15)["action"] == "REVIEW_RETIREMENT"
+    assert move(15)["backup_erased"] is False
+    assert (root / pairs[0]).exists() and (root / pairs[7]).exists()
+    print("PASS PAIRED_RETIREMENT real signatures, locked policy recheck, atomic reversible move, post-rename and partial inbox interruption recovery, no backup erasure")
+
 print("PASS PAIRED_RETENTION real Ed25519 signatures, 7-day/4-week buckets, newest anchor, stale/missing receipt preservation, tamper/lock/partial/clock denial, unchanged backup files")

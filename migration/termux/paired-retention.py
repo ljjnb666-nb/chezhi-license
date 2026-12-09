@@ -147,62 +147,68 @@ def plan(root, verifier, database, now):
     require(isinstance(database, str) and re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,62}", database))
     require(now.tzinfo is not None and now.utcoffset() == dt.timedelta(0))
     with backup_lock(root):
-        pairs = []
-        days = set()
-        for entry in sorted(root.iterdir(), reverse=True):
-            if entry.name == ".daily.lock":
-                continue
-            pair = inspect_pair(root, entry.name, now, database)
-            require(pair["start"].date() not in days)
-            days.add(pair["start"].date())
-            pairs.append(pair)
-            require(len(pairs) <= 35)
-        # No orphan/partial or unrelated receipts silently accepted.
-        known = {p["id"] for p in pairs}
-        require(len(list(verifier.root.iterdir())) <= 70)
-        for entry in verifier.root.iterdir():
-            require(entry.suffix in (".json", ".sig") and entry.stem in known)
-        for pair in pairs:
-            pair["receipt"] = verifier.verify(pair, database, now)
+        return plan_locked(root, verifier, database, now)
 
-        protected = {p["id"] for p in pairs[:2]}
-        weeks = set()
-        for pair in pairs:
-            age = (now.date() - pair["start"].date()).days
-            if age < 7:
+def plan_locked(root, verifier, database, now):
+    # Caller must hold backup_lock(root) for the whole plan and any action.
+    require(isinstance(database, str) and re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,62}", database))
+    require(now.tzinfo is not None and now.utcoffset() == dt.timedelta(0))
+    pairs = []
+    days = set()
+    for entry in sorted(root.iterdir(), reverse=True):
+        if entry.name == ".daily.lock":
+            continue
+        pair = inspect_pair(root, entry.name, now, database)
+        require(pair["start"].date() not in days)
+        days.add(pair["start"].date())
+        pairs.append(pair)
+        require(len(pairs) <= 35)
+    # No orphan/partial or unrelated receipts silently accepted.
+    known = {p["id"] for p in pairs}
+    require(len(list(verifier.root.iterdir())) <= 70)
+    for entry in verifier.root.iterdir():
+        require(entry.suffix in (".json", ".sig") and entry.stem in known)
+    for pair in pairs:
+        pair["receipt"] = verifier.verify(pair, database, now)
+
+    protected = {p["id"] for p in pairs[:2]}
+    weeks = set()
+    for pair in pairs:
+        age = (now.date() - pair["start"].date()).days
+        if age < 7:
+            protected.add(pair["id"])
+        elif age < 35:
+            bucket = (age - 7) // 7
+            if bucket not in weeks:
+                weeks.add(bucket)
                 protected.add(pair["id"])
-            elif age < 35:
-                bucket = (age - 7) // 7
-                if bucket not in weeks:
-                    weeks.add(bucket)
-                    protected.add(pair["id"])
-        # Preserve newest independently attested local restore point, even
-        # when outside every calendar bucket. Missing receipts never prune.
-        anchor = next((p["id"] for p in pairs if p["receipt"] == "attested"), None)
-        if anchor:
-            protected.add(anchor)
+    # Preserve newest independently attested local restore point, even
+    # when outside every calendar bucket. Missing receipts never prune.
+    anchor = next((p["id"] for p in pairs if p["receipt"] == "attested"), None)
+    if anchor:
+        protected.add(anchor)
 
-        rows = []
-        for pair in pairs:
-            age = (now.date() - pair["start"].date()).days
-            if pair["id"] in protected:
-                action = "KEEP_POLICY"
-            elif pair["receipt"] != "attested":
-                action = "KEEP_UNVERIFIED"
-            else:
-                action = "REVIEW_RETIREMENT"
-            rows.append({"id": pair["id"], "age_days": age, "receipt": pair["receipt"], "action": action})
-        return {
-            "schema": "chezhi.pair.retention-plan.v1",
-            "mode": "read_only",
-            "deletion_authorized": False,
-            "daily_days": 7,
-            "weekly_buckets": 4,
-            "receipt_max_age_days": FRESH_DAYS,
-            "count": len(rows),
-            "review_count": sum(r["action"] == "REVIEW_RETIREMENT" for r in rows),
-            "pairs": rows,
-        }
+    rows = []
+    for pair in pairs:
+        age = (now.date() - pair["start"].date()).days
+        if pair["id"] in protected:
+            action = "KEEP_POLICY"
+        elif pair["receipt"] != "attested":
+            action = "KEEP_UNVERIFIED"
+        else:
+            action = "REVIEW_RETIREMENT"
+        rows.append({"id": pair["id"], "age_days": age, "receipt": pair["receipt"], "action": action})
+    return {
+        "schema": "chezhi.pair.retention-plan.v1",
+        "mode": "read_only",
+        "deletion_authorized": False,
+        "daily_days": 7,
+        "weekly_buckets": 4,
+        "receipt_max_age_days": FRESH_DAYS,
+        "count": len(rows),
+        "review_count": sum(r["action"] == "REVIEW_RETIREMENT" for r in rows),
+        "pairs": rows,
+    }
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
