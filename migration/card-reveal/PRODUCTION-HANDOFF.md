@@ -79,3 +79,7 @@ Unknown live state or identities, missing verified backups/keys, wrong schema,
 permission mismatch, unsupported installed launch configuration, failed paired
 restore, missing ciphertext, no maintenance approval, or any unauthorized
 external exposure. Do not auto-retry, drop V12, or launch V11 on V12.
+
+## M14 candidate integration
+
+For current PR #34 candidate and exact M14 gates, see M14-DEVICE-HANDOFF.md. Freeze the eventual approved HEAD and merged main CI, not the older PR #31 reference alone. M14 engineering acceptance does not replace stopped V11-to-V12 maintenance approval, actual independent recovery and device acceptance. Do not activate the sampler, install candidate scripts or change live services until approved.

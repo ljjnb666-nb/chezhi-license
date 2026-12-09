@@ -66,6 +66,36 @@ jobs:
           name: m9-android-arm64-unsigned-maintenance
           path: ${{ runner.temp }}/m9-phone
           if-no-files-found: error
+      - name: Package unified M14 phone and receiver candidate
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/m14-handoff"
+          mkdir -p "$candidate/phone" "$candidate/receiver/migration/termux" "$candidate/receiver/migration/card-reveal" "$candidate/docs"
+          install -m 0700 "$RUNNER_TEMP/chezhi-android" "$candidate/phone/chezhi-server-android-arm64"
+          install -m 0700 "$RUNNER_TEMP/admin-android" "$candidate/phone/chezhi-admin-gateway-android-arm64"
+          install -m 0700 "$RUNNER_TEMP/v2-android" "$candidate/phone/chezhi-v2-gateway-android-arm64"
+          install -m 0700 migration/termux/{staging,supervisor,managed-backup}.sh "$candidate/phone/"
+          install -m 0700 migration/termux/m9/{collect,opsctl}.py "$candidate/phone/"
+          install -m 0700 migration/termux/paired-{transfer,retention,status,status-watch,retire,purge}.py "$candidate/phone/"
+          install -m 0700 migration/termux/paired-{transfer,sync,restore,retention,receipt}.py "$candidate/receiver/migration/termux/"
+          install -m 0600 migration/postgres_runtime_grants.sql "$candidate/receiver/migration/"
+          install -m 0600 migration/card-reveal/runtime-grants-candidate.sql "$candidate/receiver/migration/card-reveal/"
+          install -m 0600 migration/card-reveal/{M14-DEVICE-HANDOFF,M14-PAIRED-BACKUP,PRODUCTION-HANDOFF}.md "$candidate/docs/"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$candidate/receiver/chezhi-server-linux-amd64" .
+          git rev-parse HEAD > "$candidate/source-commit.txt"
+          printf '%s\n' 'UNSIGNED CANDIDATE; no production installation, migration, purge or phone acceptance authorized' > "$candidate/NOTICE"
+          for binary in "$candidate/phone/"*android-arm64 "$candidate/receiver/chezhi-server-linux-amd64"; do
+            go version -m "$binary" | grep -F "vcs.revision=$(git rev-parse HEAD)"
+          done
+          (cd "$candidate" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
+          test ! -e "$candidate/phone/paired-receipt.py"
+          test ! -e "$candidate/phone/paired-restore.py"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m14-android-and-linux-unsigned-handoff
+          path: ${{ runner.temp }}/m14-handoff
+          if-no-files-found: error
+          retention-days: 14
   collector-and-external:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -77,6 +107,7 @@ jobs:
         run: |
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/termux/m9 -v
           timeout 60s python3 migration/termux/test-paired-status.py
+          timeout 60s python3 migration/termux/test-paired-status-watch.py
           node --check migration/termux/m87-r2/external-worker.mjs
           node --test migration/termux/m87-r2/test_external.mjs
   browser:
