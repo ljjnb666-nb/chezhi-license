@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"chezhi.local/licenseprototype/internal/cardvault"
 	"chezhi.local/licenseprototype/internal/license"
@@ -85,6 +86,7 @@ func exerciseCardRecoveryDisasterRestore(t *testing.T, online bool) {
 		return out
 	}
 	var archive,dump []byte
+	var finishLifecycle func()
 	sourceCount:=2
 	dumpArgs:=[]string{"pg_dump","-U","postgres","-d",src,"-Fc","--no-owner","--no-acl","--exclude-table-data=chezhi_card_recovery.sealed"}
 	if online {
@@ -110,7 +112,7 @@ func exerciseCardRecoveryDisasterRestore(t *testing.T, online bool) {
 		// Exact source pair, real age export/receive, then restore from the
 		// received bytes rather than the originals. The fixture identity
 		// never leaves its protected temporary directory.
-		dump,archive=exerciseDisasterTransfer(t,ctx,dir,src,dump,archive)
+		dump,archive,finishLifecycle=exerciseDisasterTransfer(t,ctx,dir,src,dump,archive)
 	}
 	archivePath:=filepath.Join(dir,"vault.archive")
 	if err:=writeRecoveryArchive(archivePath,archive);err!=nil {t.Fatal(err)}
@@ -215,12 +217,14 @@ func exerciseCardRecoveryDisasterRestore(t *testing.T, online bool) {
 	if err:=target.pg.db.QueryRow("SELECT count(*) FROM chezhi_card_recovery.reveal_audit").Scan(&audits);err!=nil||audits!=2 {t.Fatal("restored reveal audit mismatch",err)}
 	if err:=runtime.verifyRestoredArchive(ctx,dst,role,reloaded,wire);err==nil{t.Fatal("online restore verification accepted")}
 	count(source,sourceCount)
+	if finishLifecycle!=nil{finishLifecycle()}
 }
 
-func exerciseDisasterTransfer(t *testing.T,ctx context.Context,dir,db string,dump,archive []byte)([]byte,[]byte){
+func exerciseDisasterTransfer(t *testing.T,ctx context.Context,dir,db string,dump,archive []byte)([]byte,[]byte,func()){
 	t.Helper()
 	// Only enabled in native Linux PG18 CI with age and Python available.
-	pairID:="20261209T000000Z-0123456789abcdef"
+	created:=time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	pairID:=created.Format("20060102T150405Z")+"-0123456789abcdef"
 	root:=filepath.Join(dir,"pairs")
 	out:=filepath.Join(dir,"out")
 	received:=filepath.Join(dir,"received")
@@ -237,7 +241,7 @@ func exerciseDisasterTransfer(t *testing.T,ctx context.Context,dir,db string,dum
 		Created string `json:"created_utc"`
 		Database string `json:"database"`
 		Files []map[string]any `json:"files"`
-	}{1,pairID,"2026-12-09T00:00:00Z",db,[]map[string]any{
+	}{1,pairID,created.Format(time.RFC3339),db,[]map[string]any{
 		{"name":"database.dump","bytes":len(dump),"sha256":fmt.Sprintf("%x",sha256.Sum256(dump))},
 		{"name":"vault.archive","bytes":len(archive),"sha256":fmt.Sprintf("%x",sha256.Sum256(archive))},
 	}}
@@ -273,20 +277,57 @@ case "$1" in
 esac
 `
 	if err:=os.WriteFile(wrapper,[]byte(body),0700);err!=nil{t.Fatal(err)}
+	// Persist receiver custody first. Restore from its exact encrypted copy,
+	// with the transport removed, rather than restoring the sender's output.
+	custody:=filepath.Join(dir,"custody")
+	queueDir:=filepath.Join(dir,"queue")
+	for _,p:=range []string{custody,queueDir}{if err:=os.Mkdir(p,0700);err!=nil{t.Fatal(err)}}
+	queueRaw,err:=json.Marshal(map[string]any{"schema":"chezhi.pair.sync-queue.v1","pairs":[]map[string]string{
+		{"id":pairID,"manifest_sha256":digest,"ciphertext_sha256":encryptedDigest}}})
+	if err!=nil{t.Fatal(err)}
+	queuePath:=filepath.Join(queueDir,"jobs.json")
+	write(queuePath,queueRaw)
+	queueDigest:=fmt.Sprintf("%x",sha256.Sum256(queueRaw))
+	syncPair:=func(want string){
+		t.Helper()
+		c:=exec.CommandContext(ctx,"python3","migration/termux/paired-sync.py",out,custody,identity,queuePath,queueDigest)
+		c.Env=append(os.Environ(),"PATH="+bin+":"+os.Getenv("PATH"))
+		result,err:=c.Output()
+		if err!=nil||!bytes.Contains(result,[]byte(want)){t.Fatal("real pair custody sync failed",err)}
+	}
+	syncPair("copied_verified")
+	if err:=os.Rename(wirePath,filepath.Join(dir,"transport-fixture-removed.age"));err!=nil{t.Fatal(err)}
+	syncPair("already_verified")
+	wirePath=filepath.Join(custody,pairID,pairID+".pair.age")
 	cmd:=exec.CommandContext(ctx,"python3",script,"receive",wirePath,identity,received,pairID,encryptedDigest,digest)
 	cmd.Env=append(os.Environ(),"PATH="+bin+":"+os.Getenv("PATH"))
 	if err:=cmd.Run();err!=nil{t.Fatal("isolated transfer receive failed",err)}
 	read:=func(name string)[]byte{t.Helper();data,err:=os.ReadFile(filepath.Join(received,pairID,name));if err!=nil{t.Fatal(err)};return data}
 	gotDump,gotArchive:=read("database.dump"),read("vault.archive")
 	if !bytes.Equal(gotDump,dump)||!bytes.Equal(gotArchive,archive)||!bytes.Equal(read("manifest.json"),raw){t.Fatal("received pair differs")}
+	var finish func()
 	if os.Getenv("CHEZHI_TEST_PAIRED_REHEARSAL")=="1"{
-		exerciseReceivedPairRehearsal(t,ctx,dir,received,pairID,digest)
+		report:=exerciseReceivedPairRehearsal(t,ctx,dir,received,pairID,digest)
+		// Sign only after the caller has completed actual restored-runtime
+		// authorization, device binding, revocation and owner reveal checks.
+		finish=func(){
+			t.Helper()
+			reportDir:=filepath.Join(dir,"real-rehearsal-report")
+			if err:=os.Mkdir(reportDir,0700);err!=nil{t.Fatal(err)}
+			reportPath:=filepath.Join(reportDir,"report.json")
+			write(reportPath,report)
+			c:=exec.CommandContext(ctx,"python3","migration/termux/test-paired-lifecycle.py",root,wirePath,identity,reportPath,pairID,db,digest,encryptedDigest)
+			c.Env=append(os.Environ(),"PATH="+bin+":"+os.Getenv("PATH"))
+			result,err:=c.Output()
+			if err!=nil||!bytes.Contains(result,[]byte("PASS PAIRED_LIFECYCLE")){t.Fatal("real pair lifecycle receipt/status failed",err)}
+			t.Log("PASS PAIRED_LIFECYCLE real synced pair, actual native rehearsal report, restored authorization/reveal, signed fixture review, status projection")
+		}
 	}
 	t.Log("PASS PAIRED_TRANSFER_TO_RESTORE exact independently received bytes selected")
-	return gotDump,gotArchive
+	return gotDump,gotArchive,finish
 }
 
-func exerciseReceivedPairRehearsal(t *testing.T,ctx context.Context,dir,received,pairID,digest string){
+func exerciseReceivedPairRehearsal(t *testing.T,ctx context.Context,dir,received,pairID,digest string)[]byte{
 	t.Helper()
 	repo,err:=os.Getwd();if err!=nil{t.Fatal(err)}
 	binary:=filepath.Join(repo,"bin","chezhi-license")
@@ -335,4 +376,5 @@ func exerciseReceivedPairRehearsal(t *testing.T,ctx context.Context,dir,received
 	for _,ok:=range evidence.Checks{if !ok{t.Fatal("rehearsal check failed")}}
 	if out:=docker("exec","-u","postgres",container,"ls","-A","/tmp/m14-fixture/scratch");len(bytes.TrimSpace(out))!=0{t.Fatal("rehearsal scratch was not cleaned")}
 	t.Log("PASS PAIRED_REHEARSAL actual fresh PG18 private socket cluster, ordinary data and sequences, vault and runtime grants")
+	return out
 }

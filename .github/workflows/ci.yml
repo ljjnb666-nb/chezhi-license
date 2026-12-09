@@ -688,6 +688,7 @@ jobs:
           go test -count=1 -v -run '^TestPostgresCardRecoveryDisasterRestore$/^online_shared_snapshot$' . | tee bin/pg18-paired-end-to-end.txt
           grep -F 'PASS PAIRED_TRANSFER_TO_RESTORE' bin/pg18-paired-end-to-end.txt
           grep -F 'PASS PAIRED_REHEARSAL' bin/pg18-paired-end-to-end.txt
+          grep -F 'PASS PAIRED_LIFECYCLE' bin/pg18-paired-end-to-end.txt
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
