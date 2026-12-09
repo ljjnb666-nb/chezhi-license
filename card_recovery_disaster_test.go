@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -105,6 +106,12 @@ func exerciseCardRecoveryDisasterRestore(t *testing.T, online bool) {
 		if err!=nil {t.Fatal(err)}
 		dump=docker(nil,dumpArgs...)
 	}
+	if online && os.Getenv("CHEZHI_TEST_PAIRED_TRANSFER")=="1" {
+		// Exact source pair, real age export/receive, then restore from the
+		// received bytes rather than the originals. The fixture identity
+		// never leaves its protected temporary directory.
+		dump,archive=exerciseDisasterTransfer(t,ctx,dir,src,dump,archive)
+	}
 	archivePath:=filepath.Join(dir,"vault.archive")
 	if err:=writeRecoveryArchive(archivePath,archive);err!=nil {t.Fatal(err)}
 	digest:=sha256.Sum256(archive)
@@ -149,7 +156,12 @@ func exerciseCardRecoveryDisasterRestore(t *testing.T, online bool) {
 	if err!=nil {t.Fatal(err)}
 	if err:=target.pg.restoreCardRecovery(ctx,dst,reloaded,partialWire);err==nil {t.Fatal("authenticated incomplete archive restored")}
 	count(target,0)
+	if err:=target.pg.verifyRestoredArchive(ctx,dst,role,reloaded,wire);err==nil{t.Fatal("empty restored vault verified")}
 	if err:=target.pg.restoreCardRecovery(ctx,dst,reloaded,wire);err!=nil {t.Fatal("joint recovery failed",err)}
+	if err:=target.pg.verifyRestoredArchive(ctx,dst,role,reloaded,wire);err!=nil {t.Fatal("exact restored archive mismatch",err)}
+	if err:=target.pg.verifyRestoredArchive(ctx,dst,role,reloaded,partialWire);err==nil {t.Fatal("different authenticated archive verified")}
+	if err:=target.pg.verifyRestoredArchive(ctx,dst,role,wrong,wire);err==nil {t.Fatal("wrong-key verification passed")}
+	if err:=target.pg.verifyRestoredArchive(ctx,dst,role,reloaded,[]byte("tampered"));err==nil {t.Fatal("tampered archive verified")}
 	count(target,2)
 	if got,err:=target.pg.cardRecoveryMaintenanceStatus(ctx,dst,role,"test",reloaded);err!=nil||got!=recoveryStatusV12 {t.Fatal("complete vault not classified",got,err)}
 	// Simulate loss of one record after a restore. Maintenance and export
@@ -201,5 +213,72 @@ func exerciseCardRecoveryDisasterRestore(t *testing.T, online bool) {
 	if got,err:=runtime.revealCard(ownerCtx,license.HashKey(legacy[0])[:24]);err==nil||got!="" {t.Fatal("historical plaintext fabricated")}
 	var audits int
 	if err:=target.pg.db.QueryRow("SELECT count(*) FROM chezhi_card_recovery.reveal_audit").Scan(&audits);err!=nil||audits!=2 {t.Fatal("restored reveal audit mismatch",err)}
+	if err:=runtime.verifyRestoredArchive(ctx,dst,role,reloaded,wire);err==nil{t.Fatal("online restore verification accepted")}
 	count(source,sourceCount)
+}
+
+func exerciseDisasterTransfer(t *testing.T,ctx context.Context,dir,db string,dump,archive []byte)([]byte,[]byte){
+	t.Helper()
+	// Only enabled in native Linux PG18 CI with age and Python available.
+	pairID:="20261209T000000Z-0123456789abcdef"
+	root:=filepath.Join(dir,"pairs")
+	out:=filepath.Join(dir,"out")
+	received:=filepath.Join(dir,"received")
+	keys:=filepath.Join(dir,"transfer-keys")
+	pair:=filepath.Join(root,pairID)
+	for _,p:=range []string{root,out,received,keys,pair}{if err:=os.Mkdir(p,0700);err!=nil{t.Fatal(err)}}
+	write:=func(p string,b []byte){t.Helper();if err:=os.WriteFile(p,b,0600);err!=nil{t.Fatal(err)}}
+	write(filepath.Join(root,".daily.lock"),[]byte{})
+	write(filepath.Join(pair,"database.dump"),dump)
+	write(filepath.Join(pair,"vault.archive"),archive)
+	meta:=struct{
+		Version int `json:"version"`
+		ID string `json:"id"`
+		Created string `json:"created_utc"`
+		Database string `json:"database"`
+		Files []map[string]any `json:"files"`
+	}{1,pairID,"2026-12-09T00:00:00Z",db,[]map[string]any{
+		{"name":"database.dump","bytes":len(dump),"sha256":fmt.Sprintf("%x",sha256.Sum256(dump))},
+		{"name":"vault.archive","bytes":len(archive),"sha256":fmt.Sprintf("%x",sha256.Sum256(archive))},
+	}}
+	raw,err:=json.Marshal(meta);if err!=nil{t.Fatal(err)}
+	write(filepath.Join(pair,"manifest.json"),raw)
+	digest:=fmt.Sprintf("%x",sha256.Sum256(raw))
+	call:=func(name string,args ...string)[]byte{
+		t.Helper()
+		cmd:=exec.CommandContext(ctx,name,args...)
+		output,err:=cmd.Output()
+		if err!=nil{t.Fatalf("isolated transfer command %s failed: %v",name,err)}
+		return output
+	}
+	identity:=filepath.Join(keys,"identity")
+	call("age-keygen","-o",identity)
+	if err:=os.Chmod(identity,0600);err!=nil{t.Fatal(err)}
+	recipient:=strings.TrimSpace(string(call("age-keygen","-y",identity)))
+	script:="migration/termux/paired-transfer.py"
+	call("python3",script,"export",root,pairID,recipient,out,digest)
+	wirePath:=filepath.Join(out,pairID+".pair.age")
+	wire,err:=os.ReadFile(wirePath);if err!=nil{t.Fatal(err)}
+	encryptedDigest:=fmt.Sprintf("%x",sha256.Sum256(wire))
+	// Native pg_restore must come from the same PG18 service container.
+	bin:=filepath.Join(dir,"transfer-bin")
+	if err:=os.Mkdir(bin,0700);err!=nil{t.Fatal(err)}
+	wrapper:=filepath.Join(bin,"pg_restore")
+	body:=`#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  --list) exec docker exec -i -u postgres "$CHEZHI_TEST_POSTGRES_CONTAINER" pg_restore --list < "$2";;
+  --exit-on-error) [ "$2" = -f ] && [ "$3" = /dev/null ]; exec docker exec -i -u postgres "$CHEZHI_TEST_POSTGRES_CONTAINER" pg_restore --exit-on-error -f /dev/null < "$4";;
+  *) exit 1;;
+esac
+`
+	if err:=os.WriteFile(wrapper,[]byte(body),0700);err!=nil{t.Fatal(err)}
+	cmd:=exec.CommandContext(ctx,"python3",script,"receive",wirePath,identity,received,pairID,encryptedDigest,digest)
+	cmd.Env=append(os.Environ(),"PATH="+bin+":"+os.Getenv("PATH"))
+	if err:=cmd.Run();err!=nil{t.Fatal("isolated transfer receive failed",err)}
+	read:=func(name string)[]byte{t.Helper();data,err:=os.ReadFile(filepath.Join(received,pairID,name));if err!=nil{t.Fatal(err)};return data}
+	gotDump,gotArchive:=read("database.dump"),read("vault.archive")
+	if !bytes.Equal(gotDump,dump)||!bytes.Equal(gotArchive,archive)||!bytes.Equal(read("manifest.json"),raw){t.Fatal("received pair differs")}
+	t.Log("PASS PAIRED_TRANSFER_TO_RESTORE exact independently received bytes selected")
+	return gotDump,gotArchive
 }
