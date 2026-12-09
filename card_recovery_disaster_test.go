@@ -296,7 +296,17 @@ func exerciseReceivedPairRehearsal(t *testing.T,ctx context.Context,dir,received
 		t.Helper()
 		cmd:=exec.CommandContext(ctx,"docker",args...)
 		out,err:=cmd.Output()
-		if err!=nil{t.Fatalf("isolated rehearsal fixture command %s failed: %v",args[0],err)}
+		if err!=nil{
+			// Only surface fixed diagnostic codes; never raw native stderr.
+			if exit,ok:=err.(*exec.ExitError);ok{
+				for _,line:=range strings.Split(string(exit.Stderr),"\n"){
+					for _,stage:=range []string{"preflight_or_cleanup","copy_verified_pair","native_tool_versions","initdb","private_socket_start","native_toc","ordinary_restore","ordinary_dump_comparison","deployment_rebind","runtime_grants","migrator_catalog","vault_restore","vault_compare","maintenance_status","runtime_catalog"}{
+						if line=="PAIR_REHEARSAL_HOLD stage="+stage{t.Log(line)}
+					}
+				}
+			}
+			t.Fatalf("isolated rehearsal fixture command %s failed: %v",args[0],err)
+		}
 		return out
 	}
 	container:=strings.TrimSpace(string(docker("run","-d","--network","none","--entrypoint","sleep","--mount","type=bind,source="+repo+",target=/repo,readonly","chezhi-pg18-offline-fixture:ci","600")))

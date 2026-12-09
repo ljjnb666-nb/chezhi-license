@@ -18,7 +18,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from urllib.parse import urlencode
 
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("paired_retention", Path(__file__).with_name("paired-retention.py"))
@@ -30,6 +29,12 @@ DB = "m14_verify"
 ADMIN = "m14_restore"
 RUNTIME = "chezhi_runtime"
 SQL_LIMIT = 512 << 20
+
+class RehearsalStageError(t.Hold):
+    def __init__(self, stage):
+        super().__init__("isolated rehearsal stage failed")
+        self.stage = stage
+
 
 def file_hash(path, limit):
     with t.input_file(path, limit) as (stream, _):
@@ -77,6 +82,7 @@ def contents(path):
     return tables, sequences, rows
 
 def run_restore(pair_root, pair_id, expected, keyroot, binary, binary_sha, scratch, mode):
+    stage = "preflight"
     require(os.geteuid() != 0 and sys.platform.startswith("linux"))
     require(mode in ("server", "test"))
     require(pair_root != scratch and keyroot != scratch and keyroot != pair_root)
@@ -124,7 +130,7 @@ def run_restore(pair_root, pair_id, expected, keyroot, binary, binary_sha, scrat
         if not dsn_path.exists():
             # Only the newly created private socket is ever used. No arbitrary
             # production DSN is accepted by the rehearsal entrypoint.
-            url = "postgres://" + role + "@localhost/" + DB + "?" + urlencode({"host": str(scope), "port": "55449", "sslmode": "disable"})
+            url = "host=" + str(scope) + " port=55449 user=" + role + " dbname=" + DB + " sslmode=disable"
             with t.output_file(dsn_path) as dst:
                 dst.write(url.encode())
         return run(binary, *args, extra={
@@ -135,6 +141,7 @@ def run_restore(pair_root, pair_id, expected, keyroot, binary, binary_sha, scrat
             "CHEZHI_CARD_RECOVERY_RETAINED_FILES": os.pathsep.join(retained),
         })
     try:
+        stage = "copy_verified_pair"
         # Authenticate exact private copies before native restore; the source
         # directory is never mutated.
         for row in meta["files"]:
@@ -142,13 +149,19 @@ def run_restore(pair_root, pair_id, expected, keyroot, binary, binary_sha, scrat
                 require(size == row["bytes"])
                 with t.output_file(scope / row["name"]) as dst:
                     require(t.copy_exact(src, dst, size) == row["sha256"] and not src.read(1))
+        stage = "native_tool_versions"
         for tool in ("initdb", "pg_ctl", "pg_restore", "pg_dump", "psql"):
             require(re.search(rb"\b18\.[0-9]+\b", run(tool, "--version")) is not None)
-        run("initdb", "-D", pg, "-U", ADMIN, "--auth-local=trust", "--auth-host=reject",
+        stage = "initdb"
+        run("initdb", "-D", pg, "-U", ADMIN, "--auth-local=trust", "--auth-host=trust",
             "--encoding=UTF8", "--no-locale", timeout=120)
+        # Explicitly replace the generated HBA before the first start. Local
+        # trust is restricted by the private socket directory; all TCP denied.
+        (pg / "pg_hba.conf").write_text("local all all trust\nhost all all 0.0.0.0/0 reject\nhost all all ::/0 reject\n", encoding="ascii")
         with (pg / "postgresql.conf").open("a") as config:
             config.write("\nlisten_addresses = ''\nport = 55449\nunix_socket_permissions = 0700\n"
                          + "unix_socket_directories = '" + str(scope) + "'\nmax_connections = 20\n")
+        stage = "private_socket_start"
         run("pg_ctl", "-D", pg, "-l", scope / "postgres.log", "-w", "-t", "30", "start", timeout=45)
         require(sql("SHOW listen_addresses", "postgres").strip() == b"")
         require(int(sql("SHOW server_version_num", "postgres")) // 10000 == 18)
@@ -157,6 +170,7 @@ def run_restore(pair_root, pair_id, expected, keyroot, binary, binary_sha, scrat
         vault = scope / "vault.archive"
         # Verify native list, complete decode and absence of sealed TABLE DATA.
         # Use sanitized environment even for the native verifier.
+        stage = "native_toc"
         toc = run("pg_restore", "--list", dump)
         require(len(toc) <= (2 << 20))
         counts = {}
@@ -168,10 +182,12 @@ def run_restore(pair_root, pair_id, expected, keyroot, binary, binary_sha, scrat
         require(counts.get(b"chezhi_card_recovery.sealed", 0) == 0)
         for name in (b"public.chezhi_cards", b"chezhi_card_recovery.expected", b"chezhi_card_recovery.policy"):
             require(counts.get(name) == 1)
+        stage = "ordinary_restore"
         run("pg_restore", "--exit-on-error", "--single-transaction", "--no-owner", "--no-acl",
             *conn, "-U", ADMIN, "-d", DB, dump, timeout=300)
         require(sql("SELECT mode FROM public.chezhi_deployment WHERE singleton").strip() == mode.encode())
         require(sql("SELECT count(*) FROM chezhi_card_recovery.sealed").strip() == b"0")
+        stage = "ordinary_dump_comparison"
         expected_sql, actual_sql = scope / "expected.sql", scope / "actual.sql"
         with t.output_file(expected_sql) as dst:
             run("pg_restore", "--data-only", "--no-owner", "--no-acl", dump, stdout=dst, limited=True)
@@ -184,16 +200,23 @@ def run_restore(pair_root, pair_id, expected, keyroot, binary, binary_sha, scrat
         del before, after
         expected_sql.unlink()
         actual_sql.unlink()
+        stage = "deployment_rebind"
         app("db-recover-security", DB)
+        stage = "runtime_grants"
         sql("CREATE ROLE chezhi_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS")
         migration = Path(__file__).resolve().parent.parent
         for grants in (migration / "postgres_runtime_grants.sql", migration / "card-reveal/runtime-grants-candidate.sql"):
             run("psql", "-X", *conn, "-U", ADMIN, "-d", DB, "-v", "ON_ERROR_STOP=1", "-f", grants)
+        stage = "migrator_catalog"
         app("db-check", "--migrator")
+        stage = "vault_restore"
         app("db-card-recovery-restore", DB, vault, meta["files"][1]["sha256"])
+        stage = "vault_compare"
         app("db-card-recovery-verify-archive", DB, RUNTIME, vault, meta["files"][1]["sha256"])
+        stage = "maintenance_status"
         result = app("db-card-recovery-status", DB, RUNTIME)
         require(b"CARD_RECOVERY_MAINTENANCE_STATUS V12_REGISTERED" in result)
+        stage = "runtime_catalog"
         app("db-check", "--runtime", role=RUNTIME)
         evidence = {
             "schema": "chezhi.pair.rehearsal-evidence.v1",
@@ -208,6 +231,8 @@ def run_restore(pair_root, pair_id, expected, keyroot, binary, binary_sha, scrat
                         "authorization_and_reveal", "independent_key_custody"],
             "full_recovery_receipt": False, "deletion_authorized": False,
         }
+    except (t.Hold, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+        raise RehearsalStageError(stage) from exc
     finally:
         # Stop only our own fresh cluster. Never remove a live cluster or
         # claim success if cleanup is uncertain; preserve for local inspection.
@@ -239,8 +264,11 @@ def main():
                                args.recovery_key_directory, args.reviewed_server_binary,
                                args.trusted_binary_sha256, args.private_scratch, args.mode)
         print(json.dumps(evidence, separators=(",", ":")))
+    except RehearsalStageError as exc:
+        print("PAIR_REHEARSAL_HOLD stage=" + exc.stage, file=sys.stderr)
+        return 1
     except (t.Hold, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
-        print("PAIR_REHEARSAL_HOLD: preserve backups; inspect private scratch and reviewed tools", file=sys.stderr)
+        print("PAIR_REHEARSAL_HOLD stage=preflight_or_cleanup", file=sys.stderr)
         return 1
     return 0
 
