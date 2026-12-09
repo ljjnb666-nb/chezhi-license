@@ -2,17 +2,36 @@
 
 本项目是独立软件授权管理系统，提供本地 JSON 与 PostgreSQL 服务、管理界面及设备绑定授权。仓库不包含校园网认证核心，也不代表真实在线收款、生产部署或商业发布已验收。
 
-## 当前开发路线（2026-12-04）
+## 部署版本与分支（2026-12-10）
 
-**首批发布策略（维护者已确认）：** 零新增预算，首批采用经审核的自主签名安装包人工分发和手动升级；公网自动更新及商业代码签名证书采购延期。人工发布仍须通过独立安全与实机验收门禁并取得发布授权；当前保持 HOLD。详见 [开发指引](AGENTS.md)。
+本仓库统一维护 Go/PostgreSQL 授权核心、后台 UI 与客户端协议，但**手机部署和正式云服务器部署是两条独立的产品线**。不要把手机上的启动脚本、安装包或验收结论直接用于云服务器。
 
-商业上线优先，当前以十万卡密工程容量为参考，不开展五十万或百万卡密预先扩容。保留现有 Go/PostgreSQL 架构及增量统计候选；出现实际性能瓶颈再按证据优化。十万卡密手机实机性能门禁可延期至扩容阶段，不影响数据完整性与正常服务体验要求。
+| 分支 | 用途 | 当前状态 |
+| --- | --- | --- |
+| [main](https://github.com/ljjnb666-nb/chezhi-license/tree/main) | 公共核心、协议、共享数据库迁移与回归 | 公共集成基线，不是生产发布分支 |
+| [deploy/mobile-termux](https://github.com/ljjnb666-nb/chezhi-license/tree/deploy/mobile-termux) | Android ARM64 / Termux 手机部署维护 | 维护既有手机 V11；不自动升级 V12 |
+| [deploy/cloud-docker](https://github.com/ljjnb666-nb/chezhi-license/tree/deploy/cloud-docker) | Linux AMD64 / Docker Compose 正式服务器部署 | V12 开发与验收中，生产 HOLD |
 
-M12.3–M12.5 双仓库工程集成已完成；服务端主干基线 e8fecd4、客户端主干基线 97d02f7 的合并后 CI 分别为 13/13、5/5。生产状态以实际部署证据为准，不能由 CI 推断。后续顺序为 V11 安全迁移、服务及网关部署、授权实机联调、后台 UI、安装更新与发布验收。
+### 手机部署版（Termux）
 
-详见 [开发指引](AGENTS.md) 和 [M13 V11 部署门禁](migration/termux/M13-V11-DEPLOYMENT.md)。
+- 适用于已有 ARM64 Android/Termux 环境，保留 Termux:Boot、runit、手机私有路径、原生 PostgreSQL 18 及既有网关。
+- 入口：[手机部署说明](migration/termux/DEPLOYMENT-TRACK.md)、[M13 V11 部署门禁](migration/termux/M13-V11-DEPLOYMENT.md)。
+- 手机当前生产服务仍保留；分支的最新源码不等于已安装版本。真实版本需核验设备证据。
 
-## 快速开始
+### 云服务器版（Docker Compose）
+
+- 目标：Ubuntu 24.04 / Linux AMD64；初始服务器 2 核、2 GiB 内存、40 GiB 磁盘。
+- 采用 Docker Compose + PostgreSQL 18 + 独立服务镜像 + 持久化数据与密钥 + 统一部署工具；不使用 Termux、runit 或手机路径。
+- 入口：[云服务器部署说明](migration/linux/DEPLOYMENT-TRACK.md)。L1 原生二进制为构建基础，原生 systemd 安装器延期。
+- L2 工程开发、L3 数据恢复迁移演练、L4 目标服务器隔离验收、L5 独立批准生产切换。当前尚无正式云服务器安装包或部署通过结论。
+
+### 公共开发与发布边界
+
+首批发布继续采用维护者批准的人工分发、自主签名及手动升级策略；公网自动更新及商业证书延期。新增预算为零（不包括已购买的服务器等既有资源）。保持十万卡密参考容量，不提前开展百万卡密扩容。公共核心变更先在 main 验收，再按明确 PR 同步到目标部署分支；部署专用代码不自动回流另一产品线。禁止在两台设备上运行同一生产业务的分叉可写数据库。生产部署、域名切换及迁移必须另行批准。详见 [分支与发布规则](AGENTS.md)。
+
+原有 M12/M13 手机与客户端验收记录作为历史证据保留，不得解释为云服务器已验收。
+
+## 本地开发快速开始（非生产部署）
 
 需要 Go 1.23 或更高版本；推荐使用仍获安全维护的 Go 版本。克隆源码后，在 Windows PowerShell 中执行：
 
@@ -28,7 +47,7 @@ go build -trimpath -o bin/chezhi-license-win-x64.exe .
 
 ## 持续集成
 
-[CI 工作流](.github/workflows/ci.yml) 覆盖 Go 回归（Linux 与 Windows）、Linux race、实际 HTTP、迁移与恢复、JavaScript 语法、Chromium 冒烟、Windows x64 构建和基础仓库敏感信息检查。PR 和 main 推送触发。构建产物仅供测试，非签名正式 Release；测试结果以对应 Actions 运行证据为准。基础敏感信息检查并非完整漏洞扫描。浏览器测试不替代 Windows Edge 实机与生产安全验收。
+[CI 工作流](.github/workflows/ci.yml) 覆盖 Go 回归（Linux 与 Windows）、Linux race、实际 HTTP、迁移与恢复、JavaScript 语法、Chromium 冒烟、Windows x64 构建和基础仓库敏感信息检查。公共核心和两条部署维护分支按各自工作流触发；部署验收结果必须分开记录。构建产物仅供测试，非签名正式 Release；测试结果以对应 Actions 运行证据为准。基础敏感信息检查并非完整漏洞扫描。浏览器测试不替代 Windows Edge 实机与生产安全验收。
 
 早期审计见 [P2.1.7 审计](AUDIT-P2.1.7.md)（历史本机原型基线）；其限制不代表现行代码。当前生产门禁与未验收项目见上方 M13 部署规程。
 
