@@ -675,6 +675,7 @@ jobs:
           for script in migration/termux/encrypted-{export,receive}.sh migration/termux/test-encrypted-backup.sh; do bash -n "$script"; done
           timeout 180s bash migration/termux/test-encrypted-backup.sh | tee bin/pg18-encrypted-backup.txt
           timeout 180s bash migration/termux/test-paired-transfer.sh | tee bin/pg18-paired-transfer.txt
+          timeout 60s python3 migration/termux/test-paired-retention.py | tee bin/pg18-paired-retention.txt
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
