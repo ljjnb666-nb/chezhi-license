@@ -187,14 +187,28 @@ def run_restore(pair_root, pair_id, expected, keyroot, binary, binary_sha, scrat
             *conn, "-U", ADMIN, "-d", DB, dump, timeout=300)
         require(sql("SELECT mode FROM public.chezhi_deployment WHERE singleton").strip() == mode.encode())
         require(sql("SELECT count(*) FROM chezhi_card_recovery.sealed").strip() == b"0")
-        stage = "ordinary_dump_comparison"
         expected_sql, actual_sql = scope / "expected.sql", scope / "actual.sql"
+        stage = "ordinary_expected_sql"
         with t.output_file(expected_sql) as dst:
-            run("pg_restore", "--data-only", "--no-owner", "--no-acl", dump, stdout=dst, limited=True)
+            # pg_restore requires an explicit output target when not using
+            # --dbname. "-" selects stdout; retain our exclusive, size-limited
+            # file descriptor instead of letting the tool create a file.
+            run("pg_restore", "--data-only", "--no-owner", "--no-acl",
+                "--exit-on-error", "-f", "-", dump, stdout=dst, limited=True)
+        stage = "ordinary_actual_sql"
         with t.output_file(actual_sql) as dst:
             run("pg_dump", *conn, "-U", ADMIN, "-d", DB, "--data-only", "--no-owner", "--no-acl",
                 "--exclude-table-data=chezhi_card_recovery.sealed", stdout=dst, limited=True)
-        before, after = contents(expected_sql), contents(actual_sql)
+        stage = "ordinary_expected_parse"
+        before = contents(expected_sql)
+        stage = "ordinary_actual_parse"
+        after = contents(actual_sql)
+        stage = "ordinary_table_inventory"
+        require(before[0].keys() == after[0].keys())
+        stage = "ordinary_row_equality"
+        require(before[0] == after[0] and before[2] == after[2])
+        stage = "ordinary_sequence_equality"
+        require(before[1] == after[1])
         require(before == after)
         table_count, row_count = len(before[0]), before[2]
         del before, after
