@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# GitHub-hosted CI only: synthetic fresh V12 database, no existing data.
+set -euo pipefail
+test "${GITHUB_ACTIONS:-}" = true
+test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+[[ "${GITHUB_RUN_ID:-}" =~ ^[0-9]+$ ]]
+[[ "${GITHUB_RUN_ATTEMPT:-}" =~ ^[0-9]+$ ]]
+prefix="chezhi-l2-real-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+root="$(mktemp -d "$RUNNER_TEMP/chezhi-l2-real.XXXXXXXX")"
+cleanup() {
+    docker rm -f "$prefix-gateway" "$prefix-origin" "$prefix-pg" >/dev/null 2>&1 || true
+    docker network rm "$prefix-net" >/dev/null 2>&1 || true
+    sudo rm -rf -- "$root"
+}
+trap cleanup EXIT
+umask 077
+mkdir "$root/setup" "$root/runtime" "$root/gateway"
+migrator="$(openssl rand -hex 32)"
+runtime="$(openssl rand -hex 32)"
+printf '%s' "$migrator" > "$root/pg-password"
+printf '%s' "$runtime" > "$root/runtime-password"
+printf 'postgres://chezhi_migrator:%s@127.0.0.1:55439/chezhi?sslmode=disable\n' "$migrator" > "$root/setup/migration-url"
+printf 'postgres://chezhi_runtime:%s@127.0.0.1:55439/chezhi?sslmode=disable\n' "$runtime" > "$root/runtime/runtime-url"
+unset migrator runtime
+printf '%s' "$(openssl rand -hex 24)" > "$root/setup/owner-password"
+openssl rand -hex 32 > "$root/runtime/csrf-key"
+mkdir "$root/runtime/recovery"
+openssl rand 32 > "$root/runtime/recovery/active"
+for scope in runtime gateway; do
+    openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 \
+      -addext subjectAltName=IP:127.0.0.1 -keyout "$root/$scope/tls-key" \
+      -out "$root/$scope/tls-cert" >/dev/null 2>&1
+done
+cp "$root/runtime/tls-cert" "$root/gateway/origin-ca"
+# Synthetic initialization inputs only. Production must not copy these
+# world-readable fixture password modes or use a superuser migration login.
+chmod 0444 "$root/pg-password" "$root/runtime-password"
+sudo chown -R 65532:65532 "$root/setup" "$root/runtime"
+sudo chown -R 65533:65533 "$root/gateway"
+docker pull postgres:18.7-alpine
+image="$(docker image inspect postgres:18.7-alpine --format '{{index .RepoDigests 0}}')"
+[[ "$image" =~ ^(docker\.io/library/)?postgres@sha256:[0-9a-f]{64}$ ]]
+docker network create --internal "$prefix-net" >/dev/null
+docker run -d --name "$prefix-pg" --network "$prefix-net" --memory 384m --pids-limit 128 \
+    --env POSTGRES_USER=chezhi_migrator --env POSTGRES_DB=chezhi \
+    --env POSTGRES_PASSWORD_FILE=/run/pg-password --env PGPORT=55439 \
+    --mount "type=bind,src=$root/pg-password,dst=/run/pg-password,readonly" \
+    --mount "type=bind,src=$root/runtime-password,dst=/run/runtime-password,readonly" \
+    "$image" -c listen_addresses=127.0.0.1 -c port=55439 -c shared_buffers=64MB -c max_connections=20 >/dev/null
+for i in $(seq 1 60); do
+    if docker exec "$prefix-pg" pg_isready -h 127.0.0.1 -p 55439 -U chezhi_migrator -d chezhi >/dev/null; then break; fi
+    sleep 1
+done
+docker exec "$prefix-pg" pg_isready -h 127.0.0.1 -p 55439 -U chezhi_migrator -d chezhi >/dev/null
+sql() {
+    docker exec -i "$prefix-pg" sh -ec '
+      export PGPASSWORD="$(cat /run/pg-password)"
+      export FIXTURE_RUNTIME="$(cat /run/runtime-password)"
+      exec psql -X -w -h 127.0.0.1 -p 55439 -U chezhi_migrator -d chezhi -v ON_ERROR_STOP=1 "$@"
+    ' sh "$@"
+}
+sql <<'SQL'
+\getenv runtime_password FIXTURE_RUNTIME
+SET password_encryption = 'scram-sha-256';
+CREATE ROLE chezhi_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'runtime_password';
+SQL
+common=(--network "container:$prefix-pg" --read-only --cap-drop ALL --security-opt no-new-privileges --memory 192m --pids-limit 64)
+migrate() {
+    docker run --rm "${common[@]}" \
+      --mount "type=bind,src=$root/setup,dst=/setup,readonly" \
+      --mount "type=bind,src=$root/runtime,dst=/runtime" \
+      --env CHEZHI_DATABASE_URL_FILE=/setup/migration-url \
+      --env CHEZHI_OWNER_PASSWORD_FILE=/setup/owner-password \
+      --env CHEZHI_MODE=server --env CHEZHI_CARD_RECOVERY=production \
+      --env CHEZHI_CARD_RECOVERY_ACTIVE_FILE=/runtime/recovery/active \
+      chezhi-l2-origin:ci "$@"
+}
+# Use ordinary V11 initialization without enabling recovery mode until
+# the explicit offline V12 migration below.
+docker run --rm "${common[@]}" \
+  --mount "type=bind,src=$root/setup,dst=/setup,readonly" \
+  --env CHEZHI_DATABASE_URL_FILE=/setup/migration-url \
+  chezhi-l2-origin:ci db-init
+sql < migration/postgres_runtime_grants.sql
+migrate db-set-mode chezhi server
+migrate db-owner-init
+public="$(migrate license-key-generate /runtime/signing-key | awk 'END {print $NF}')"
+[[ "$public" =~ ^[0-9a-f]{64}$ ]]
+migrate db-set-signing-key chezhi none "$public"
+migrate db-card-recovery-status chezhi chezhi_runtime | grep -F V11_UNMIGRATED
+migrate db-card-recovery-migrate chezhi chezhi_runtime
+migrate db-card-recovery-status chezhi chezhi_runtime | grep -F V12_REGISTERED
+migrate db-check --migrator
+sudo rm -- "$root/setup/owner-password"
+runtime_flags=(--mount "type=bind,src=$root/runtime,dst=/runtime,readonly"
+    --env CHEZHI_MODE=server --env CHEZHI_LISTEN=127.0.0.1:18443
+    --env CHEZHI_PUBLIC_ORIGIN=https://127.0.0.1:18443
+    --env CHEZHI_DIAGNOSTICS=127.0.0.1:18444
+    --env CHEZHI_DATABASE_URL_FILE=/runtime/runtime-url
+    --env CHEZHI_CSRF_KEY_FILE=/runtime/csrf-key
+    --env CHEZHI_TLS_CERT=/runtime/tls-cert --env CHEZHI_TLS_KEY=/runtime/tls-key
+    --env CHEZHI_SIGNING_KEY_FILE=/runtime/signing-key
+    --env CHEZHI_CARD_RECOVERY=production --env CHEZHI_CARD_RECOVERY_ACTIVE_FILE=/runtime/recovery/active)
+docker run --rm "${common[@]}" "${runtime_flags[@]}" chezhi-l2-origin:ci db-check --runtime
+docker run -d --name "$prefix-origin" "${common[@]}" "${runtime_flags[@]}" chezhi-l2-origin:ci >/dev/null
+for i in $(seq 1 40); do
+    if docker exec "$prefix-origin" /chezhi-server health-probe >/dev/null 2>&1; then break; fi
+    sleep 1
+done
+docker exec "$prefix-origin" /chezhi-server health-probe
+docker run -d --name "$prefix-gateway" "${common[@]}" \
+    --mount "type=bind,src=$root/gateway,dst=/gateway,readonly" \
+    --env CHEZHI_GATEWAY_HOST=license.fixture.invalid \
+    --env CHEZHI_GATEWAY_ORIGIN_CA=/gateway/origin-ca \
+    --env CHEZHI_GATEWAY_TLS_CERT=/gateway/tls-cert \
+    --env CHEZHI_GATEWAY_TLS_KEY=/gateway/tls-key \
+    chezhi-l2-license-gateway:ci >/dev/null
+# Use only public fixture cert for independent TLS verification.
+sudo cp "$root/gateway/tls-cert" "$root/probe-ca"
+sudo chmod 0444 "$root/probe-ca"
+probe() {
+    docker run --rm "${common[@]}" \
+      --mount "type=bind,src=$root/probe-ca,dst=/probe-ca,readonly" \
+      --entrypoint curl chezhi-l2-admin-gateway:ci \
+      --noproxy '*' --cacert /probe-ca --max-time 4 --silent --show-error \
+      -H 'Host: license.fixture.invalid' "$@"
+}
+for i in $(seq 1 15); do
+    if status="$(probe -o /dev/null -w '%{http_code}' https://127.0.0.1:18445/)"; then break; fi
+    sleep 1
+done
+test "$status" = 404
+status="$(probe -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+    -d '{}' https://127.0.0.1:18445/api/v2/licenses/challenge)"
+case "$status" in 400|403) ;; *) exit 1;; esac
+echo 'fresh_v12_container_origin_and_v2_gateway PASS'
