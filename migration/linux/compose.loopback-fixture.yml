@@ -1,0 +1,74 @@
+# Disposable L2 network-contract fixture only. Not a production deployment.
+# CI supplies a resolved PostgreSQL 18 image digest and a synthetic secret.
+services:
+  postgres:
+    image: ${CHEZHI_TEST_PG_IMAGE:?resolved PostgreSQL 18 test image required}
+    environment:
+      POSTGRES_USER: fixture_owner
+      POSTGRES_DB: fixture_db
+      POSTGRES_PASSWORD_FILE: /run/secrets/fixture_password
+      PGDATA: /var/lib/postgresql/18/docker
+    secrets:
+      - fixture_password
+    tmpfs:
+      - /var/lib/postgresql
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-c", "port=55439", "-c", "shared_buffers=64MB", "-c", "max_connections=20"]
+    networks: [fixture]
+    mem_limit: 384m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "55439", "-U", "fixture_owner", "-d", "fixture_db"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: "no"
+
+  probe:
+    image: ${CHEZHI_TEST_PG_IMAGE:?resolved PostgreSQL 18 test image required}
+    network_mode: "service:postgres"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    secrets:
+      - fixture_password
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 96m
+    pids_limit: 32
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export PGPASSWORD="$$(cat /run/secrets/fixture_password)"
+        export PGCONNECT_TIMEOUT=3
+        test "$$(psql -X -w -h 127.0.0.1 -p 55439 -U fixture_owner -d fixture_db -Atc "select current_setting('server_version_num')::int / 10000")" = 18
+        test "$$(psql -X -w -h 127.0.0.1 -p 55439 -U fixture_owner -d fixture_db -Atc "show listen_addresses")" = 127.0.0.1
+        echo 'shared_namespace_pg18_loopback PASS'
+
+  outside:
+    image: ${CHEZHI_TEST_PG_IMAGE:?resolved PostgreSQL 18 test image required}
+    networks: [fixture]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 96m
+    pids_limit: 32
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        getent hosts postgres >/dev/null
+        if pg_isready -h postgres -p 55439 -t 3; then
+          echo 'unexpected bridge listener'
+          exit 1
+        else
+          rc=$$?
+          test "$$rc" = 2
+        fi
+        echo 'bridge_access_denied PASS'
+
+networks:
+  fixture:
+    internal: true
+secrets:
+  fixture_password:
+    file: ${CHEZHI_TEST_PASSWORD_FILE:?synthetic fixture password file required}
