@@ -7,6 +7,7 @@ services:
       POSTGRES_USER: fixture_owner
       POSTGRES_DB: fixture_db
       POSTGRES_PASSWORD_FILE: /run/secrets/fixture_password
+      PGPORT: '55439'
       PGDATA: /var/lib/postgresql/18/docker
     secrets:
       - fixture_password
