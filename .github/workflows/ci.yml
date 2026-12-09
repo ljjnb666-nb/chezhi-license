@@ -59,6 +59,8 @@ jobs:
           set -e
           test "$rc" = 2
           echo 'candidate_image_build_and_resolver_negative PASS'
+      - name: Real fresh V12 origin and V2 gateway integration
+        run: bash migration/linux/test-v12-container.sh
   go:
     name: Go regression (${{ matrix.os }}, Go ${{ matrix.go }})
     runs-on: ${{ matrix.os }}
