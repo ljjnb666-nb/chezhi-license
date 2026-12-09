@@ -1,0 +1,63 @@
+name: Linux V12 native candidate
+
+on:
+  push:
+    branches: [codex/linux-v12-deployment]
+  pull_request:
+    paths: ['.github/workflows/linux-v12-candidate.yml', 'migration/linux/**', '**.go', 'go.mod', 'go.sum', 'migration/termux/paired-*.py', 'migration/termux/admin-gateway/**']
+
+permissions:
+  contents: read
+
+jobs:
+  native-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Read-only preflight contract
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/linux -v
+          set +e
+          python3 migration/linux/preflight.py > "$RUNNER_TEMP/preflight.json"
+          code=$?
+          set -e
+          test "$code" -le 1
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schema"]=="chezhi.linux.preflight.v1" and d["deployment_authorized"] is False' "$RUNNER_TEMP/preflight.json"
+      - name: Build and verify native binaries and resolver
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/chezhi-linux-v12"
+          mkdir -p "$candidate/migration/termux" "$candidate/migration/card-reveal" "$candidate/migration/linux"
+          export CGO_ENABLED=0 GOOS=linux GOARCH=amd64
+          go build -trimpath -o "$candidate/chezhi-server" .
+          go build -trimpath -o "$candidate/chezhi-license-gateway" ./cmd/license-gateway
+          (cd migration/termux/admin-gateway && go test ./... && go build -trimpath -o "$candidate/chezhi-admin-gateway" .)
+          cc -O2 -Wall -Wextra -Werror migration/termux/admin-gateway/android-resolver/resolve-jwks.c -o "$candidate/resolve-jwks"
+          chmod 0700 "$candidate/resolve-jwks"
+          if "$candidate/resolve-jwks" localhost; then exit 1; fi
+          for b in chezhi-server chezhi-license-gateway chezhi-admin-gateway; do
+            readelf -h "$candidate/$b" | grep -E 'Machine:.*(X86-64|x86-64)'
+            go version -m "$candidate/$b" | grep -F "vcs.revision=$(git rev-parse HEAD)"
+          done
+          install -m 0700 migration/termux/paired-{transfer,sync,restore,retention,receipt,status,retire,purge}.py "$candidate/migration/termux/"
+          install -m 0600 migration/postgres_runtime_grants.sql "$candidate/migration/"
+          install -m 0600 migration/card-reveal/{runtime-grants-candidate.sql,PRODUCTION-HANDOFF.md,M14-PAIRED-BACKUP.md} "$candidate/migration/card-reveal/"
+          install -m 0700 migration/linux/preflight.py "$candidate/migration/linux/"
+          install -m 0600 migration/linux/README.md "$candidate/migration/linux/"
+          git rev-parse HEAD > "$candidate/source-commit.txt"
+          printf '%s\n' 'UNSIGNED NATIVE LINUX CANDIDATE; not installer, not production approval' > "$candidate/NOTICE"
+          (cd "$candidate" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-amd64-v12-unsigned-candidate
+          path: ${{ runner.temp }}/chezhi-linux-v12
+          retention-days: 14
+          if-no-files-found: error
