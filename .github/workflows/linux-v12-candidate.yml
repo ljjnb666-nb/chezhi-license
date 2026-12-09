@@ -10,6 +10,18 @@ permissions:
   contents: read
 
 jobs:
+  compose-loopback-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      COMPOSE_PROJECT_NAME: chezhi-l2-fixture
+      CHEZHI_TEST_PASSWORD_FILE: ${{ runner.temp }}/chezhi-l2-fixture-password
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Disposable Compose contract
+        run: bash migration/linux/test-compose-loopback.sh
   native-candidate:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
