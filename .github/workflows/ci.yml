@@ -28,7 +28,6 @@ jobs:
     timeout-minutes: 10
     env:
       COMPOSE_PROJECT_NAME: chezhi-l2-fixture
-      CHEZHI_TEST_PASSWORD_FILE: ${{ runner.temp }}/chezhi-l2-fixture-password
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -36,7 +35,9 @@ jobs:
       - name: Candidate trust and preflight regressions
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/linux -v
       - name: Disposable Compose contract
-        run: bash migration/linux/test-compose-loopback.sh
+        run: |
+          export CHEZHI_TEST_PASSWORD_FILE="$RUNNER_TEMP/chezhi-l2-fixture-password"
+          bash migration/linux/test-compose-loopback.sh
   compose-service-images:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
