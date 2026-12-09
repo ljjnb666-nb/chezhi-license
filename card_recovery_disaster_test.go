@@ -279,6 +279,50 @@ esac
 	read:=func(name string)[]byte{t.Helper();data,err:=os.ReadFile(filepath.Join(received,pairID,name));if err!=nil{t.Fatal(err)};return data}
 	gotDump,gotArchive:=read("database.dump"),read("vault.archive")
 	if !bytes.Equal(gotDump,dump)||!bytes.Equal(gotArchive,archive)||!bytes.Equal(read("manifest.json"),raw){t.Fatal("received pair differs")}
+	if os.Getenv("CHEZHI_TEST_PAIRED_REHEARSAL")=="1"{
+		exerciseReceivedPairRehearsal(t,ctx,dir,received,pairID,digest)
+	}
 	t.Log("PASS PAIRED_TRANSFER_TO_RESTORE exact independently received bytes selected")
 	return gotDump,gotArchive
+}
+
+func exerciseReceivedPairRehearsal(t *testing.T,ctx context.Context,dir,received,pairID,digest string){
+	t.Helper()
+	repo,err:=os.Getwd();if err!=nil{t.Fatal(err)}
+	binary:=filepath.Join(repo,"bin","chezhi-license")
+	b,err:=os.ReadFile(binary);if err!=nil{t.Fatal(err)}
+	binDigest:=fmt.Sprintf("%x",sha256.Sum256(b))
+	docker:=func(args ...string)[]byte{
+		t.Helper()
+		cmd:=exec.CommandContext(ctx,"docker",args...)
+		out,err:=cmd.Output()
+		if err!=nil{t.Fatalf("isolated rehearsal fixture command %s failed: %v",args[0],err)}
+		return out
+	}
+	container:=strings.TrimSpace(string(docker("run","-d","--network","none","--entrypoint","sleep","--mount","type=bind,source="+repo+",target=/repo,readonly","chezhi-pg18-offline-fixture:ci","600")))
+	defer func(){if err:=exec.Command("docker","rm","-f",container).Run();err!=nil{t.Error("isolated rehearsal container cleanup failed")}}()
+	docker("exec","-u","0",container,"mkdir","-m","700","/tmp/m14-fixture")
+	docker("exec","-u","0",container,"mkdir","-m","700","/tmp/m14-fixture/keys","/tmp/m14-fixture/scratch")
+	docker("cp",received,container+":/tmp/m14-fixture/received")
+	docker("cp",filepath.Join(dir,"active"),container+":/tmp/m14-fixture/keys/active")
+	docker("cp",binary,container+":/tmp/m14-fixture/server")
+	docker("exec","-u","0",container,"chown","-R","postgres:postgres","/tmp/m14-fixture")
+	docker("exec","-u","0",container,"chmod","700","/tmp/m14-fixture/server")
+	args:=[]string{"exec","-u","postgres",container,"python3","/repo/migration/termux/paired-restore.py","/tmp/m14-fixture/received",pairID,digest,"/tmp/m14-fixture/keys","/tmp/m14-fixture/server",binDigest,"/tmp/m14-fixture/scratch","test"}
+	bad:=append([]string(nil),args...)
+	bad[8]=strings.Repeat("0",64)
+	if err:=exec.CommandContext(ctx,"docker",bad...).Run();err==nil{t.Fatal("wrong manifest accepted by isolated rehearsal")}
+	out:=docker(args...)
+	var evidence struct{
+		PairID string `json:"pair_id"`
+		Manifest string `json:"manifest_sha256"`
+		Full bool `json:"full_recovery_receipt"`
+		Delete bool `json:"deletion_authorized"`
+		Checks map[string]bool `json:"checks"`
+		Pending []string `json:"pending"`
+	}
+	if json.Unmarshal(out,&evidence)!=nil||evidence.PairID!=pairID||evidence.Manifest!=digest||evidence.Full||evidence.Delete||len(evidence.Checks)!=5||len(evidence.Pending)!=4{t.Fatal("invalid rehearsal evidence")}
+	for _,ok:=range evidence.Checks{if !ok{t.Fatal("rehearsal check failed")}}
+	if out:=docker("exec","-u","postgres",container,"ls","-A","/tmp/m14-fixture/scratch");len(bytes.TrimSpace(out))!=0{t.Fatal("rehearsal scratch was not cleaned")}
+	t.Log("PASS PAIRED_REHEARSAL actual fresh PG18 private socket cluster, ordinary data and sequences, vault and runtime grants")
 }

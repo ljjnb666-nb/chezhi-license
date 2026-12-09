@@ -681,10 +681,12 @@ jobs:
           CHEZHI_TEST_DATABASE_URL: postgres://postgres:ci_ephemeral_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/chezhi?sslmode=disable
           CHEZHI_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           CHEZHI_TEST_PAIRED_TRANSFER: '1'
+          CHEZHI_TEST_PAIRED_REHEARSAL: '1'
         run: |
           set -euo pipefail
           go test -count=1 -v -run '^TestPostgresCardRecoveryDisasterRestore$/^online_shared_snapshot$' . | tee bin/pg18-paired-end-to-end.txt
           grep -F 'PASS PAIRED_TRANSFER_TO_RESTORE' bin/pg18-paired-end-to-end.txt
+          grep -F 'PASS PAIRED_REHEARSAL' bin/pg18-paired-end-to-end.txt
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
