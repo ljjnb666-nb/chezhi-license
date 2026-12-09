@@ -154,7 +154,9 @@ echo 'fresh_v12_container_origin_and_v2_gateway PASS'
 
 # Stop every writer before changing the namespace anchor. Keep the same
 # external volume and exact fixture signing/recovery inputs.
-docker stop "$prefix-gateway" "$prefix-origin" "$prefix-pg" >/dev/null
+for service in gateway origin pg; do
+    docker stop "$prefix-$service" >/dev/null
+done
 docker rm "$prefix-gateway" "$prefix-origin" "$prefix-pg" >/dev/null
 "${compose[@]}" config --quiet
 "${compose[@]}" up -d --wait --wait-timeout 90
@@ -182,9 +184,10 @@ docker volume inspect "$prefix-data" >/dev/null
 # A missing PG_VERSION must fail rather than silently initialize a new cluster.
 docker volume create "$prefix-empty" >/dev/null
 export CHEZHI_PG_VOLUME="$prefix-empty"
-if "${compose[@]}" run --rm --no-deps postgres; then
+if rejected="$("${compose[@]}" run --rm --no-deps postgres 2>&1)"; then
     echo 'unexpected startup on empty volume' >&2
     exit 1
 fi
+printf '%s\n' "$rejected" | grep -F 'existing PG18 data required' >/dev/null
 export CHEZHI_PG_VOLUME="$prefix-data"
 echo 'compose_existing_pg18_runtime_and_empty_volume_rejection PASS'
