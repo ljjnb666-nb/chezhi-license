@@ -8,6 +8,10 @@ test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 prefix="chezhi-l2-real-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 root="$(mktemp -d "$RUNNER_TEMP/chezhi-l2-real.XXXXXXXX")"
 compose=(docker compose -p "$prefix" -f migration/linux/compose.runtime-candidate.yml --profile runtime)
+admin_compose=(docker compose -p "$prefix" -f migration/linux/compose.runtime-candidate.yml -f migration/linux/compose.admin-candidate.yml --profile runtime --profile admin)
+export CHEZHI_ADMIN_INPUTS="$root/admin"
+export CHEZHI_ADMIN_HOST=admin.fixture.invalid
+export CHEZHI_ADMIN_GATEWAY_IMAGE=chezhi-l2-admin-gateway:ci
 export CHEZHI_PG_VOLUME="$prefix-data"
 export CHEZHI_ORIGIN_INPUTS="$root/runtime"
 export CHEZHI_GATEWAY_INPUTS="$root/gateway"
@@ -15,7 +19,7 @@ export CHEZHI_LICENSE_HOST=license.fixture.invalid
 export CHEZHI_ORIGIN_IMAGE=chezhi-l2-origin:ci
 export CHEZHI_LICENSE_GATEWAY_IMAGE=chezhi-l2-license-gateway:ci
 cleanup() {
-    if test -n "${CHEZHI_PG_IMAGE:-}"; then "${compose[@]}" down --remove-orphans >/dev/null 2>&1 || true; fi
+    if test -n "${CHEZHI_PG_IMAGE:-}"; then "${admin_compose[@]}" down --remove-orphans >/dev/null 2>&1 || true; fi
     docker rm -fv "$prefix-gateway" "$prefix-origin" "$prefix-pg" >/dev/null 2>&1 || true
     docker network rm "$prefix-net" >/dev/null 2>&1 || true
     docker volume rm "$prefix-data" "$prefix-empty" >/dev/null 2>&1 || true
@@ -23,7 +27,7 @@ cleanup() {
 }
 trap cleanup EXIT
 umask 077
-mkdir "$root/setup" "$root/runtime" "$root/gateway"
+mkdir "$root/setup" "$root/runtime" "$root/gateway" "$root/admin"
 migrator="$(openssl rand -hex 32)"
 runtime="$(openssl rand -hex 32)"
 printf '%s' "$migrator" > "$root/pg-password"
@@ -41,6 +45,14 @@ for scope in runtime gateway; do
       -out "$root/$scope/tls-cert" >/dev/null 2>&1
 done
 cp "$root/runtime/tls-cert" "$root/gateway/origin-ca"
+cp "$root/runtime/tls-cert" "$root/admin/origin-ca"
+printf '%s\n' fixture-team "$(printf '%064d' 0)" operator@example.invalid > "$root/admin/access.conf"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=admin.fixture.invalid \
+  -addext subjectAltName=DNS:admin.fixture.invalid -keyout "$root/admin/tls-key" \
+  -out "$root/admin/tls-cert" >/dev/null 2>&1
+cp "$root/admin/tls-cert" "$root/probe-admin-ca"
+chmod 0444 "$root/probe-admin-ca"
+sudo chown -R 65534:65534 "$root/admin"
 # Synthetic initialization inputs only. Production must not copy these
 # world-readable fixture password modes or use a superuser migration login.
 chmod 0444 "$root/pg-password" "$root/runtime-password"
@@ -179,6 +191,39 @@ test "$status" = 404
 status="$(probe -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
     -d '{}' https://127.0.0.1:18445/api/v2/licenses/challenge)"
 case "$status" in 400|403) ;; *) exit 1;; esac
+# Optional isolated admin gateway: no real Access credentials, JWKS egress
+# or public ingress. Test the actual TLS server and fail-closed boundaries.
+"${admin_compose[@]}" config --quiet
+"${admin_compose[@]}" up -d --no-deps admin-gateway
+admin_id="$("${admin_compose[@]}" ps -q admin-gateway)"
+test -n "$admin_id"
+test "$(docker inspect "$admin_id" --format '{{len .HostConfig.PortBindings}}')" = 0
+test "$(docker inspect "$admin_id" --format '{{.Config.User}}')" = 65534:65534
+test "$(docker inspect "$admin_id" --format '{{.HostConfig.ReadonlyRootfs}}')" = true
+test "$(docker inspect "$admin_id" --format '{{.HostConfig.Memory}}')" = 134217728
+test "$(docker inspect "$admin_id" --format '{{len .Mounts}}')" = 1
+test "$(docker inspect "$admin_id" --format '{{(index .Mounts 0).Destination}}')" = /admin
+test "$(docker inspect "$admin_id" --format '{{(index .Mounts 0).RW}}')" = false
+admin_probe() {
+    docker run --rm "${common[@]}" \
+      --mount "type=bind,src=$root/probe-admin-ca,dst=/probe-ca,readonly" \
+      --entrypoint curl chezhi-l2-admin-gateway:ci \
+      --noproxy '*' --cacert /probe-ca --max-time 4 --silent --show-error \
+      --resolve admin.fixture.invalid:18447:127.0.0.1 \
+      -o /dev/null -w '%{http_code}' "$@"
+}
+for i in $(seq 1 15); do
+    if status="$(admin_probe -H 'Host: admin.fixture.invalid' https://admin.fixture.invalid:18447/login)"; then break; fi
+    sleep 1
+done
+test "$status" = 403
+test "$(admin_probe -H 'Host: admin.fixture.invalid' -H 'Cf-Access-Jwt-Assertion: malformed' https://admin.fixture.invalid:18447/login)" = 403
+test "$(admin_probe -H 'Host: foreign.fixture.invalid' https://admin.fixture.invalid:18447/login)" = 404
+test "$(admin_probe -H 'Host: admin.fixture.invalid' https://admin.fixture.invalid:18447/readyz)" = 404
+test "$(admin_probe -H 'Host: admin.fixture.invalid' https://admin.fixture.invalid:18447/api/v2/licenses/challenge)" = 404
+echo 'compose_admin_tls_default_deny_and_mount_isolation PASS'
+"${admin_compose[@]}" stop admin-gateway
+"${admin_compose[@]}" rm -f admin-gateway
 "${compose[@]}" down
 docker volume inspect "$prefix-data" >/dev/null
 # A missing PG_VERSION must fail rather than silently initialize a new cluster.
