@@ -4,7 +4,7 @@ on:
   push:
     branches: [codex/m9-server-management]
   pull_request:
-    paths: ['.github/workflows/m9-server-management.yml', 'server_ops*.go', 'main.go', 'index.html', 'server-ops.html', 'migration/termux/m9/**', 'migration/termux/admin-gateway/**', 'migration/termux/m87-r2/external-*.mjs']
+    paths: ['.github/workflows/m9-server-management.yml', 'cmd/chezhi-server/server_ops*.go', 'cmd/chezhi-server/main.go', 'web/**', 'migration/termux/m9/**', 'migration/termux/admin-gateway/**', 'migration/termux/m87-r2/external-*.mjs']
 
 permissions:
   contents: read
@@ -42,7 +42,7 @@ jobs:
       - name: Android ARM64 server and both gateways
         run: |
           export GOOS=android GOARCH=arm64 CGO_ENABLED=0
-          go build -trimpath -o "$RUNNER_TEMP/chezhi-android" .
+          go build -trimpath -o "$RUNNER_TEMP/chezhi-android" ./cmd/chezhi-server
           go build -trimpath -o "$RUNNER_TEMP/v2-android" ./cmd/license-gateway
           (cd migration/termux/admin-gateway && go build -trimpath -o "$RUNNER_TEMP/admin-android" .)
           for binary in "$RUNNER_TEMP/"{chezhi,v2,admin}-android; do
@@ -81,7 +81,7 @@ jobs:
           install -m 0600 migration/postgres_runtime_grants.sql "$candidate/receiver/migration/"
           install -m 0600 migration/card-reveal/runtime-grants-candidate.sql "$candidate/receiver/migration/card-reveal/"
           install -m 0600 migration/card-reveal/{M14-DEVICE-HANDOFF,M14-PAIRED-BACKUP,PRODUCTION-HANDOFF}.md "$candidate/docs/"
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$candidate/receiver/chezhi-server-linux-amd64" .
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$candidate/receiver/chezhi-server-linux-amd64" ./cmd/chezhi-server
           git rev-parse HEAD > "$candidate/source-commit.txt"
           printf '%s\n' 'UNSIGNED CANDIDATE; no production installation, migration, purge or phone acceptance authorized' > "$candidate/NOTICE"
           for binary in "$candidate/phone/"*android-arm64 "$candidate/receiver/chezhi-server-linux-amd64"; do
@@ -127,5 +127,5 @@ jobs:
           "$RUNNER_TEMP/m9-node/node_modules/.bin/playwright" install --with-deps chromium
       - name: Login, filter, stale state and mobile layout
         run: |
-          go build -o "$RUNNER_TEMP/m9-server" .
+          go build -o "$RUNNER_TEMP/m9-server" ./cmd/chezhi-server
           NODE_PATH="$RUNNER_TEMP/m9-node/node_modules" M9_SERVER_BIN="$RUNNER_TEMP/m9-server" node migration/termux/m9/browser-e2e.cjs

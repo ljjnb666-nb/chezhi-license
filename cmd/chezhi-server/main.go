@@ -1,12 +1,13 @@
 package main
 
 import (
+	webassets "chezhi.local/licenseprototype/web"
+
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -23,21 +24,16 @@ import (
 	"time"
 )
 
-//go:embed admin-ui.js
-var adminJS string
+var adminJS = webassets.AdminJS
 
-//go:embed index.html
-var html string
+var html = webassets.Html
 
-//go:embed server-ops.html
-var opsHTML string
+var opsHTML = webassets.OpsHTML
 
-//go:embed purchase.html
-var purchaseHTML string
+var purchaseHTML = webassets.PurchaseHTML
 var purchasePage = template.Must(template.New("purchase").Parse(purchaseHTML))
 
-//go:embed activate.html
-var activationHTML string
+var activationHTML = webassets.ActivationHTML
 var funcs = template.FuncMap{"plan": plan, "when": when, "localTime": localTime, "status": cardStatus, "money": money, "unitMoney": func(c int) string { return money(int64(c)) }, "channel": channelName, "auditLabel": auditLabel, "roleLabel": roleLabel, "viewAllowed": viewAllowed, "actionAllowed": actionAllowed}
 var page = newAdminPage()
 

@@ -1,10 +1,11 @@
 package main
 
 import (
+	migrationassets "chezhi.local/licenseprototype/migration"
+
 	"context"
 	"crypto/rand"
 	"database/sql"
-	_ "embed"
 	"errors"
 	"os"
 	"time"
@@ -16,8 +17,7 @@ import (
 
 const cardRecoveryMigrationVersion = 12
 
-//go:embed migration/card-reveal/schema-candidate.sql
-var postgresV12Recovery string
+var postgresV12Recovery = migrationassets.PostgresV12Recovery
 
 // Explicit version registration, separate from the V1-V11 db-init path.
 // The version row, schema, policy and runtime grants commit together.

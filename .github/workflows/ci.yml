@@ -94,7 +94,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force bin | Out-Null
           $env:CGO_ENABLED = '0'
-          go build -trimpath -o bin/chezhi-license-win-x64.exe .
+          go build -trimpath -o bin/chezhi-license-win-x64.exe ./cmd/chezhi-server
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           (Get-FileHash bin/chezhi-license-win-x64.exe -Algorithm SHA256).Hash
       - if: runner.os == 'Windows'
@@ -246,7 +246,7 @@ jobs:
           python3 - <<'PY'
           import ast
           import pathlib
-          for path in sorted(pathlib.Path('.').glob('*.py')) + sorted(pathlib.Path('migration').rglob('*.py')):
+          for path in sorted(pathlib.Path('tests/http').glob('*.py')) + sorted(pathlib.Path('migration').rglob('*.py')):
               ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
           print("PYTHON_ACCEPTANCE_SYNTAX_PASS")
           PY
@@ -255,17 +255,17 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p bin
-          CGO_ENABLED=0 go build -trimpath -o bin/chezhi-license-linux-amd64 .
+          CGO_ENABLED=0 go build -trimpath -o bin/chezhi-license-linux-amd64 ./cmd/chezhi-server
           for test in http_smoke.py client_http_smoke.py session_http_smoke.py members_http_smoke.py owner_http_smoke.py; do
             echo "Running $test"
-            timeout 120s python3 "$test" ./bin/chezhi-license-linux-amd64
+            timeout 120s python3 "tests/http/$test" ./bin/chezhi-license-linux-amd64
           done
       - name: Migration and recovery
         run: |
           (cd migration && python3 -m unittest -v)
           timeout 120s python3 migration/runtime_rehearsal.py ./bin/chezhi-license-linux-amd64
       - name: JavaScript syntax
-        run: node --check admin-ui.js
+        run: node --check web/admin-ui.js
 
   repository-hygiene:
     name: Repository hygiene
@@ -375,15 +375,15 @@ jobs:
       - name: Run Chromium tests
         run: |
           mkdir -p bin
-          CGO_ENABLED=0 go build -trimpath -o bin/chezhi-license-linux-amd64 .
+          CGO_ENABLED=0 go build -trimpath -o bin/chezhi-license-linux-amd64 ./cmd/chezhi-server
           export CHEZHI_OFFLINE_BROWSER_FIXTURE="$RUNNER_TEMP/offline-preview.html"
-          go test -run '^TestOfflineActivationPage$' -count=1 .
-          timeout 180s .ci-venv/bin/python browser_e2e.py ./bin/chezhi-license-linux-amd64
+          go test -run '^TestOfflineActivationPage$' -count=1 ./cmd/chezhi-server
+          timeout 180s .ci-venv/bin/python tests/http/browser_e2e.py ./bin/chezhi-license-linux-amd64
       - name: Full UI pre-deployment acceptance matrix
         run: |
           mkdir -p "$RUNNER_TEMP/ui-fixtures" "$RUNNER_TEMP/ui-evidence"
-          CHEZHI_UI_FIXTURE_DIR="$RUNNER_TEMP/ui-fixtures" go test -run '^TestAdminUIAcceptanceFixtures$' -count=1 .
-          timeout 300s .ci-venv/bin/python admin_ui_acceptance.py ./bin/chezhi-license-linux-amd64 "$RUNNER_TEMP/ui-fixtures" "$RUNNER_TEMP/ui-evidence"
+          CHEZHI_UI_FIXTURE_DIR="$RUNNER_TEMP/ui-fixtures" go test -run '^TestAdminUIAcceptanceFixtures$' -count=1 ./cmd/chezhi-server
+          timeout 300s .ci-venv/bin/python tests/http/admin_ui_acceptance.py ./bin/chezhi-license-linux-amd64 "$RUNNER_TEMP/ui-fixtures" "$RUNNER_TEMP/ui-evidence"
       - name: Upload synthetic UI screenshot evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -433,7 +433,7 @@ jobs:
           CHEZHI_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
-          CGO_ENABLED=0 go build -trimpath -o bin/chezhi-license .
+          CGO_ENABLED=0 go build -trimpath -o bin/chezhi-license ./cmd/chezhi-server
           python3 migration/postgres_acceptance.py ./bin/chezhi-license | tee bin/postgres-acceptance.txt
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -473,7 +473,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p bin
-          CGO_ENABLED=0 go build -trimpath -o bin/chezhi-server .
+          CGO_ENABLED=0 go build -trimpath -o bin/chezhi-server ./cmd/chezhi-server
           CGO_ENABLED=0 go build -trimpath -o bin/chezhi-gateway ./cmd/license-gateway
           docker build --tag chezhi-server:ci .
       - name: Install age for isolated encrypted V2 recovery
@@ -545,7 +545,7 @@ jobs:
           git fetch --no-tags --depth=1 origin "$baseline"
           mkdir -p bin/performance "$RUNNER_TEMP/chezhi-audited"
           git archive "$baseline" | tar -x -C "$RUNNER_TEMP/chezhi-audited"
-          CGO_ENABLED=0 go build -trimpath -o "$PWD/bin/performance/optimized" .
+          CGO_ENABLED=0 go build -trimpath -o "$PWD/bin/performance/optimized" ./cmd/chezhi-server
           target="$PWD/bin/performance/audited"
           (cd "$RUNNER_TEMP/chezhi-audited" && CGO_ENABLED=0 go build -trimpath -o "$target" .)
       - name: Repeated identical HTTPS profiles and EXPLAIN ANALYZE BUFFERS
@@ -624,7 +624,7 @@ jobs:
           set -euo pipefail
           for script in migration/termux/*.sh; do bash -n "$script"; done
           mkdir -p bin/termux-staging/migration/termux
-          CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -o bin/termux-staging/chezhi-server-android-arm64 .
+          CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -trimpath -o bin/termux-staging/chezhi-server-android-arm64 ./cmd/chezhi-server
           readelf -h bin/termux-staging/chezhi-server-android-arm64 | grep -E 'Machine:.*AArch64'
           go version -m bin/termux-staging/chezhi-server-android-arm64 | tee bin/termux-staging/build-info.txt
           grep -F 'GOOS=android' bin/termux-staging/build-info.txt
@@ -680,7 +680,7 @@ jobs:
           docker image inspect postgres:18.7-alpine --format '{{json .RepoDigests}}'
           docker exec "$CHEZHI_TEST_POSTGRES_CONTAINER" postgres --version
           go test -race -run '^TestPostgres' -count=1 -v ./... | tee bin/pg18-test.txt
-          CGO_ENABLED=0 go build -trimpath -o bin/chezhi-license .
+          CGO_ENABLED=0 go build -trimpath -o bin/chezhi-license ./cmd/chezhi-server
           python3 migration/postgres_acceptance.py ./bin/chezhi-license | tee bin/pg18-acceptance.txt
       - name: Native log rotation on a separate disposable PostgreSQL 18 cluster
         run: |
@@ -724,7 +724,7 @@ jobs:
           CHEZHI_TEST_PAIRED_REHEARSAL: '1'
         run: |
           set -euo pipefail
-          go test -count=1 -v -run '^TestPostgresCardRecoveryDisasterRestore$/^online_shared_snapshot$' . | tee bin/pg18-paired-end-to-end.txt
+          go test -count=1 -v -run '^TestPostgresCardRecoveryDisasterRestore$/^online_shared_snapshot$' ./cmd/chezhi-server | tee bin/pg18-paired-end-to-end.txt
           grep -F 'PASS PAIRED_TRANSFER_TO_RESTORE' bin/pg18-paired-end-to-end.txt
           grep -F 'PASS PAIRED_REHEARSAL' bin/pg18-paired-end-to-end.txt
           grep -F 'PASS PAIRED_LIFECYCLE' bin/pg18-paired-end-to-end.txt

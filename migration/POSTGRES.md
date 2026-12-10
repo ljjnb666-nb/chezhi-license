@@ -10,7 +10,7 @@ $env:CHEZHI_LOCAL_DB_PORT = '55432'
 $env:CHEZHI_LOCAL_DB_PASSWORD = [guid]::NewGuid().ToString('N')
 docker compose up -d --wait
 New-Item -ItemType Directory -Force bin | Out-Null
-go build -o bin/chezhi-license.exe .
+go build -o bin/chezhi-license.exe ./cmd/chezhi-server
 $env:CHEZHI_DATABASE_URL = "postgres://chezhi_migrator:$($env:CHEZHI_LOCAL_DB_PASSWORD)@127.0.0.1:$($env:CHEZHI_LOCAL_DB_PORT)/chezhi?sslmode=disable"
 .\bin\chezhi-license.exe db-init
 .\bin\chezhi-license.exe db-check --migrator

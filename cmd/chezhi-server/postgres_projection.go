@@ -1,26 +1,23 @@
 package main
 
 import (
+	migrationassets "chezhi.local/licenseprototype/migration"
+
 	"context"
 	"database/sql"
-	_ "embed"
 	"errors"
 	"sync/atomic"
 
 	"github.com/lib/pq"
 )
 
-//go:embed migration/m12-projection/schema.sql
-var projectionSchema string
+var projectionSchema = migrationassets.ProjectionSchema
 
-//go:embed migration/m12-projection/rebuild.sql
-var projectionRebuild string
+var projectionRebuild = migrationassets.ProjectionRebuild
 
-//go:embed migration/m12-projection/overview.sql
-var projectionOverview string
+var projectionOverview = migrationassets.ProjectionOverview
 
-//go:embed migration/m12-projection/orders.sql
-var projectionOrders string
+var projectionOrders = migrationassets.ProjectionOrders
 
 var errProjection = errors.New("PostgreSQL dashboard projection is unavailable or out of sync")
 

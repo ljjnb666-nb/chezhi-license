@@ -4,7 +4,7 @@ ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY . .
-RUN go build -trimpath -ldflags="-s -w" -o /chezhi-license .
+RUN go build -trimpath -ldflags="-s -w" -o /chezhi-license ./cmd/chezhi-server
 
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

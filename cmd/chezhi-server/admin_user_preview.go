@@ -1,17 +1,16 @@
 package main
 
 import (
-	_ "embed"
+	webassets "chezhi.local/licenseprototype/web"
+
 	"html/template"
 	"net/http"
 	"log"
 )
 
 // Separate read-only templates never invoke the legacy activation handler.
-//go:embed admin_preview_activate.html
-var adminPreviewActivateHTML string
-//go:embed admin_preview_purchase.html
-var adminPreviewPurchaseHTML string
+var adminPreviewActivateHTML = webassets.AdminPreviewActivateHTML
+var adminPreviewPurchaseHTML = webassets.AdminPreviewPurchaseHTML
 
 var adminPreviewActivate = template.Must(template.New("admin-preview-activate").Parse(adminPreviewActivateHTML))
 var adminPreviewPurchase = template.Must(template.New("admin-preview-purchase").Parse(adminPreviewPurchaseHTML))
