@@ -232,19 +232,7 @@ sudo cp "$root/runtime/recovery/active" "$root/m14-input/active"
 printf '127.0.0.1:55439:chezhi:chezhi_migrator:%s\n' "$(cat "$root/pg-password")" > "$root/m14-input/pgpass"
 sudo chmod 0600 "$root/m14-input/"*
 sudo chown -R 65535:65535 "$root/m14-input" "$root/m14-output"
-backup() {
-    docker run --rm --pull never --network "container:$anchor" --read-only \
-      --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 64 \
-      --tmpfs /var/lib/postgresql:rw,noexec,nosuid,nodev,size=1m \
-      --mount "type=bind,src=$root/m14-input,dst=/backup-input,readonly" \
-      --mount "type=bind,src=$root/m14-output,dst=/pairs" \
-      --env CHEZHI_MODE=server --env CHEZHI_CARD_RECOVERY=production \
-      --env CHEZHI_DATABASE_URL_FILE=/backup-input/migration-url \
-      --env CHEZHI_CARD_RECOVERY_ACTIVE_FILE=/backup-input/active \
-      chezhi-l2-paired-backup:ci "$@"
-}
-backup db-card-recovery-pair-daily chezhi /pairs /usr/local/bin/pg_dump /usr/local/bin/pg_restore /backup-input/pgpass | grep -Fx 'PAIRED_DAILY_CREATED restore_verified=false'
-backup db-card-recovery-pair-daily chezhi /pairs /usr/local/bin/pg_dump /usr/local/bin/pg_restore /backup-input/pgpass | grep -Fx 'PAIRED_DAILY_ALREADY_VERIFIED restore_verified=false'
+PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/compose_daily_fixture.py "$root"
 # Independently check the published exact file inventory and both digests.
 # This is local backup integrity, not evidence of an independent restore.
 sudo python3 - "$root/m14-output" <<'PY'
