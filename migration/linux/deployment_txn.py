@@ -14,6 +14,7 @@ from compose_plan import HEX, IDENTITY, Hold, canonical_path, exact_keys, requir
 SCHEMA = "chezhi.compose.transaction.v1"
 LOCK = "transaction.lock"
 STATE = "transaction.json"
+ARCHIVE_PREFIX = "committed-"
 MAX_STATE = 16384
 # Plans are ordered contracts, not implemented production actions.
 START = ("verify_identity", "start_database", "verify_database",
@@ -74,9 +75,9 @@ def open_directory(path):
         os.close(fd)
 
 
-def read_state(directory):
+def read_state(directory, name=STATE):
     try:
-        fd = os.open(STATE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory)
     except FileNotFoundError:
         return None
     with os.fdopen(fd, "rb") as stream:
@@ -90,7 +91,7 @@ def read_state(directory):
     return validate(data)
 
 
-def save_state(directory, record):
+def save_state(directory, record, destination=STATE):
     validate(record)
     raw = (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode()
     require(len(raw) <= MAX_STATE, "journal_size")
@@ -103,13 +104,26 @@ def save_state(directory, record):
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(name, STATE, src_dir_fd=directory, dst_dir_fd=directory)
+        os.replace(name, destination, src_dir_fd=directory, dst_dir_fd=directory)
         os.fsync(directory)
     finally:
         try:
             os.unlink(name, dir_fd=directory)
         except FileNotFoundError:
             pass
+
+
+def archive_name(transaction_id):
+    require(match(IDENTITY, transaction_id), "journal_archive_id")
+    return ARCHIVE_PREFIX + transaction_id + ".json"
+
+
+def archive_record(directory, transaction_id):
+    record = read_state(directory, archive_name(transaction_id))
+    if record is not None:
+        require(record["phase"] == "committed" and record["transaction_id"] == transaction_id,
+                "journal_archive_invalid")
+    return record
 
 
 class Journal:
@@ -142,7 +156,53 @@ class Journal:
                         ("transaction_id", "deployment_id", "manifest_sha256", "operation")),
                     "journal_existing_transaction_hold")
             return old
+        require(not any(name.startswith(ARCHIVE_PREFIX) for name in os.listdir(self.directory)),
+                "journal_missing_with_history")
         self.write(candidate)
+        return candidate
+
+    def begin_next(self, previous_id, transaction_id, deployment_id, manifest_sha256, operation):
+        """Rotate a completed start/stop transaction under the same lock.
+
+        Only the same deployment and manifest may continue. Upgrade rotation,
+        history pruning and arbitrary rollback remain outside this contract.
+        """
+        require(match(IDENTITY, previous_id) and previous_id != transaction_id,
+                "journal_predecessor_required")
+        candidate = validate(dict(schema=SCHEMA, transaction_id=transaction_id,
+                                  deployment_id=deployment_id, manifest_sha256=manifest_sha256,
+                                  operation=operation, phase="ready", receipts=[]))
+        require(operation in ("start", "stop"), "journal_rotation_operation")
+        old = self.read()
+        require(old is not None, "journal_missing")
+        require((old["deployment_id"], old["manifest_sha256"]) == (deployment_id, manifest_sha256),
+                "journal_binding_mismatch")
+        predecessor = archive_record(self.directory, previous_id)
+        if old["transaction_id"] == transaction_id:
+            # Idempotent retry after current-record replacement, never replay effects.
+            require(predecessor is not None and predecessor["deployment_id"] == deployment_id
+                    and predecessor["manifest_sha256"] == manifest_sha256
+                    and predecessor["operation"] in ("start", "stop")
+                    and predecessor["operation"] != operation and old["operation"] == operation,
+                    "journal_predecessor_mismatch")
+            return old
+        require(old["transaction_id"] == previous_id and old["phase"] == "committed"
+                and old["operation"] in ("start", "stop") and old["operation"] != operation,
+                "journal_predecessor_not_committed_or_wrong_operation")
+        require(archive_record(self.directory, transaction_id) is None, "journal_history_replay")
+        if predecessor is not None:
+            require(predecessor == old, "journal_archive_conflict")
+        try:
+            # Archive first. If interrupted before the next current record is
+            # durable, the old record and its exact archive permit a safe retry.
+            if predecessor is None:
+                save_state(self.directory, old, archive_name(previous_id))
+            else:
+                os.fsync(self.directory)
+            self.write(candidate)
+        except BaseException:
+            self.live = False
+            raise
         return candidate
 
     def bound(self, transaction_id, deployment_id, manifest_sha256):

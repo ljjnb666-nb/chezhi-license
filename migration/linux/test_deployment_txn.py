@@ -216,5 +216,87 @@ class TransactionTests(unittest.TestCase):
             self.assertIsNone(j.read())
 
 
+
+    def finish(self, journal, binding, operation):
+        journal.begin(*binding, operation)
+        while journal.read()["phase"] != "committed":
+            journal.advance(*binding, lambda *_: None, lambda *_: EVIDENCE)
+
+    def test_rotate_single_controller_and_reject_history_replay(self):
+        other = ("e"*32, *BINDING[1:])
+        with t.locked(self.directory) as j:
+            self.finish(j, BINDING, "stop")
+            old = j.read()
+            j.begin_next(BINDING[0], *other, "start")
+            self.assertEqual(t.archive_record(j.directory, BINDING[0]), old)
+            self.assertEqual(j.begin_next(BINDING[0], *other, "start"), j.read())
+            self.finish(j, other, "start")
+            with self.assertRaisesRegex(Hold, "journal_history_replay"):
+                j.begin_next(other[0], *BINDING, "stop")
+            self.assertEqual(j.read()["transaction_id"], other[0])
+
+    def test_rotation_rejects_pending_foreign_and_same_direction(self):
+        other = ("e"*32, *BINDING[1:])
+        with t.locked(self.directory) as j:
+            j.begin(*BINDING, "stop")
+            with self.assertRaises(Hold):
+                j.begin_next(BINDING[0], *other, "start")
+            self.finish(j, BINDING, "stop")
+            for previous, binding, op in ((BINDING[0], other, "stop"),
+                                           ("f"*32, other, "start"),
+                                           (BINDING[0], (other[0],"f"*32,other[2]), "start"),
+                                           (BINDING[0], (other[0],other[1],"f"*64), "start"),
+                                           (BINDING[0], other, "upgrade")):
+                with self.subTest(previous=previous,op=op), self.assertRaises(Hold):
+                    j.begin_next(previous, *binding, op)
+            self.assertEqual(j.read()["transaction_id"], BINDING[0])
+
+    def test_rotation_archive_then_failed_current_write_can_resume(self):
+        other = ("e"*32, *BINDING[1:])
+        with t.locked(self.directory) as j:
+            self.finish(j, BINDING, "stop")
+            old = j.read()
+            real_save = t.save_state
+            def save(directory, record, destination=t.STATE):
+                if destination == t.STATE:
+                    raise OSError("fixture interrupted before new current record")
+                return real_save(directory, record, destination)
+            with patch.object(t, "save_state", side_effect=save), self.assertRaises(OSError):
+                j.begin_next(BINDING[0], *other, "start")
+            with self.assertRaises(Hold):
+                j.read()
+        with t.locked(self.directory) as j:
+            self.assertEqual(j.read(), old)
+            self.assertEqual(t.archive_record(j.directory, BINDING[0]), old)
+            j.begin_next(BINDING[0], *other, "start")
+            self.assertEqual(j.read()["transaction_id"], other[0])
+
+    def test_archive_conflict_and_missing_current_hold(self):
+        other = ("e"*32, *BINDING[1:])
+        with t.locked(self.directory) as j:
+            self.finish(j, BINDING, "stop")
+            old = j.read()
+            conflicting = dict(old, receipts=[dict(r,evidence_sha256="f"*64) for r in old["receipts"]])
+            t.save_state(j.directory, conflicting, t.archive_name(BINDING[0]))
+            with self.assertRaisesRegex(Hold, "journal_archive_conflict"):
+                j.begin_next(BINDING[0], *other, "start")
+            self.assertEqual(j.read(), old)
+        (Path(self.directory)/t.STATE).unlink()
+        with t.locked(self.directory) as j:
+            with self.assertRaisesRegex(Hold, "journal_missing_with_history"):
+                j.begin(*other, "start")
+
+    def test_archive_symlink_is_not_overwritten(self):
+        other = ("e"*32, *BINDING[1:])
+        with t.locked(self.directory) as j:
+            self.finish(j, BINDING, "stop")
+            target = Path(self.directory)/"foreign"
+            target.write_text("untouched")
+            (Path(self.directory)/t.archive_name(BINDING[0])).symlink_to(target)
+            with self.assertRaises(OSError):
+                j.begin_next(BINDING[0], *other, "start")
+            self.assertEqual(target.read_text(), "untouched")
+
+
 if __name__ == "__main__":
     unittest.main()

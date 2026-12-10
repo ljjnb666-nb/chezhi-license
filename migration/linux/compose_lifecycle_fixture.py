@@ -235,13 +235,16 @@ class Fixture:
         return digest([binding, step, self.ids, self.system_id])
 
 
-def execute(fixture, operation, *, interrupt=False):
-    # Separate fixture journals only. Production archival/rotation is not implemented.
-    directory = fixture.root/("txn-"+operation)
-    directory.mkdir(mode=0o700)
+def execute(fixture, operation, *, interrupt=False, previous_id=None):
+    directory = fixture.root/"controller"
+    if previous_id is None:
+        directory.mkdir(mode=0o700)
     binding = (secrets.token_hex(16), fixture.deployment_id, fixture.manifest)
     with locked(str(directory)) as journal:
-        journal.begin(*binding, operation)
+        if previous_id is None:
+            journal.begin(*binding, operation)
+        else:
+            journal.begin_next(previous_id, *binding, operation)
         if interrupt:
             def apply(step, context):
                 fixture.apply(step, context)
@@ -275,14 +278,29 @@ def execute(fixture, operation, *, interrupt=False):
     require(report["state"] == "committed" and report["completed_steps"] == report["total_steps"],
             "fixture_transaction_not_committed")
     print("compose_transaction_"+operation+" PASS", flush=True)
+    return binding[0]
 
 
 def main():
     require(len(sys.argv) == 2, "fixture_root_required")
     fixture = Fixture(Path(sys.argv[1]))
-    execute(fixture, "stop", interrupt=True)
+    stopped = execute(fixture, "stop", interrupt=True)
     require(fixture.all_stopped(SERVICES), "fixture_stop_incomplete")
-    execute(fixture, "start")
+    started = execute(fixture, "start", previous_id=stopped)
+    with locked(str(fixture.root/"controller")) as journal:
+        from deployment_txn import archive_record
+        old = archive_record(journal.directory, stopped)
+        require(old is not None and old["operation"] == "stop" and old["phase"] == "committed",
+                "fixture_stop_archive_missing")
+        require(journal.read()["transaction_id"] == started and journal.read()["phase"] == "committed",
+                "fixture_current_transaction_mismatch")
+        try:
+            journal.begin_next(started, stopped, fixture.deployment_id, fixture.manifest, "stop")
+        except Hold as exc:
+            require(str(exc) == "journal_history_replay", "fixture_unexpected_history_error")
+        else:
+            raise Hold("fixture_history_replay_not_blocked")
+    print("compose_transaction_single_controller_archive PASS", flush=True)
     require(fixture.all_running(SERVICES) and fixture.database_identity() == fixture.system_id,
             "fixture_restart_identity_changed")
     print("compose_transaction_restart_same_pg18_identity PASS", flush=True)
