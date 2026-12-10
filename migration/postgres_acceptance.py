@@ -278,7 +278,7 @@ def main():
             sql(database, stdin=grants)
             runtime = environment(database, runtime_role)
             cli(database, "db-check", "--runtime", env=runtime)
-            subprocess.run([sys.executable, str(root / script), executable], check=True, timeout=120, env=runtime)
+            subprocess.run([sys.executable, str(root / "tests" / "http" / script), executable], check=True, timeout=120, env=runtime)
             print(f"PASS restricted PostgreSQL runtime {script}", flush=True)
 
         sql(source, stdin=grants)

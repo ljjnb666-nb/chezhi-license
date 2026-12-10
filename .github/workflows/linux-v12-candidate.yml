@@ -4,7 +4,7 @@ on:
   push:
     branches: [codex/linux-v12-deployment]
   pull_request:
-    paths: ['.github/workflows/linux-v12-candidate.yml', 'migration/linux/**', '**.go', 'go.mod', 'go.sum', 'migration/termux/paired-*.py', 'migration/termux/admin-gateway/**']
+    paths: ['.github/workflows/linux-v12-candidate.yml', 'migration/linux/**', '**.go', 'cmd/chezhi-server/**', 'web/**', 'database/**', 'go.mod', 'go.sum', 'migration/termux/paired-*.py', 'migration/termux/admin-gateway/**']
 
 permissions:
   contents: read
@@ -37,7 +37,7 @@ jobs:
           candidate="$RUNNER_TEMP/chezhi-linux-v12"
           mkdir -p "$candidate/migration/termux" "$candidate/migration/card-reveal" "$candidate/migration/linux"
           export CGO_ENABLED=0 GOOS=linux GOARCH=amd64
-          go build -trimpath -o "$candidate/chezhi-server" .
+          go build -trimpath -o "$candidate/chezhi-server" ./cmd/chezhi-server
           go build -trimpath -o "$candidate/chezhi-license-gateway" ./cmd/license-gateway
           (cd migration/termux/admin-gateway && go test ./... && go build -trimpath -o "$candidate/chezhi-admin-gateway" .)
           cc -O2 -Wall -Wextra -Werror migration/termux/admin-gateway/android-resolver/resolve-jwks.c -o "$candidate/resolve-jwks"

@@ -1,9 +1,10 @@
 package main
 
 import (
+	webassets "chezhi.local/licenseprototype/web"
+
 	"context"
 	"crypto/subtle"
-	_ "embed"
 	"encoding/hex"
 	"errors"
 	"html/template"
@@ -13,8 +14,7 @@ import (
 	"time"
 )
 
-//go:embed login.html
-var loginHTML string
+var loginHTML = webassets.LoginHTML
 var loginPage = template.Must(template.New("login").Parse(loginHTML))
 
 const sessionCookie = "chezhi_admin"

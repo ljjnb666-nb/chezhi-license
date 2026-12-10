@@ -1,6 +1,6 @@
 import os, subprocess, tempfile, signal, sys, re, urllib.request, urllib.parse, urllib.error, http.cookiejar, zipfile, io, json, hashlib
 from pathlib import Path
-sys.path.insert(0,str(Path(__file__).resolve().parent/"migration"))
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"migration"))
 from restore_backup import restore
 with tempfile.TemporaryDirectory() as d:
     p=subprocess.Popen([sys.argv[1],d],stdout=subprocess.PIPE,text=True)

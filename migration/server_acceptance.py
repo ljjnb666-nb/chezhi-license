@@ -31,10 +31,21 @@ def run(args, **kwargs):
     return subprocess.run(args, text=True, check=True, timeout=kwargs.pop("timeout", 60), **kwargs)
 
 
+# The OS may return the same ephemeral port after a previous bind is
+# closed. Never reuse a previously selected port in this test run.
+# External bind races still fail the acceptance; no request is retried.
+_selected_ports = set()
+
+
 def port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    for _ in range(64):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            candidate = s.getsockname()[1]
+            if candidate not in _selected_ports:
+                _selected_ports.add(candidate)
+                return candidate
+    raise RuntimeError("cannot allocate distinct fixture ports")
 
 
 def eventually(check, timeout=12):
@@ -124,7 +135,7 @@ class Client:
 
 
 @contextmanager
-def instance(binary, env, diagnostic, ready_path="/readyz", structured=True):
+def instance(binary, env, diagnostic, ready_path="/readyz", structured=True, public=None):
     with tempfile.TemporaryFile(mode="w+b") as logs:
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
         p = subprocess.Popen([binary], env=env, stdout=logs, stderr=logs, creationflags=flags)
@@ -133,9 +144,19 @@ def instance(binary, env, diagnostic, ready_path="/readyz", structured=True):
                 if p.poll() is not None:
                     logs.seek(0)
                     raise RuntimeError(f"instance exited: {logs.read().decode(errors='replace')}")
-                return diagnostic.request(ready_path)[0] == 200
+                if diagnostic.request(ready_path)[0] != 200:
+                    return False
+                if public is not None and public.request("/healthz")[0] != 200:
+                    return False
+                return p.poll() is None
             eventually(ready)
             yield logs
+            if p.poll() is not None:
+                raise RuntimeError(f"fixture instance exited before controlled shutdown: {p.returncode}")
+        except BaseException as exc:
+            if p.poll() is not None:
+                exc.add_note(f"fixture process exit status: {p.returncode}")
+            raise
         finally:
             if p.poll() is None:
                 p.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
@@ -812,12 +833,12 @@ def main():
                 assert password not in failure.stdout + failure.stderr and runtime_password not in failure.stdout + failure.stderr
             print("PASS invalid configuration rejected; explicit offline owner initialization and role preflight", flush=True)
 
-            with instance(binary, env_a, da) as log_a, ExitStack() as peer:
-                log_b = peer.enter_context(instance(binary, env_b, db))
+            with instance(binary, env_a, da, public=a) as log_a, ExitStack() as peer:
+                log_b = peer.enter_context(instance(binary, env_b, db, public=b))
                 def restart():
                     nonlocal log_b
                     peer.close()
-                    log_b = peer.enter_context(instance(binary, env_b, db))
+                    log_b = peer.enter_context(instance(binary, env_b, db, public=b))
                 cookie, valid_key, device, password = test_cluster(a, b, da, sql, password, restart)
                 if not baseline and os.getenv("CHEZHI_BENCHMARK_ONLY")!="1":
                     live_local=cli(dict(env_a,CHEZHI_MODE="local",CHEZHI_STORAGE="postgres",
