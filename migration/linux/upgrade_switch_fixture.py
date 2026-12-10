@@ -1,8 +1,8 @@
 """Hosted-only durable full upgrade rehearsal; not production rotation.
 
-The separate journal is confined to the disposable hosted project. The old
-controller remains the verified predecessor; the outer shell supplies the
-actual M14 fresh pair and networkless restore report between journal steps.
+The canonical journal archives the verified predecessor in the disposable
+hosted project; the outer shell supplies the actual M14 fresh pair and
+networkless restore report between journal steps.
 Candidate origin is metadata-only, not a new business version.
 """
 import json
@@ -258,26 +258,38 @@ def prepare(root,tid):
         meta=dict(binding=[tid,f.deployment_id,f.manifest],old_ids=f.ids,old_images=f.image_ids,
                   candidate_id=f.run(["image","inspect","--format","{{.Id}}",candidate_tag()]),
                   db_digest=f.trusted_db_digest,system_id=f.system_id,predecessor=predecessor)
-        path=root/"upgrade-controller"
-        path.mkdir(mode=0o700)
         a=Upgrade(root,meta)
-        with txn.locked(str(path)) as journal:
-            txn.save_private_json(journal.directory,meta,META)
-            journal.begin(*a.binding,"upgrade")
-            for _ in range(PAIR):
-                journal.advance(*a.binding,a.apply,a.observe)
-            require(journal.read()["phase"]=="ready" and len(journal.read()["receipts"])==PAIR,
-                    "upgrade_fixture_pair_boundary")
+        txn.save_private_json(original.directory,meta,META)
+        original.begin_upgrade(predecessor["transaction_id"],*a.binding,transition(meta))
+        for _ in range(PAIR):
+            original.advance(*a.binding,a.apply,a.observe)
+        require(original.read()["phase"]=="ready" and len(original.read()["receipts"])==PAIR,
+                "upgrade_fixture_pair_boundary")
     print("compose_upgrade_journal_quiesced_before_pair PASS",flush=True)
 
 
+def transition(meta):
+    # Synthetic release identities for this metadata-only hosted candidate.
+    # Production must use verified signed release and compatibility digests.
+    images=meta["old_images"]
+    candidate=dict(images,origin=meta["candidate_id"])
+    return dict(old_release_sha256=base.digest(images),
+                new_release_sha256=base.digest(candidate),
+                new_manifest_sha256=base.digest(["fixture-manifest",meta["binding"][1],candidate]),
+                old_sequence=1,new_sequence=2,compatibility_sha256=base.digest(["fixture-compat",meta]))
+
+
 def finish(root,pair,resume):
-    path=root/"upgrade-controller"
+    path=root/"controller"
     meta=json.loads(trust.read_regular(path/META,16384,private=True))
     a=Upgrade(root,meta,pair)
-    with txn.locked(str(root/"controller")) as original,txn.locked(str(path)) as journal:
-        require(original.read()==meta["predecessor"],"upgrade_fixture_predecessor_changed")
+    with txn.locked(str(path)) as journal:
+        require(txn.archive_record(journal.directory,meta["predecessor"]["transaction_id"])==meta["predecessor"],
+                "upgrade_fixture_predecessor_changed")
         record=journal.read()
+        require(record.get("upgrade_transition")==transition(meta) and
+                record.get("previous_transaction_id")==meta["predecessor"]["transaction_id"],
+                "upgrade_fixture_transition_changed")
         ids=a.revalidate(record)
         if resume:
             require(record["phase"]=="pending" and len(record["receipts"])==SWITCH,
@@ -320,7 +332,11 @@ def finish(root,pair,resume):
                 "upgrade_fixture_final_identity")
         require(a.effects==list(STEPS[SWITCH+1:]),"upgrade_fixture_unexpected_effects")
         print("compose_upgrade_restart_same_postgres_and_gateway_health PASS",flush=True)
+        require(committed["upgrade_transition"]["new_sequence"]==2 and
+                txn.archive_record(journal.directory,meta["predecessor"]["transaction_id"])==meta["predecessor"],
+                "upgrade_fixture_archived_transition")
         print("compose_upgrade_full_journal_cold_resume PASS",flush=True)
+        print("compose_upgrade_canonical_controller_rotation PASS",flush=True)
 
 
 if __name__=="__main__":

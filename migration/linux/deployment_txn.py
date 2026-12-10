@@ -50,10 +50,26 @@ def match(pattern, value):
     return isinstance(value, str) and pattern.fullmatch(value) is not None
 
 
+UPGRADE_FIELDS=("old_release_sha256","new_release_sha256","new_manifest_sha256",
+                "old_sequence","new_sequence","compatibility_sha256")
+
+
+def validate_upgrade_transition(value,old_manifest):
+    require(exact_keys(value,UPGRADE_FIELDS),"journal_upgrade_transition_fields")
+    for field in ("old_release_sha256","new_release_sha256","new_manifest_sha256","compatibility_sha256"):
+        require(match(HEX,value[field]) and value[field]!="0"*64,"journal_upgrade_transition_digest")
+    require(value["old_release_sha256"]!=value["new_release_sha256"] and
+            value["new_manifest_sha256"]!=old_manifest,"journal_upgrade_same_release")
+    require(type(value["old_sequence"]) is int and type(value["new_sequence"]) is int and
+            1<=value["old_sequence"]<value["new_sequence"]<2**63,"journal_upgrade_sequence")
+    return value
+
+
 def validate(record):
     fields = ("schema", "transaction_id", "deployment_id", "manifest_sha256",
               "operation", "phase", "receipts")
-    require(exact_keys(record, fields) or exact_keys(record, fields + ("previous_transaction_id",)),
+    require(exact_keys(record, fields) or exact_keys(record, fields + ("previous_transaction_id",))
+            or exact_keys(record,fields+("previous_transaction_id","upgrade_transition")),
             "journal_field_contract")
     require(record["schema"] == SCHEMA, "journal_schema")
     require(match(IDENTITY, record["transaction_id"]) and match(IDENTITY, record["deployment_id"])
@@ -61,8 +77,11 @@ def validate(record):
     op = record["operation"]
     require(isinstance(op, str) and op in PLANS, "journal_operation")
     if "previous_transaction_id" in record:
-        require(op in ("start", "stop") and match(IDENTITY, record["previous_transaction_id"])
-                and record["previous_transaction_id"] != record["transaction_id"], "journal_predecessor_binding")
+        require(op in ("start","stop","upgrade") and match(IDENTITY,record["previous_transaction_id"])
+                and record["previous_transaction_id"]!=record["transaction_id"],"journal_predecessor_binding")
+        require(("upgrade_transition" in record)==(op=="upgrade"),"journal_upgrade_transition_required")
+        if op=="upgrade":
+            validate_upgrade_transition(record["upgrade_transition"],record["manifest_sha256"])
     phase = record["phase"]
     require(phase in ("ready", "pending", "committed"), "journal_phase")
     steps = PLANS[op]
@@ -173,7 +192,9 @@ class Journal:
             predecessor = archive_record(self.directory, record["previous_transaction_id"])
             require(predecessor is not None and predecessor["deployment_id"] == record["deployment_id"]
                     and predecessor["manifest_sha256"] == record["manifest_sha256"]
-                    and allowed_transition(predecessor["operation"], record["operation"]),
+                    and (predecessor["operation"] in RUNNING_OPERATIONS
+                         if record["operation"]=="upgrade" else
+                         allowed_transition(predecessor["operation"],record["operation"])),
                     "journal_predecessor_missing_or_invalid")
         return record
 
@@ -249,6 +270,44 @@ class Journal:
             self.write(candidate)
         except BaseException:
             self.live = False
+            raise
+        return candidate
+
+    def begin_upgrade(self,previous_id,transaction_id,deployment_id,manifest_sha256,transition):
+        """Archive a committed running predecessor and pin a forward candidate.
+
+        This is a journal operation only. Independently verified signed release,
+        compatibility, operator approval and fencing remain caller obligations.
+        The old manifest stays the transaction binding for its entire lifetime;
+        generic start/stop rotation is deliberately not enabled after upgrade.
+        """
+        require(self.live,"journal_lock_required")
+        require_backup_clear(self.directory)
+        candidate=validate(dict(schema=SCHEMA,transaction_id=transaction_id,
+                      deployment_id=deployment_id,manifest_sha256=manifest_sha256,
+                      operation="upgrade",phase="ready",receipts=[],
+                      previous_transaction_id=previous_id,upgrade_transition=dict(transition)))
+        old=self.read()
+        require(old is not None and (old["deployment_id"],old["manifest_sha256"])==
+                (deployment_id,manifest_sha256),"journal_upgrade_predecessor_binding")
+        predecessor=archive_record(self.directory,previous_id)
+        if old["transaction_id"]==transaction_id:
+            require(old["operation"]=="upgrade" and old.get("previous_transaction_id")==previous_id
+                    and old.get("upgrade_transition")==candidate["upgrade_transition"]
+                    and predecessor is not None,"journal_upgrade_candidate_changed")
+            return old
+        require(old["transaction_id"]==previous_id and old["phase"]=="committed" and
+                old["operation"] in RUNNING_OPERATIONS,"journal_upgrade_predecessor")
+        require(archive_record(self.directory,transaction_id) is None,"journal_history_replay")
+        require(predecessor is None or predecessor==old,"journal_archive_conflict")
+        try:
+            if predecessor is None:
+                save_state(self.directory,old,archive_name(previous_id))
+            else:
+                os.fsync(self.directory)
+            self.write(candidate)
+        except BaseException:
+            self.live=False
             raise
         return candidate
 
@@ -336,6 +395,9 @@ def status(path):
         report.update(operation=record["operation"], completed_steps=count, total_steps=len(steps),
                       next_step=steps[count] if count < len(steps) else None,
                       reconciliation_required=record["phase"] == "pending")
+        if "upgrade_transition" in record:
+            report.update(candidate_release_sequence=record["upgrade_transition"]["new_sequence"],
+                          post_upgrade_rotation_hold=record["phase"]=="committed")
     return report
 
 
