@@ -17,7 +17,7 @@ ACT="e"*32
 NEW="3"*64
 DAY="2026-12-10"
 EVIDENCE="9"*64
-T=dict(old_release_sha256="1"*64,new_release_sha256="2"*64",new_manifest_sha256=NEW,
+T=dict(old_release_sha256="1"*64,new_release_sha256="2"*64,new_manifest_sha256=NEW,
        old_sequence=1,new_sequence=2,compatibility_sha256="4"*64)
 
 
