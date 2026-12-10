@@ -48,12 +48,13 @@ jobs:
       - name: Build candidate service images and verify non-root entrypoints
         run: |
           set -euo pipefail
-          for target in origin license-gateway admin-gateway; do
+          for target in origin license-gateway admin-gateway paired-backup; do
             docker build -f migration/linux/Dockerfile.services --target "$target" --tag "chezhi-l2-$target:ci" .
           done
           test "$(docker image inspect chezhi-l2-origin:ci --format '{{.Config.User}}')" = 65532:65532
           test "$(docker image inspect chezhi-l2-license-gateway:ci --format '{{.Config.User}}')" = 65533:65533
           test "$(docker image inspect chezhi-l2-admin-gateway:ci --format '{{.Config.User}}')" = 65534:65534
+          test "$(docker image inspect chezhi-l2-paired-backup:ci --format '{{.Config.User}}')" = 65535:65535
           set +e
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint /app/resolve-jwks chezhi-l2-admin-gateway:ci localhost
           rc=$?

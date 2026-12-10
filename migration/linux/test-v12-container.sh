@@ -223,6 +223,60 @@ test "$(admin_probe -H 'Host: admin.fixture.invalid' https://admin.fixture.inval
 test "$(admin_probe -H 'Host: admin.fixture.invalid' https://admin.fixture.invalid:18447/api/v2/licenses/challenge)" = 404
 echo 'compose_admin_tls_default_deny_and_mount_isolation PASS'
 PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/compose_lifecycle_fixture.py "$root"
+# M14: synthetic one-shot backup in the already verified private namespace.
+# The separate worker receives only its own privileged database credentials
+# and the fixture recovery key. None is added to the origin/gateway mounts.
+mkdir "$root/m14-input" "$root/m14-output"
+sudo cp "$root/setup/migration-url" "$root/m14-input/migration-url"
+sudo cp "$root/runtime/recovery/active" "$root/m14-input/active"
+printf '127.0.0.1:55439:chezhi:chezhi_migrator:%s\n' "$(cat "$root/pg-password")" > "$root/m14-input/pgpass"
+sudo chmod 0600 "$root/m14-input/"*
+sudo chown -R 65535:65535 "$root/m14-input" "$root/m14-output"
+backup() {
+    docker run --rm --pull never --network "container:$anchor" --read-only \
+      --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 64 \
+      --tmpfs /var/lib/postgresql:rw,noexec,nosuid,nodev,size=1m \
+      --mount "type=bind,src=$root/m14-input,dst=/backup-input,readonly" \
+      --mount "type=bind,src=$root/m14-output,dst=/pairs" \
+      --env CHEZHI_MODE=server --env CHEZHI_CARD_RECOVERY=production \
+      --env CHEZHI_DATABASE_URL_FILE=/backup-input/migration-url \
+      --env CHEZHI_CARD_RECOVERY_ACTIVE_FILE=/backup-input/active \
+      chezhi-l2-paired-backup:ci "$@"
+}
+backup db-card-recovery-pair-daily chezhi /pairs /usr/local/bin/pg_dump /usr/local/bin/pg_restore /backup-input/pgpass | grep -Fx 'PAIRED_DAILY_CREATED restore_verified=false'
+backup db-card-recovery-pair-daily chezhi /pairs /usr/local/bin/pg_dump /usr/local/bin/pg_restore /backup-input/pgpass | grep -Fx 'PAIRED_DAILY_ALREADY_VERIFIED restore_verified=false'
+# Independently check the published exact file inventory and both digests.
+# This is local backup integrity, not evidence of an independent restore.
+sudo python3 - "$root/m14-output" <<'PY'
+import hashlib
+import json
+import pathlib
+import re
+import stat
+import sys
+root = pathlib.Path(sys.argv[1])
+dirs = [p for p in root.iterdir() if p.name != ".daily.lock"]
+assert len(dirs) == 1
+pair = dirs[0]
+assert re.fullmatch(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}", pair.name)
+assert pair.is_dir() and not pair.is_symlink() and stat.S_IMODE(pair.stat().st_mode) == 0o700
+assert {p.name for p in pair.iterdir()} == {"manifest.json", "database.dump", "vault.archive"}
+m = json.loads((pair/"manifest.json").read_bytes())
+assert m["version"] == 1 and m["id"] == pair.name and m["database"] == "chezhi"
+assert [f["name"] for f in m["files"]] == ["database.dump", "vault.archive"]
+for name in ("manifest.json", "database.dump", "vault.archive"):
+    p = pair/name
+    info = p.lstat()
+    assert stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600 and info.st_uid == 65535 and info.st_nlink == 1
+for entry in m["files"]:
+    p = pair/entry["name"]
+    assert p.stat().st_size == entry["bytes"] > 0
+    with p.open("rb") as f:
+        assert hashlib.file_digest(f, "sha256").hexdigest() == entry["sha256"]
+print("compose_m14_local_pair_integrity PASS")
+PY
+docker exec "$origin_id" /chezhi-server health-probe
+echo 'compose_m14_daily_pair_idempotence_and_origin_health PASS'
 "${admin_compose[@]}" stop admin-gateway
 "${admin_compose[@]}" rm -f admin-gateway
 "${compose[@]}" down

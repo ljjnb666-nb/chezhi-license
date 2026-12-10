@@ -32,3 +32,14 @@ COPY --from=build --chown=0:65534 --chmod=0550 /out/chezhi-admin-gateway /app/ch
 COPY --from=build --chown=65534:65534 --chmod=0700 /out/resolve-jwks /app/resolve-jwks
 USER 65534:65534
 ENTRYPOINT ["/app/chezhi-admin-gateway"]
+# M14 one-shot backup worker. Same PG18 native client tools as the
+# audited compatibility image; never run the inherited database entrypoint.
+FROM postgres:18.7-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411 AS paired-backup
+RUN test -x /usr/local/bin/pg_dump && test -x /usr/local/bin/pg_restore \
+ && /usr/local/bin/pg_dump --version | grep -F '18.7' \
+ && /usr/local/bin/pg_restore --version | grep -F '18.7'
+COPY --from=build --chown=0:0 --chmod=0555 /out/chezhi-server /chezhi-server
+ENV HOME=/nonexistent
+USER 65535:65535
+ENTRYPOINT ["/chezhi-server"]
+CMD ["--help"]
