@@ -15,7 +15,7 @@ import sys
 import time
 
 from compose_plan import Hold, require
-from deployment_txn import locked, status
+from deployment_txn import locked, status, PLANS
 import runtime_adoption
 import database_identity as db_identity
 
@@ -71,7 +71,7 @@ def verified_db_baseline(root,project):
 
 
 class Fixture:
-    def __init__(self, root):
+    def __init__(self, root, *, recovering=False):
         self.root = root
         self.project = fixture_scope(root, os.environ)
         self.env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LC_ALL": "C"}
@@ -91,7 +91,7 @@ class Fixture:
         require(all(re.fullmatch(r"sha256:[0-9a-f]{64}", value) for value in self.image_ids.values()), "fixture_image_id")
         self.ids = self.discover()
         self.inventory()
-        require(self.all_running(SERVICES), "fixture_initial_stack_not_running")
+        require(self.all_running(("postgres",) if recovering else SERVICES), "fixture_initial_stack_not_running")
         self.trusted_db_digest = verified_db_baseline(self.root,self.project)
         self.system_id = self.database_identity()
         require(self.system_id is not None, "fixture_db_identity_unconfirmed")
@@ -139,6 +139,8 @@ class Fixture:
                 and volume.get("Scope") == "local" and not volume.get("Options")
                 and (volume.get("Labels") or {}).get("com.chezhi.fixture-project") == self.project,
                 "fixture_volume_identity")
+        require(runtime_adoption.plan.volume_users(self.env["CHEZHI_PG_VOLUME"], self.run)=={self.ids["postgres"]},
+                "fixture_foreign_volume_user")
         states = {}
         for service, cid in self.ids.items():
             data = json.loads(self.run(["container", "inspect", "--format", "{{json .}}", cid]))
@@ -229,7 +231,10 @@ class Fixture:
         if step == "start_gateways":
             require(self.origin_ready(), "fixture_origin_not_ready")
         for service in services:
-            self.run(self.compose+[verb, service], timeout=55)
+            # Act on the verified immutable container ID, not a name that can be rebound.
+            self.inventory()
+            args=[verb, self.ids[service]] if verb=="start" else [verb, "--time", "30" if service=="postgres" else "25", self.ids[service]]
+            self.run(args, timeout=55)
             self.inventory()
 
     def observe(self, step, binding):
@@ -258,13 +263,14 @@ class Fixture:
         return digest([binding, step, self.ids, self.system_id])
 
 
-def verify_install_lineage(fixture, journal):
+def verify_install_lineage(fixture, journal, *, recovering=False):
     """Hosted fixture only: verify the original install's final observed IDs.
     All archives on this short fixture chain must be present and bound.
     """
     from deployment_txn import archive_record, allowed_transition
     record=journal.read()
-    require(record is not None and record["phase"]=="committed","fixture_install_history_uncommitted")
+    require(record is not None and (record["phase"]=="committed" or recovering and record["operation"] in ("start","stop")),
+            "fixture_install_history_uncommitted")
     seen=set()
     while True:
         require(record["transaction_id"] not in seen and len(seen)<128
@@ -277,12 +283,65 @@ def verify_install_lineage(fixture, journal):
             expected=digest([binding,"verify_gateways",fixture.ids,fixture.trusted_db_digest])
             require(record["receipts"][-1]["evidence_sha256"]==expected,"fixture_installed_container_identity")
             return record["transaction_id"]
+        require(record["operation"] in ("start","stop"),"fixture_install_history_operation")
+        binding=(record["transaction_id"],fixture.deployment_id,fixture.manifest)
+        verify_lifecycle_receipts(record,binding,fixture.ids,fixture.system_id)
         previous=record.get("previous_transaction_id")
         require(previous is not None,"fixture_install_history_missing")
         old=archive_record(journal.directory,previous)
         require(old is not None and allowed_transition(old["operation"],record["operation"]),
                 "fixture_install_history_invalid")
         record=old
+
+
+def verify_lifecycle_receipts(record,binding,ids,system_id):
+    require(record["operation"] in ("start","stop"),"fixture_lifecycle_operation")
+    for receipt in record["receipts"]:
+        require(receipt["evidence_sha256"]==digest([binding,receipt["step"],ids,system_id]),
+                "fixture_lifecycle_receipt_changed")
+
+
+def expected_recovery_states(record):
+    """Only reconcile an exact complete postcondition, never a partial effect."""
+    require(record["operation"] in ("start","stop") and record["phase"]=="pending",
+            "fixture_lifecycle_pending_required")
+    op=record["operation"]
+    step=PLANS[op][len(record["receipts"])]
+    if op=="stop":
+        running={"verify_identity":SERVICES,"quiesce_ingress":SERVICES,
+                 "stop_gateways":SERVICES[:2],"stop_origin":SERVICES[:1],
+                 "stop_database":(),"verify_stopped":()}[step]
+    else:
+        running={"verify_identity":(),"start_database":SERVICES[:1],
+                 "verify_database":SERVICES[:1],"start_origin":SERVICES[:2],
+                 "verify_origin":SERVICES[:2],"start_gateways":SERVICES,"verify_gateways":SERVICES}[step]
+    return {service:"running" if service in running else "exited" for service in SERVICES}
+
+
+def resume_lifecycle(root):
+    # This hosted fixture exercises cold recovery with PG still running.
+    # If PG is stopped, an independent offline identity adapter is required.
+    fixture=Fixture(root,recovering=True)
+    with locked(str(root/"controller")) as journal:
+        record=journal.read()
+        require(record is not None and record["phase"]=="pending","fixture_pending_missing")
+        verify_install_lineage(fixture,journal,recovering=True)
+        binding=(record["transaction_id"],fixture.deployment_id,fixture.manifest)
+        journal.bound(*binding)
+        require(fixture.inventory()==expected_recovery_states(record),"fixture_lifecycle_postcondition_mismatch")
+        def reject_replay(*_):
+            raise AssertionError("uncertain operation replayed")
+        try:
+            journal.advance(*binding,reject_replay,reject_replay)
+        except Hold as exc:
+            require(str(exc)=="journal_pending_requires_reconciliation","fixture_unexpected_replay_error")
+        else:
+            raise Hold("fixture_replay_not_blocked")
+        journal.reconcile(*binding,fixture.observe)
+        while journal.read()["phase"]!="committed":
+            journal.advance(*binding,fixture.apply,fixture.observe)
+        verify_install_lineage(fixture,journal)
+    print("compose_lifecycle_cold_"+record["operation"]+"_resume PASS",flush=True)
 
 
 def execute(fixture, operation, *, interrupt=False, previous_id=None):
@@ -295,7 +354,7 @@ def execute(fixture, operation, *, interrupt=False, previous_id=None):
         if interrupt:
             def apply(step, context):
                 fixture.apply(step, context)
-                if step == "stop_origin":
+                if step == ("stop_origin" if operation=="stop" else "start_origin"):
                     raise InterruptedError("fixture lost acknowledgement")
             try:
                 while journal.read()["phase"] != "committed":
@@ -308,19 +367,8 @@ def execute(fixture, operation, *, interrupt=False, previous_id=None):
             while journal.read()["phase"] != "committed":
                 journal.advance(*binding, fixture.apply, fixture.observe)
     if interrupt:
-        with locked(str(directory)) as journal:
-            require(journal.read()["phase"] == "pending", "fixture_pending_missing")
-            def reject_replay(*_):
-                raise AssertionError("uncertain operation replayed")
-            try:
-                journal.advance(*binding, reject_replay, reject_replay)
-            except Hold as exc:
-                require(str(exc) == "journal_pending_requires_reconciliation", "fixture_unexpected_replay_error")
-            else:
-                raise Hold("fixture_replay_not_blocked")
-            journal.reconcile(*binding, fixture.observe)
-            while journal.read()["phase"] != "committed":
-                journal.advance(*binding, fixture.apply, fixture.observe)
+        subprocess.run([sys.executable,str(Path(__file__).resolve()),"--resume",str(fixture.root)],
+                       check=True,timeout=300,stdin=subprocess.DEVNULL)
     report = status(str(directory))
     require(report["state"] == "committed" and report["completed_steps"] == report["total_steps"],
             "fixture_transaction_not_committed")
@@ -336,7 +384,7 @@ def main():
         require(journal.read()["operation"]=="install_preprovisioned","fixture_install_not_current")
     stopped = execute(fixture, "stop", interrupt=True, previous_id=installed)
     require(fixture.all_stopped(SERVICES), "fixture_stop_incomplete")
-    started = execute(fixture, "start", previous_id=stopped)
+    started = execute(fixture, "start", interrupt=True, previous_id=stopped)
     with locked(str(fixture.root/"controller")) as journal:
         from deployment_txn import archive_record
         require(verify_install_lineage(fixture,journal)==installed,"fixture_install_lineage_changed")
@@ -374,12 +422,15 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        if len(sys.argv)==3 and sys.argv[1]=="--resume":
+            resume_lifecycle(Path(sys.argv[2]))
+        else:
+            main()
     except Hold as exc:
         # Only fixed, typed error codes from the reviewed fixture/kernel.
         code = str(exc)
         print("compose_transaction_fixture HOLD " + (code if re.fullmatch(r"[a-z_]+", code) else "unknown"), file=sys.stderr)
         raise SystemExit(1)
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         print("compose_transaction_fixture HOLD invalid_inventory_or_io", file=sys.stderr)
         raise SystemExit(1)
