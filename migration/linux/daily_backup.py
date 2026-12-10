@@ -62,7 +62,7 @@ def write(journal,record):
 def context(journal,binding,day):
     require(isinstance(binding,tuple) and len(binding)==3,"daily_backup_binding")
     current = journal.bound(*binding)
-    require(current["phase"] == "committed" and current["operation"] == "start",
+    require(current["phase"] == "committed" and current["operation"] in txn.RUNNING_OPERATIONS,
             "daily_backup_requires_committed_start")
     candidate = validate(dict(zip(FIELDS,(SCHEMA,*binding,day,"pending",None,None))))
     return candidate,read_backup(journal.directory)

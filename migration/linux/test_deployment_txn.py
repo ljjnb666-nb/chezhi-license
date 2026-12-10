@@ -226,7 +226,16 @@ class TransactionTests(unittest.TestCase):
                 j.advance(*BINDING, lambda step,_: effects.append(step), lambda *_: EVIDENCE)
             self.assertEqual(effects,list(t.PLANS["install_preprovisioned"]))
             with self.assertRaises(Hold):
-                j.begin_next(BINDING[0],"e"*32,*BINDING[1:],"stop")
+                j.begin_next(BINDING[0],"e"*32,*BINDING[1:],"start")
+            stopped=("e"*32,*BINDING[1:])
+            j.begin_next(BINDING[0],*stopped,"stop")
+            self.finish(j,stopped,"stop")
+            started=("f"*32,*BINDING[1:])
+            j.begin_next(stopped[0],*started,"start")
+            self.finish(j,started,"start")
+            self.assertEqual(t.archive_record(j.directory,BINDING[0])["operation"],"install_preprovisioned")
+            with self.assertRaises(Hold):
+                j.begin_next(started[0],*BINDING,"stop")
 
     def test_plans_refuse_restore_or_downgrade(self):
         with t.locked(self.directory) as j:

@@ -41,20 +41,21 @@ def report(path,today):
                     return result("hold" if daily is not None or any(n.startswith(txn.ARCHIVE_PREFIX) for n in os.listdir(directory))
                                   else "uninitialized")
                 lifecycle=("start_recorded" if current["operation"]=="start" else
-                           "stop_recorded" if current["operation"]=="stop" else "upgrade_recorded") if current["phase"]=="committed" else current["phase"]
+                           "stop_recorded" if current["operation"]=="stop" else
+                           "install_recorded" if current["operation"]=="install_preprovisioned" else "upgrade_recorded") if current["phase"]=="committed" else current["phase"]
                 if daily is not None:
                     if any(daily[k]!=current[k] for k in ("deployment_id","manifest_sha256")):
                         return result("hold",lifecycle,"identity_hold")
                     if daily["day_utc"]>today:
                         return result("hold",lifecycle,"clock_hold")
                     if daily["phase"]=="pending":
-                        if current["transaction_id"]!=daily["transaction_id"] or lifecycle!="start_recorded":
+                        if current["transaction_id"]!=daily["transaction_id"] or lifecycle not in ("start_recorded","install_recorded"):
                             return result("hold",lifecycle,"identity_hold")
                         return result("hold",lifecycle,"reconciliation_required")
                 daily_state="missing" if daily is None else ("recorded_today" if daily["day_utc"]==today else "daily_due")
                 if current["phase"]=="pending":
                     return result("hold",lifecycle,daily_state)
-                if lifecycle!="start_recorded":
+                if lifecycle not in ("start_recorded","install_recorded"):
                     return result("maintenance",lifecycle,daily_state)
                 return result("recorded",lifecycle,daily_state)
             finally:

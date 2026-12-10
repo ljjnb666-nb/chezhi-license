@@ -34,6 +34,13 @@ PLANS = {
 }
 
 
+RUNNING_OPERATIONS = ("start", "install_preprovisioned")
+
+
+def allowed_transition(previous, following):
+    return (previous in RUNNING_OPERATIONS and following == "stop") or (previous == "stop" and following == "start")
+
+
 def match(pattern, value):
     return isinstance(value, str) and pattern.fullmatch(value) is not None
 
@@ -161,8 +168,7 @@ class Journal:
             predecessor = archive_record(self.directory, record["previous_transaction_id"])
             require(predecessor is not None and predecessor["deployment_id"] == record["deployment_id"]
                     and predecessor["manifest_sha256"] == record["manifest_sha256"]
-                    and predecessor["operation"] in ("start", "stop")
-                    and predecessor["operation"] != record["operation"],
+                    and allowed_transition(predecessor["operation"], record["operation"]),
                     "journal_predecessor_missing_or_invalid")
         return record
 
@@ -219,12 +225,11 @@ class Journal:
             require(old.get("previous_transaction_id") == previous_id
                     and predecessor is not None and predecessor["deployment_id"] == deployment_id
                     and predecessor["manifest_sha256"] == manifest_sha256
-                    and predecessor["operation"] in ("start", "stop")
-                    and predecessor["operation"] != operation and old["operation"] == operation,
+                    and allowed_transition(predecessor["operation"],operation) and old["operation"] == operation,
                     "journal_predecessor_mismatch")
             return old
         require(old["transaction_id"] == previous_id and old["phase"] == "committed"
-                and old["operation"] in ("start", "stop") and old["operation"] != operation,
+                and allowed_transition(old["operation"],operation),
                 "journal_predecessor_not_committed_or_wrong_operation")
         require(archive_record(self.directory, transaction_id) is None, "journal_history_replay")
         if predecessor is not None:

@@ -6,7 +6,7 @@ import re
 import sys
 
 from compose_plan import Hold, require
-from compose_lifecycle_fixture import Fixture
+from compose_lifecycle_fixture import Fixture, verify_install_lineage
 from deployment_txn import locked
 import daily_backup
 import backup_schedule
@@ -91,6 +91,7 @@ def main(root):
     day=datetime.now(timezone.utc).date().isoformat()
     controller=str(root/"controller")
     with locked(controller) as journal:
+        verify_install_lineage(fixture,journal)
         current=journal.read()
         require(current is not None,"daily_fixture_controller_missing")
         binding=(current["transaction_id"],fixture.deployment_id,fixture.manifest)
@@ -105,6 +106,7 @@ def main(root):
             raise Hold("daily_fixture_interrupt_missing")
     # Reopen the exact controller as a later scheduled invocation would do.
     with locked(controller) as journal:
+        verify_install_lineage(fixture,journal)
         def deny_apply(*_):
             raise AssertionError("pending backup replayed")
         first=backup_schedule.tick(journal,day,deny_apply,observe)

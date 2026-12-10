@@ -4,6 +4,7 @@ from datetime import date
 
 from compose_plan import Hold, require
 import daily_backup as backup
+from deployment_txn import RUNNING_OPERATIONS
 
 
 def tick(journal, today, apply, observe):
@@ -30,7 +31,7 @@ def tick(journal, today, apply, observe):
         require(current["transaction_id"]==binding[0],"schedule_pending_binding")
         result=backup.reconcile(journal,binding,old["day_utc"],observe)
         return {"action":"reconciled", "record":result}
-    if current["phase"]!="committed" or current["operation"]!="start":
+    if current["phase"]!="committed" or current["operation"] not in RUNNING_OPERATIONS:
         return {"action":"maintenance_hold", "record":None}
     binding=tuple(current[k] for k in ("transaction_id","deployment_id","manifest_sha256"))
     result=backup.dispatch(journal,binding,today,apply,observe)

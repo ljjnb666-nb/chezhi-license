@@ -80,9 +80,11 @@ class Fixture:
         self.trusted_db_digest = (self.root/"expected-db-identity").read_text().strip()
         self.system_id = self.database_identity()
         require(self.system_id is not None, "fixture_db_identity_unconfirmed")
-        self.manifest = digest([self.project, self.ids, self.image_ids, self.env["CHEZHI_PG_VOLUME"],
-                                self.system_id, self.trusted_db_digest])
-        self.deployment_id = digest([self.project, self.system_id])[:32]
+        # Stable from before installation; exact created IDs live in the
+        # committed install receipt, verified again before later operations.
+        self.manifest = digest([self.project, self.image_ids, self.trusted_db_digest,
+                                self.env["CHEZHI_PG_VOLUME"]])
+        self.deployment_id = digest(self.project)[:32]
 
     def run(self, args, *, timeout=45, allow_failure=False):
         try:
@@ -241,16 +243,40 @@ class Fixture:
         return digest([binding, step, self.ids, self.system_id])
 
 
+def verify_install_lineage(fixture, journal):
+    """Hosted fixture only: verify the original install's final observed IDs.
+    All archives on this short fixture chain must be present and bound.
+    """
+    from deployment_txn import archive_record, allowed_transition
+    record=journal.read()
+    require(record is not None and record["phase"]=="committed","fixture_install_history_uncommitted")
+    seen=set()
+    while True:
+        require(record["transaction_id"] not in seen and len(seen)<128
+                and record["deployment_id"]==fixture.deployment_id
+                and record["manifest_sha256"]==fixture.manifest,"fixture_install_lineage")
+        seen.add(record["transaction_id"])
+        if record["operation"]=="install_preprovisioned":
+            require("previous_transaction_id" not in record,"fixture_install_predecessor")
+            binding=(record["transaction_id"],fixture.deployment_id,fixture.manifest)
+            expected=digest([binding,"verify_gateways",fixture.ids,fixture.trusted_db_digest])
+            require(record["receipts"][-1]["evidence_sha256"]==expected,"fixture_installed_container_identity")
+            return record["transaction_id"]
+        previous=record.get("previous_transaction_id")
+        require(previous is not None,"fixture_install_history_missing")
+        old=archive_record(journal.directory,previous)
+        require(old is not None and allowed_transition(old["operation"],record["operation"]),
+                "fixture_install_history_invalid")
+        record=old
+
+
 def execute(fixture, operation, *, interrupt=False, previous_id=None):
     directory = fixture.root/"controller"
-    if previous_id is None:
-        directory.mkdir(mode=0o700)
+    require(previous_id is not None,"fixture_predecessor_required")
     binding = (secrets.token_hex(16), fixture.deployment_id, fixture.manifest)
     with locked(str(directory)) as journal:
-        if previous_id is None:
-            journal.begin(*binding, operation)
-        else:
-            journal.begin_next(previous_id, *binding, operation)
+        verify_install_lineage(fixture,journal)
+        journal.begin_next(previous_id, *binding, operation)
         if interrupt:
             def apply(step, context):
                 fixture.apply(step, context)
@@ -290,11 +316,17 @@ def execute(fixture, operation, *, interrupt=False, previous_id=None):
 def main():
     require(len(sys.argv) == 2, "fixture_root_required")
     fixture = Fixture(Path(sys.argv[1]))
-    stopped = execute(fixture, "stop", interrupt=True)
+    with locked(str(fixture.root/"controller")) as journal:
+        installed=verify_install_lineage(fixture,journal)
+        require(journal.read()["operation"]=="install_preprovisioned","fixture_install_not_current")
+    stopped = execute(fixture, "stop", interrupt=True, previous_id=installed)
     require(fixture.all_stopped(SERVICES), "fixture_stop_incomplete")
     started = execute(fixture, "start", previous_id=stopped)
     with locked(str(fixture.root/"controller")) as journal:
         from deployment_txn import archive_record
+        require(verify_install_lineage(fixture,journal)==installed,"fixture_install_lineage_changed")
+        initial=archive_record(journal.directory,installed)
+        require(initial is not None and initial["operation"]=="install_preprovisioned","fixture_install_archive_missing")
         old = archive_record(journal.directory, stopped)
         require(old is not None and old["operation"] == "stop" and old["phase"] == "committed",
                 "fixture_stop_archive_missing")
@@ -306,6 +338,7 @@ def main():
             require(str(exc) == "journal_history_replay", "fixture_unexpected_history_error")
         else:
             raise Hold("fixture_history_replay_not_blocked")
+    print("compose_install_stop_start_single_controller PASS",flush=True)
     print("compose_transaction_single_controller_archive PASS", flush=True)
     require(fixture.all_running(SERVICES) and fixture.database_identity() == fixture.system_id,
             "fixture_restart_identity_changed")

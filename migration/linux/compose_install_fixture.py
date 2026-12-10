@@ -159,7 +159,7 @@ class Install(Fixture):
 
 def main(root):
     installer=Install(root)
-    directory=root/"install-controller"
+    directory=root/"controller"
     directory.mkdir(mode=0o700)
     binding=installer.binding
     with locked(str(directory)) as journal:
@@ -184,7 +184,7 @@ def main(root):
 
 def resume(root):
     installer=Install(root)
-    directory=root/"install-controller"
+    directory=root/"controller"
     with locked(str(directory)) as journal:
         record=journal.read()
         require(record is not None and record["operation"]=="install_preprovisioned"
