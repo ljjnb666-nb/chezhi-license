@@ -16,6 +16,7 @@ import time
 
 from compose_plan import Hold, require
 from deployment_txn import locked, status, PLANS
+from controller_executor import drive
 import runtime_adoption
 import database_identity as db_identity
 from offline_pg_identity import observe_clean_cluster
@@ -317,8 +318,17 @@ def expected_recovery_states(record):
     """Only reconcile an exact complete postcondition, never a partial effect."""
     require(record["operation"] in ("start","stop") and record["phase"]=="pending",
             "fixture_lifecycle_pending_required")
+    return expected_record_states(record)
+
+
+def expected_record_states(record):
+    """Exact stack state at a recorded boundary, including fresh ready intent."""
     op=record["operation"]
-    step=PLANS[op][len(record["receipts"])]
+    require(op in ("start","stop"),"fixture_lifecycle_operation")
+    count=len(record["receipts"])+(record["phase"]=="pending")
+    if count==0:
+        return {service:"running" if op=="stop" else "exited" for service in SERVICES}
+    step=PLANS[op][count-1]
     if op=="stop":
         running={"verify_identity":SERVICES,"quiesce_ingress":SERVICES,
                  "stop_gateways":SERVICES[:2],"stop_origin":SERVICES[:1],
@@ -328,6 +338,12 @@ def expected_recovery_states(record):
                  "verify_database":SERVICES[:1],"start_origin":SERVICES[:2],
                  "verify_origin":SERVICES[:2],"start_gateways":SERVICES,"verify_gateways":SERVICES}[step]
     return {service:"running" if service in running else "exited" for service in SERVICES}
+
+
+def validate_lifecycle_context(fixture,journal,record):
+    verify_install_lineage(fixture,journal,recovering=record["phase"]!="committed")
+    require(fixture.inventory()==expected_record_states(record),
+            "fixture_lifecycle_postcondition_mismatch")
 
 
 def resume_lifecycle(root):
@@ -348,10 +364,9 @@ def resume_lifecycle(root):
             require(str(exc)=="journal_pending_requires_reconciliation","fixture_unexpected_replay_error")
         else:
             raise Hold("fixture_replay_not_blocked")
-        journal.reconcile(*binding,fixture.observe)
-        while journal.read()["phase"]!="committed":
-            journal.advance(*binding,fixture.apply,fixture.observe)
-        verify_install_lineage(fixture,journal)
+        drive(journal,binding,record["operation"],apply=fixture.apply,observe=fixture.observe,
+              validate_context=lambda current:validate_lifecycle_context(fixture,journal,current),
+              resume=True)
     if offline:
         print("compose_lifecycle_offline_"+record["operation"]+"_resume PASS",flush=True)
     print("compose_lifecycle_cold_"+record["operation"]+"_resume PASS",flush=True)
@@ -371,15 +386,15 @@ def execute(fixture, operation, *, interrupt=False, previous_id=None):
                             ("stop_origin" if operation=="stop" else "start_origin")):
                     raise InterruptedError("fixture lost acknowledgement")
             try:
-                while journal.read()["phase"] != "committed":
-                    journal.advance(*binding, apply, fixture.observe)
+                drive(journal,binding,operation,apply=apply,observe=fixture.observe,
+                      validate_context=lambda current:validate_lifecycle_context(fixture,journal,current))
             except InterruptedError:
                 require(journal.read()["phase"] == "pending", "fixture_pending_missing")
             else:
                 raise Hold("fixture_interrupt_missing")
         else:
-            while journal.read()["phase"] != "committed":
-                journal.advance(*binding, fixture.apply, fixture.observe)
+            drive(journal,binding,operation,apply=fixture.apply,observe=fixture.observe,
+                  validate_context=lambda current:validate_lifecycle_context(fixture,journal,current))
     if interrupt:
         subprocess.run([sys.executable,str(Path(__file__).resolve()),"--resume",str(fixture.root)],
                        check=True,timeout=300,stdin=subprocess.DEVNULL)

@@ -17,6 +17,7 @@ import runtime_adoption as adoption
 from compose_plan import Hold, require
 from compose_lifecycle_fixture import Fixture, SERVICES, fixture_scope, digest, verified_db_baseline
 from deployment_txn import locked, PLANS
+from controller_executor import drive
 
 
 INSTALL_OP="install_preprovisioned"
@@ -213,12 +214,13 @@ def main(root):
     binding=installer.binding
     with locked(str(directory)) as journal:
         journal.begin(*binding,"install_preprovisioned")
-        journal.advance(*binding,installer.apply,installer.observe)
         def lost_ack(step,binding):
             installer.apply(step,binding)
-            raise InterruptedError("fixture lost database creation acknowledgement")
+            if step=="create_database":
+                raise InterruptedError("fixture lost database creation acknowledgement")
         try:
-            journal.advance(*binding,lost_ack,installer.observe)
+            drive(journal,binding,INSTALL_OP,apply=lost_ack,observe=installer.observe,
+                  validate_context=installer.revalidate)
         except InterruptedError:
             require(journal.read()["phase"]=="pending","install_pending_missing")
         else:
@@ -252,14 +254,13 @@ def resume(root, interrupt_origin=False):
                 require(str(exc)=="journal_pending_requires_reconciliation","install_replay_error")
             else:
                 raise Hold("install_replay_not_blocked")
-            journal.reconcile(*binding,installer.observe)
         def apply(step, context):
             installer.apply(step,context)
             if interrupt_origin and step=="create_origin":
                 raise InterruptedError("fixture lost origin creation acknowledgement")
         try:
-            while journal.read()["phase"]!="committed":
-                journal.advance(*binding,apply,installer.observe)
+            drive(journal,binding,INSTALL_OP,apply=apply,observe=installer.observe,
+                  validate_context=installer.revalidate,resume=True)
         except InterruptedError:
             require(interrupt_origin and journal.read()["phase"]=="pending"
                     and PLANS[INSTALL_OP][len(journal.read()["receipts"])]=="create_origin",

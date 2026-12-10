@@ -20,7 +20,7 @@ ROLES = plan.SERVICES + ("paired_backup", "paired_rehearsal")
 FILES = tuple("migration/linux/"+name for name in (
     "compose.runtime-candidate.yml", "compose.admin-candidate.yml",
     "compose_plan.py", "compose_preflight.py", "preflight.py",
-    "runtime_adoption.py", "database_identity.py", "deployment_txn.py",
+    "runtime_adoption.py", "database_identity.py", "deployment_txn.py", "controller_executor.py",
     "daily_backup.py", "backup_schedule.py", "ops_status.py",
     "upgrade_backup_gate.py", "release_trust.py", "deployment_entry.py", "fresh_inputs.py", "bootstrap_tls.py",
     "systemd/chezhi-cloud-ops-status.service", "systemd/chezhi-cloud-ops-status.timer",
