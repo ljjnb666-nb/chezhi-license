@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import subprocess
 import sys
 
 import database_identity as db
@@ -40,6 +41,7 @@ class Install(Fixture):
         require(all(adoption.IMAGE_ID.fullmatch(x) for x in self.image_ids.values()),"install_image_identity")
         self.trusted_db_digest=(root/"expected-db-identity").read_text().strip()
         require(re.fullmatch(r"[0-9a-f]{64}",self.trusted_db_digest),"install_db_baseline")
+        self.pinned_ids={}
         self.binding=(secrets.token_hex(16),digest(self.project)[:32],
                       digest([self.project,self.image_ids,self.trusted_db_digest,self.env["CHEZHI_PG_VOLUME"]]))
 
@@ -77,7 +79,9 @@ class Install(Fixture):
                         and mount["Destination"]==adoption.TARGET[role] and not mount["RW"]
                         and host["ReadonlyRootfs"] and item["Config"]["User"]==adoption.UIDS[role],
                         "install_stage_app_mount")
+            require(role not in self.pinned_ids or self.pinned_ids[role]==cid,"install_container_replaced")
             found[role]=item
+        require(set(self.pinned_ids).issubset(found),"install_pinned_container_missing")
         expected_volume_users={found["postgres"]["Id"]} if "postgres" in found else set()
         actual_volume_users=set(self.run(["ps","-aq","--no-trunc","--filter","volume="+volume]).splitlines())
         require(actual_volume_users==expected_volume_users,"install_foreign_volume_user")
@@ -148,7 +152,9 @@ class Install(Fixture):
             found=self.full()
         else:
             raise Hold("install_unknown_observation")
-        return digest([binding,step,{role:item["Id"] for role,item in found.items()},self.trusted_db_digest])
+        observed={role:item["Id"] for role,item in found.items()}
+        self.pinned_ids.update(observed)
+        return digest([binding,step,observed,self.trusted_db_digest])
 
 
 def main(root):
@@ -169,7 +175,25 @@ def main(root):
         else:
             raise Hold("install_interrupt_missing")
         original=installer.stage(("postgres",))["postgres"]["Id"]
+    # An entirely new process reopens the durable state, not an in-memory retry.
+    subprocess.run([sys.executable,str(Path(__file__).resolve()),"--resume",str(root)],
+                   check=True,timeout=300,stdin=subprocess.DEVNULL)
+    require(installer.full()["postgres"]["Id"]==original,"install_database_recreated")
+    print("compose_preprovisioned_install_pending_reconciliation PASS",flush=True)
+
+
+def resume(root):
+    installer=Install(root)
+    directory=root/"install-controller"
     with locked(str(directory)) as journal:
+        record=journal.read()
+        require(record is not None and record["operation"]=="install_preprovisioned"
+                and record["phase"]=="pending" and len(record["receipts"])==1,
+                "install_resume_unexpected_state")
+        binding=(record["transaction_id"],*installer.binding[1:])
+        installer.binding=binding
+        journal.bound(*binding)
+        original=installer.stage(("postgres",))["postgres"]["Id"]
         def reject(*_):
             raise AssertionError("uncertain install replayed")
         try:
@@ -183,17 +207,20 @@ def main(root):
             journal.advance(*binding,installer.apply,installer.observe)
         require(installer.full()["postgres"]["Id"]==original,"install_database_recreated")
         require(len(journal.read()["receipts"])==len(PLANS["install_preprovisioned"]),"install_incomplete")
-    print("compose_preprovisioned_install_pending_reconciliation PASS",flush=True)
+    print("compose_preprovisioned_install_cold_process_resume PASS",flush=True)
 
 
 if __name__=="__main__":
     try:
-        require(len(sys.argv)==2,"install_fixture_root")
-        main(Path(sys.argv[1]))
+        if len(sys.argv)==3 and sys.argv[1]=="--resume":
+            resume(Path(sys.argv[2]))
+        else:
+            require(len(sys.argv)==2,"install_fixture_root")
+            main(Path(sys.argv[1]))
     except Hold as exc:
         code=str(exc)
         print("compose_install_fixture HOLD "+(code if re.fullmatch(r"[a-z_]+",code) else "unknown"),file=sys.stderr)
         raise SystemExit(1)
-    except (OSError,ValueError,KeyError,TypeError,AttributeError):
+    except (OSError,ValueError,KeyError,TypeError,AttributeError,subprocess.SubprocessError):
         print("compose_install_fixture HOLD invalid_inventory_or_io",file=sys.stderr)
         raise SystemExit(1)
