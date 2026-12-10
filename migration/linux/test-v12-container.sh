@@ -95,11 +95,6 @@ sql() {
       exec psql -X -w -h 127.0.0.1 -p 55439 -U chezhi_migrator -d chezhi -v ON_ERROR_STOP=1 "$@"
     ' sh "$@"
 }
-sql <<'SQL'
-\getenv runtime_password FIXTURE_RUNTIME
-SET password_encryption = 'scram-sha-256';
-CREATE ROLE chezhi_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'runtime_password';
-SQL
 common=(--network "container:$prefix-pg" --read-only --cap-drop ALL --security-opt no-new-privileges --memory 192m --pids-limit 64)
 recovery_mode=
 recovery_active=
@@ -114,39 +109,7 @@ migrate() {
       --env CHEZHI_CARD_RECOVERY_ACTIVE_FILE="$recovery_active" \
       chezhi-l2-origin:ci "$@"
 }
-# Use ordinary V11 initialization without enabling recovery mode until
-# the explicit offline V12 migration below.
-docker run --rm "${common[@]}" \
-  --mount "type=bind,src=$root/setup,dst=/setup,readonly" \
-  --env CHEZHI_DATABASE_URL_FILE=/setup/migration-url \
-  chezhi-l2-origin:ci db-init
-sql < migration/postgres_runtime_grants.sql
-migrate db-set-mode chezhi server
-migrate db-owner-init
-public="$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=migration/linux python3 - "$root/bootstrap" "$prefix" <<'PY'
-import hashlib,sys
-from fresh_inputs import signing_public
-print(signing_public(sys.argv[1],hashlib.sha256(sys.argv[2].encode()).hexdigest()[:32]))
-PY
-)"
-[[ "$public" =~ ^[0-9a-f]{64}$ ]]
-migrate db-set-signing-key chezhi none "$public"
-# A repeated registration must not rotate or reinitialize the signing identity.
-if migrate db-set-signing-key chezhi none "$public" >/dev/null 2>&1; then
-    echo 'unexpected signing policy reinitialization' >&2
-    exit 1
-fi
-recovery_mode=production
-recovery_active=/runtime/recovery/active
-migrate db-card-recovery-status chezhi chezhi_runtime | grep -F V11_UNMIGRATED
-migrate db-card-recovery-migrate chezhi chezhi_runtime
-migrate db-card-recovery-status chezhi chezhi_runtime | grep -F V12_REGISTERED
-migrate db-check --migrator
-# Pin the full identity BEFORE replacing the original fixture containers.
-# The trusted baseline in this CI is the deliberately initialized V12 DB,
-# not an observation of the candidate Compose stack after adoption.
-sql -Atq -c "$(PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/database_identity.py query)" \
-    | PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/database_identity.py digest-with-public "$public" > "$root/expected-db-identity"
+PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/db_init_fixture.py "$root"
 echo 'compose_bootstrap_signing_public_database_binding PASS'
 sudo rm -- "$root/setup/owner-password"
 runtime_flags=(--mount "type=bind,src=$root/runtime,dst=/runtime,readonly"
