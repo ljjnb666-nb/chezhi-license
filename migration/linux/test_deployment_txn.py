@@ -230,6 +230,7 @@ class TransactionTests(unittest.TestCase):
             j.begin_next(BINDING[0], *other, "start")
             self.assertEqual(t.archive_record(j.directory, BINDING[0]), old)
             self.assertEqual(j.begin_next(BINDING[0], *other, "start"), j.read())
+            self.assertEqual(j.read()["previous_transaction_id"], BINDING[0])
             self.finish(j, other, "start")
             with self.assertRaisesRegex(Hold, "journal_history_replay"):
                 j.begin_next(other[0], *BINDING, "stop")
@@ -296,6 +297,28 @@ class TransactionTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 j.begin_next(BINDING[0], *other, "start")
             self.assertEqual(target.read_text(), "untouched")
+
+
+
+    def test_rotation_binds_exact_predecessor_and_missing_archive_blocks_effects(self):
+        second = ("e"*32, *BINDING[1:])
+        third = ("f"*32, *BINDING[1:])
+        fourth = ("1"*32, *BINDING[1:])
+        with t.locked(self.directory) as j:
+            self.finish(j, BINDING, "stop")
+            j.begin_next(BINDING[0], *second, "start")
+            self.finish(j, second, "start")
+            j.begin_next(second[0], *third, "stop")
+            self.finish(j, third, "stop")
+            j.begin_next(third[0], *fourth, "start")
+            # Same deployment, same opposite operation, but not the real predecessor.
+            with self.assertRaisesRegex(Hold, "journal_predecessor_mismatch"):
+                j.begin_next(BINDING[0], *fourth, "start")
+            self.assertEqual(j.read()["previous_transaction_id"], third[0])
+        (Path(self.directory)/t.archive_name(third[0])).unlink()
+        with t.locked(self.directory) as j:
+            with self.assertRaisesRegex(Hold, "journal_predecessor_missing_or_invalid"):
+                j.advance(*fourth, lambda *_: self.fail("history missing"), lambda *_: EVIDENCE)
 
 
 if __name__ == "__main__":

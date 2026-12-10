@@ -37,13 +37,18 @@ def match(pattern, value):
 
 
 def validate(record):
-    require(exact_keys(record, ("schema", "transaction_id", "deployment_id", "manifest_sha256",
-                                "operation", "phase", "receipts")), "journal_field_contract")
+    fields = ("schema", "transaction_id", "deployment_id", "manifest_sha256",
+              "operation", "phase", "receipts")
+    require(exact_keys(record, fields) or exact_keys(record, fields + ("previous_transaction_id",)),
+            "journal_field_contract")
     require(record["schema"] == SCHEMA, "journal_schema")
     require(match(IDENTITY, record["transaction_id"]) and match(IDENTITY, record["deployment_id"])
             and match(HEX, record["manifest_sha256"]), "journal_identity")
     op = record["operation"]
     require(isinstance(op, str) and op in PLANS, "journal_operation")
+    if "previous_transaction_id" in record:
+        require(op in ("start", "stop") and match(IDENTITY, record["previous_transaction_id"])
+                and record["previous_transaction_id"] != record["transaction_id"], "journal_predecessor_binding")
     phase = record["phase"]
     require(phase in ("ready", "pending", "committed"), "journal_phase")
     steps = PLANS[op]
@@ -134,7 +139,15 @@ class Journal:
 
     def read(self):
         require(self.live, "journal_lock_required")
-        return read_state(self.directory)
+        record = read_state(self.directory)
+        if record is not None and "previous_transaction_id" in record:
+            predecessor = archive_record(self.directory, record["previous_transaction_id"])
+            require(predecessor is not None and predecessor["deployment_id"] == record["deployment_id"]
+                    and predecessor["manifest_sha256"] == record["manifest_sha256"]
+                    and predecessor["operation"] in ("start", "stop")
+                    and predecessor["operation"] != record["operation"],
+                    "journal_predecessor_missing_or_invalid")
+        return record
 
     def write(self, record):
         require(self.live, "journal_lock_required")
@@ -173,6 +186,8 @@ class Journal:
                                   deployment_id=deployment_id, manifest_sha256=manifest_sha256,
                                   operation=operation, phase="ready", receipts=[]))
         require(operation in ("start", "stop"), "journal_rotation_operation")
+        candidate["previous_transaction_id"] = previous_id
+        validate(candidate)
         old = self.read()
         require(old is not None, "journal_missing")
         require((old["deployment_id"], old["manifest_sha256"]) == (deployment_id, manifest_sha256),
@@ -180,7 +195,8 @@ class Journal:
         predecessor = archive_record(self.directory, previous_id)
         if old["transaction_id"] == transaction_id:
             # Idempotent retry after current-record replacement, never replay effects.
-            require(predecessor is not None and predecessor["deployment_id"] == deployment_id
+            require(old.get("previous_transaction_id") == previous_id
+                    and predecessor is not None and predecessor["deployment_id"] == deployment_id
                     and predecessor["manifest_sha256"] == manifest_sha256
                     and predecessor["operation"] in ("start", "stop")
                     and predecessor["operation"] != operation and old["operation"] == operation,
