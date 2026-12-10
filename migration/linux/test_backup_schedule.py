@@ -10,7 +10,7 @@ import backup_schedule as s
 BIND=("a"*32,"b"*32,"c"*64)
 DAY="2026-12-10"
 NEXT="2026-12-11"
-DIGEST="d"*64"
+DIGEST="d"*64
 
 
 class ScheduleTests(unittest.TestCase):
