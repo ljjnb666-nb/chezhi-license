@@ -4,7 +4,7 @@ The caller must hold the controller lock and prove the observed system ID
 against trusted history. A matching physical ID is not a logical DB check.
 """
 import re
-from compose_plan import Hold, require
+from compose_plan import Hold, require, PROJECT, IDENTITY
 
 PGDATA="/var/lib/postgresql/18/docker"
 
@@ -24,9 +24,13 @@ def parse_control(raw):
     return identity
 
 
-def observe_clean_cluster(volume,image_id,inventory,command):
-    require(isinstance(volume,str) and re.fullmatch(r"chezhi-l2-real-[0-9]+-[0-9]+-data",volume),
-            "offline_pg_fixture_volume")
+def observe_clean_cluster(volume,image_id,inventory,command,*,deployment_id=None):
+    if deployment_id is None:
+        require(isinstance(volume,str) and re.fullmatch(r"chezhi-l2-real-[0-9]+-[0-9]+-data",volume),
+                "offline_pg_fixture_volume")
+    else:
+        require(isinstance(deployment_id,str) and IDENTITY.fullmatch(deployment_id)
+                and volume==f"{PROJECT}-{deployment_id}-pg18","offline_pg_cloud_volume")
     require(isinstance(image_id,str) and re.fullmatch(r"sha256:[0-9a-f]{64}",image_id),
             "offline_pg_image")
     before=inventory()

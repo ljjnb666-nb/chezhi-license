@@ -58,6 +58,13 @@ class AdoptionTests(unittest.TestCase):
         self.containers["origin"]["State"]["Status"]="exited"
         with self.assertRaises(Hold):
             self.check()
+        result=a.verify_inventory(PROJECT,VOLUME,PATHS,HOSTS,IMAGES,self.containers,self.network,
+                                  allow_partial=True)
+        self.assertEqual(result["lifecycle"],"partial")
+        self.assertEqual(result["states"]["origin"],"exited")
+        self.containers["origin"]["HostConfig"]["Privileged"]=True
+        with self.assertRaises(Hold):
+            a.verify_inventory(PROJECT,VOLUME,PATHS,HOSTS,IMAGES,self.containers,self.network,allow_partial=True)
 
     def test_extra_environment_and_command_refused(self):
         origin=self.containers["origin"]["Config"]

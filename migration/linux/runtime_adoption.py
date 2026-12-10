@@ -48,7 +48,7 @@ APP_ENTRYPOINT={"origin":["/chezhi-server"],"license-gateway":["/chezhi-license-
                 "admin-gateway":["/app/chezhi-admin-gateway"]}
 
 
-def verify_inventory(project,volume,paths,hosts,image_ids,containers,network):
+def verify_inventory(project,volume,paths,hosts,image_ids,containers,network,*,allow_partial=False):
     """Structural evidence only; caller obtains independently reviewed manifest and image IDs."""
     require(set(containers)==set(ROLES) and set(image_ids)==set(ROLES),"adoption_role_set")
     ids={role:containers[role]["Id"] for role in ROLES}
@@ -100,8 +100,13 @@ def verify_inventory(project,volume,paths,hosts,image_ids,containers,network):
         require(state["Status"] in ("running","exited") and not state.get("OOMKilled")
                 and not state.get("Restarting") and not state.get("Dead"),"adoption_container_state")
         states[role]=state["Status"]
-    require(len(set(states.values()))==1,"adoption_partial_stack")
-    return {"state":"structure_verified","lifecycle":states["postgres"],"container_ids":ids}
+    uniform=len(set(states.values()))==1
+    require(uniform or allow_partial,"adoption_partial_stack")
+    result={"state":"structure_verified","lifecycle":states["postgres"] if uniform else "partial",
+            "container_ids":ids}
+    if allow_partial:
+        result["states"]=states
+    return result
 
 
 def inspect(command,args):
@@ -110,7 +115,7 @@ def inspect(command,args):
     return data
 
 
-def collect(manifest,command):
+def collect(manifest,command,*,allow_partial=False):
     project=manifest["project"]
     require(plan.volume_confirmed(manifest,command),"adoption_volume_identity")
     images={}
@@ -132,7 +137,8 @@ def collect(manifest,command):
     paths={role:manifest["inputs"][role.replace("-","_")] for role in UIDS}
     for role in UIDS:
         require(plan.protected_inputs(role.replace("-","_"),paths[role]),"adoption_input_contract")
-    result=verify_inventory(project,manifest["pg_volume"],paths,manifest["hosts"],images,containers,network)
+    result=verify_inventory(project,manifest["pg_volume"],paths,manifest["hosts"],images,containers,network,
+                            allow_partial=allow_partial)
     after=command(["ps","-aq","--no-trunc","--filter","label=com.docker.compose.project="+project])
     require(isinstance(after,str) and sorted(after.splitlines())==sorted(ids),
             "adoption_inventory_changed")
