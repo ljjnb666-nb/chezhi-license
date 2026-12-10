@@ -207,7 +207,7 @@ jobs:
           python3 - <<'PY'
           import ast
           import pathlib
-          for path in sorted(pathlib.Path('.').glob('*.py')) + sorted(pathlib.Path('migration').rglob('*.py')):
+          for path in sorted(pathlib.Path('tests/http').glob('*.py')) + sorted(pathlib.Path('migration').rglob('*.py')):
               ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
           print("PYTHON_ACCEPTANCE_SYNTAX_PASS")
           PY
@@ -219,14 +219,14 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -o bin/chezhi-license-linux-amd64 .
           for test in http_smoke.py client_http_smoke.py session_http_smoke.py members_http_smoke.py owner_http_smoke.py; do
             echo "Running $test"
-            timeout 120s python3 "$test" ./bin/chezhi-license-linux-amd64
+            timeout 120s python3 "tests/http/$test" ./bin/chezhi-license-linux-amd64
           done
       - name: Migration and recovery
         run: |
           (cd migration && python3 -m unittest -v)
           timeout 120s python3 migration/runtime_rehearsal.py ./bin/chezhi-license-linux-amd64
       - name: JavaScript syntax
-        run: node --check admin-ui.js
+        run: node --check web/admin-ui.js
 
   repository-hygiene:
     name: Repository hygiene
@@ -339,12 +339,12 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -o bin/chezhi-license-linux-amd64 .
           export CHEZHI_OFFLINE_BROWSER_FIXTURE="$RUNNER_TEMP/offline-preview.html"
           go test -run '^TestOfflineActivationPage$' -count=1 .
-          timeout 180s .ci-venv/bin/python browser_e2e.py ./bin/chezhi-license-linux-amd64
+          timeout 180s .ci-venv/bin/python tests/http/browser_e2e.py ./bin/chezhi-license-linux-amd64
       - name: Full UI pre-deployment acceptance matrix
         run: |
           mkdir -p "$RUNNER_TEMP/ui-fixtures" "$RUNNER_TEMP/ui-evidence"
           CHEZHI_UI_FIXTURE_DIR="$RUNNER_TEMP/ui-fixtures" go test -run '^TestAdminUIAcceptanceFixtures$' -count=1 .
-          timeout 300s .ci-venv/bin/python admin_ui_acceptance.py ./bin/chezhi-license-linux-amd64 "$RUNNER_TEMP/ui-fixtures" "$RUNNER_TEMP/ui-evidence"
+          timeout 300s .ci-venv/bin/python tests/http/admin_ui_acceptance.py ./bin/chezhi-license-linux-amd64 "$RUNNER_TEMP/ui-fixtures" "$RUNNER_TEMP/ui-evidence"
       - name: Upload synthetic UI screenshot evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

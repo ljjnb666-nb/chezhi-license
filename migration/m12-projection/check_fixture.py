@@ -133,7 +133,7 @@ def main():
     if not Path(socket).is_absolute() or not re.fullmatch(r"chezhi_server_[a-z0-9_]+", database):
         raise SystemExit("expected a disposable benchmark database on a private Unix socket")
     statements = [
-        (ROOT / "postgres_v1.sql").read_text(encoding="utf-8"),
+        (ROOT / "database" / "postgres_v1.sql").read_text(encoding="utf-8"),
         (HERE / "fixture.sql").read_text().replace("\\ir schema.sql", (HERE / "schema.sql").read_text()),
         *order_checks("empty", (1, 999999)),
         SCALE, *order_checks("distributed", (1, 5, 20, 21, 40, 500, 999999)),

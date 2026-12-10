@@ -8,9 +8,9 @@ import (
 )
 
 // Separate read-only templates never invoke the legacy activation handler.
-//go:embed admin_preview_activate.html
+//go:embed web/admin_preview_activate.html
 var adminPreviewActivateHTML string
-//go:embed admin_preview_purchase.html
+//go:embed web/admin_preview_purchase.html
 var adminPreviewPurchaseHTML string
 
 var adminPreviewActivate = template.Must(template.New("admin-preview-activate").Parse(adminPreviewActivateHTML))

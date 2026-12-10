@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-//go:embed login.html
+//go:embed web/login.html
 var loginHTML string
 var loginPage = template.Must(template.New("login").Parse(loginHTML))
 
