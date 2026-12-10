@@ -433,7 +433,10 @@ def main():
     # Repeat on the same deployment, this time losing acknowledgement with PG stopped.
     offline_stop=execute(fixture,"stop",interrupt="stop_database",previous_id=started)
     require(fixture.stopped_identity(),"fixture_offline_stop_identity")
-    execute(fixture,"start",interrupt="verify_identity",previous_id=offline_stop)
+    final_start=execute(fixture,"start",interrupt="verify_identity",previous_id=offline_stop)
+    # Run the new adapter and real signed authorization on the same isolated stack.
+    from signed_lifecycle_fixture import exercise
+    exercise(fixture,final_start)
     print("compose_install_stop_start_single_controller PASS",flush=True)
     print("compose_transaction_single_controller_archive PASS", flush=True)
     require(fixture.all_running(SERVICES) and fixture.database_identity() == fixture.system_id,

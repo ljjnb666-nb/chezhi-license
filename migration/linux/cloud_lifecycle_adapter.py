@@ -111,12 +111,15 @@ class CloudLifecycle:
     def receipt(self,step):
         return digest([self.binding,step,self.ids,self.db_digest,self.system_id])
 
+    def verify_release(self):
+        trust.verify_local(self.release,self.manifest,self.command)
+
     def check_context(self,permit,record):
         require(permit["operation"]==self.operation and
                 tuple(permit[k] for k in ("transaction_id","deployment_id","manifest_sha256"))==self.binding
                 and permit["database_sha256"]==self.db_digest,"cloud_lifecycle_permit_binding")
         require(self.trust_check(permit) is True,"cloud_lifecycle_trust_hold")
-        trust.verify_local(self.release,self.manifest,self.command)
+        self.verify_release()
         self.check_fence()
         require(record is not None and self.lineage_check(record) is True,"cloud_lifecycle_lineage_hold")
         if record["transaction_id"]==self.binding[0]:
