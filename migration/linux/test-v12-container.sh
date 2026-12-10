@@ -369,7 +369,10 @@ sudo env PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/upgrade_backup_gate.p
     --system-id "$system_before" --observed-system-id "$system_before" --frozen-at "$frozen_at" \
     | grep -F '"state":"local_pair_verified"'
 echo 'compose_m14_source_preserved_after_isolated_restore PASS'
-# No actual version switch, migration or production authorization follows.
+# Exercise the actual stopped-only application replacement after the isolated
+# backup/restore rehearsal. No production authorization or schema change.
+PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/upgrade_switch_fixture.py "$root"
+# The original fixture is disposable; cleanup only after the switch test.
 "${admin_compose[@]}" stop admin-gateway
 "${admin_compose[@]}" rm -f admin-gateway
 "${compose[@]}" down

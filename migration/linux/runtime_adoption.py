@@ -48,8 +48,11 @@ APP_ENTRYPOINT={"origin":["/chezhi-server"],"license-gateway":["/chezhi-license-
                 "admin-gateway":["/app/chezhi-admin-gateway"]}
 
 
-def verify_inventory(project,volume,paths,hosts,image_ids,containers,network,*,allow_partial=False,install_prefix=None):
+def verify_inventory(project,volume,paths,hosts,image_ids,containers,network,*,allow_partial=False,install_prefix=None,allow_upgrade_created=False):
     """Structural evidence only; caller obtains independently reviewed manifest and image IDs."""
+    require(type(allow_upgrade_created) is bool and
+            (not allow_upgrade_created or allow_partial and install_prefix is None),
+            "adoption_upgrade_observation_scope")
     roles=ROLES if install_prefix is None else install_prefix
     require(roles in (ROLES,ROLES[:1],ROLES[:2]) and
             (install_prefix is None or not allow_partial),"adoption_install_prefix")
@@ -100,7 +103,10 @@ def verify_inventory(project,volume,paths,hosts,image_ids,containers,network,*,a
             cmd=["-edge-host",hosts["admin"],"-access-config","/admin/access.conf","-origin-ca","/admin/origin-ca",
                  "-cert","/admin/tls-cert","-key","/admin/tls-key"] if role=="admin-gateway" else []
             require((cfg.get("Cmd") or [])==cmd,"adoption_service_command")
-        require(state["Status"] in ("running","exited") and not state.get("OOMKilled")
+        created=(allow_upgrade_created and role!="postgres" and state["Status"]=="created"
+                 and state.get("StartedAt")=="0001-01-01T00:00:00Z"
+                 and state.get("Running") is False)
+        require((state["Status"] in ("running","exited") or created) and not state.get("OOMKilled")
                 and not state.get("Restarting") and not state.get("Dead"),"adoption_container_state")
         states[role]=state["Status"]
     if install_prefix is not None:
@@ -121,7 +127,7 @@ def inspect(command,args):
     return data
 
 
-def collect(manifest,command,*,allow_partial=False):
+def collect(manifest,command,*,allow_partial=False,allow_upgrade_created=False):
     project=manifest["project"]
     require(plan.volume_confirmed(manifest,command),"adoption_volume_identity")
     images={}
@@ -144,7 +150,7 @@ def collect(manifest,command,*,allow_partial=False):
     for role in UIDS:
         require(plan.protected_inputs(role.replace("-","_"),paths[role]),"adoption_input_contract")
     result=verify_inventory(project,manifest["pg_volume"],paths,manifest["hosts"],images,containers,network,
-                            allow_partial=allow_partial)
+                            allow_partial=allow_partial,allow_upgrade_created=allow_upgrade_created)
     after=command(["ps","-aq","--no-trunc","--filter","label=com.docker.compose.project="+project])
     require(isinstance(after,str) and sorted(after.splitlines())==sorted(ids),
             "adoption_inventory_changed")
