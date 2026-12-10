@@ -10,6 +10,7 @@ import release_trust as trust
 import runtime_adoption as adoption
 import database_identity as database
 import ops_status
+import deployment_txn as txn
 from compose_plan import Hold, require
 
 
@@ -104,6 +105,21 @@ def prepare(release,manifest,manifest_sha256,database_sha256,state_dir,command,*
     return report
 
 
+def operation_plan(report,operation):
+    """Describe a candidate command, never grant authorization or perform it."""
+    require(operation in ("install_preprovisioned","start","stop"),"deployment_plan_operation")
+    mode=report["mode"]
+    controller=report["controller_state"]
+    allowed=(operation=="install_preprovisioned" and mode=="preprovisioned_install_candidate"
+             and controller=="uninitialized") or (
+             mode=="existing_adoption_candidate" and
+             ((operation=="start" and controller=="maintenance") or
+              (operation=="stop" and controller=="recorded" and report["database_identity_verified"])))
+    require(allowed,"deployment_plan_state_mismatch")
+    return dict(report,state="operation_plan_only",operation=operation,
+                steps=list(txn.PLANS[operation]),deployment_authorized=False,production_ready=False)
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ("release","signature","public-key","bundle-root","manifest"):
@@ -112,9 +128,13 @@ def main():
         p.add_argument("--"+name,required=True)
     p.add_argument("--minimum-sequence",required=True,type=int)
     p.add_argument("--prepare",action="store_true",help="combine read-only host, DB and controller preflight")
+    p.add_argument("--operation-plan",choices=("install_preprovisioned","start","stop"),
+                   help="show the candidate ordered operation only; no effects")
     p.add_argument("--state-dir")
     p.add_argument("--database-sha256")
     a=p.parse_args()
+    if a.operation_plan and not a.prepare:
+        p.error("--operation-plan requires --prepare")
     if a.prepare and (not a.state_dir or not a.database_sha256):
         p.error("--prepare requires --state-dir and --database-sha256")
     if not a.prepare and (a.state_dir or a.database_sha256):
@@ -130,9 +150,12 @@ def main():
         if a.prepare:
             report.update(prepare(release,manifest,a.manifest_sha256,a.database_sha256,
                                   a.state_dir,plan.compose_preflight.command))
+            if a.operation_plan:
+                report.update(operation_plan(report,a.operation_plan))
         else:
             report.update(assess(release,manifest,plan.compose_preflight.command))
     except Hold as exc:
+        report["state"]="hold"
         code=str(exc)
         report["blocker"]=code if code.isascii() and code.replace("_","").isalnum() and len(code)<=96 else "deployment_check_hold"
     except (OSError,ValueError,TypeError,KeyError,AttributeError):

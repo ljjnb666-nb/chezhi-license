@@ -53,7 +53,7 @@ def verify(raw,signature,key,key_pin,expected,now):
 
 
 def execute(state_dir,raw,signature,key,key_pin,expected,*,check_context,
-            apply,observe,resume=False,clock=lambda:int(time.time())):
+            apply,observe,resume=False,clock=lambda:int(time.time()),locked_context=None):
     """Verify approval before journal rotation and all effects.
 
     check_context receives (permit, record) under the canonical lock; for fresh
@@ -70,13 +70,17 @@ def execute(state_dir,raw,signature,key,key_pin,expected,*,check_context,
     previous=permit["previous_transaction_id"]
     with txn.locked(state_dir) as journal:
         check_time(permit,clock())
+        def validate(record):
+            if locked_context is not None:
+                locked_context(journal,permit.copy(),record)
+            check_context(permit.copy(),record)
         record=journal.read()
         if record is not None and record["transaction_id"]==binding[0]:
             journal.bound(*binding)
             require(record["operation"]==op and record.get("previous_transaction_id")==previous,
                     "operation_authorization_record_mismatch")
             require(resume or record["phase"]=="committed","operation_authorization_resume_required")
-            check_context(permit.copy(),record)
+            validate(record)
         else:
             require(not resume,"operation_authorization_resume_missing")
             if op=="install_preprovisioned":
@@ -86,7 +90,7 @@ def execute(state_dir,raw,signature,key,key_pin,expected,*,check_context,
                         and record["phase"]=="committed" and
                         (record["deployment_id"],record["manifest_sha256"])==binding[1:]
                         and txn.allowed_transition(record["operation"],op),"operation_authorization_transition")
-            check_context(permit.copy(),record)
+            validate(record)
             check_time(permit,clock())
             if op=="install_preprovisioned":
                 journal.begin(*binding,op)
@@ -98,7 +102,7 @@ def execute(state_dir,raw,signature,key,key_pin,expected,*,check_context,
         # Do not record pending intent if the approval has already expired.
         # The guarded effect checks again after the kernel's durable intent write.
         def validate_context(current):
-            check_context(permit.copy(),current)
+            validate(current)
         check_time(permit,clock())
         return drive(journal,binding,op,apply=guarded_apply,observe=observe,
                      validate_context=validate_context,resume=resume)
