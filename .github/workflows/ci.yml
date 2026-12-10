@@ -48,7 +48,7 @@ jobs:
       - name: Build candidate service images and verify non-root entrypoints
         run: |
           set -euo pipefail
-          for target in origin license-gateway admin-gateway paired-backup; do
+          for target in origin license-gateway admin-gateway paired-backup paired-rehearsal; do
             docker build -f migration/linux/Dockerfile.services --target "$target" --tag "chezhi-l2-$target:ci" .
           done
           test "$(docker image inspect chezhi-l2-origin:ci --format '{{.Config.User}}')" = 65532:65532

@@ -41,3 +41,8 @@
 !migration/termux/admin-gateway/go.sum
 !migration/termux/admin-gateway/android-resolver/
 !migration/termux/admin-gateway/android-resolver/resolve-jwks.c
+!migration/termux/paired-restore.py
+!migration/termux/paired-retention.py
+!migration/termux/paired-transfer.py
+!migration/postgres_runtime_grants.sql
+!migration/card-reveal/runtime-grants-candidate.sql

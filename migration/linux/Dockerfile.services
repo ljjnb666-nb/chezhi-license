@@ -43,3 +43,15 @@ ENV HOME=/nonexistent
 USER 65535:65535
 ENTRYPOINT ["/chezhi-server"]
 CMD ["--help"]
+# Independent local rehearsal: new private socket cluster, no source DB connection.
+# Engineering candidate only; Python package provenance still needs release review.
+FROM paired-backup AS paired-rehearsal
+USER root
+RUN apk add --no-cache python3
+COPY migration/termux/paired-restore.py migration/termux/paired-retention.py migration/termux/paired-transfer.py /app/migration/termux/
+COPY migration/postgres_runtime_grants.sql /app/migration/postgres_runtime_grants.sql
+COPY migration/card-reveal/runtime-grants-candidate.sql /app/migration/card-reveal/runtime-grants-candidate.sql
+ENV PYTHONDONTWRITEBYTECODE=1 PATH=/usr/local/bin:/usr/bin:/bin
+USER postgres
+ENTRYPOINT ["python3","/app/migration/termux/paired-restore.py"]
+CMD ["--help"]

@@ -328,6 +328,69 @@ sudo env PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/upgrade_backup_gate.p
     --system-id "$system_before" --observed-system-id "$system_after" --frozen-at "$frozen_at" \
     | grep -F '"state":"local_pair_verified"'
 echo 'compose_m14_fresh_quiesced_upgrade_pair PASS'
+# Rehearse the exact quiesced pair in a NEW network-none container.
+# Independent copies are synthetic; this is not off-device custody.
+rehearsal_image=chezhi-l2-paired-rehearsal:ci
+rehearsal_uid="$(docker run --rm --pull never --network none --entrypoint id "$rehearsal_image" -u)"
+rehearsal_gid="$(docker run --rm --pull never --network none --entrypoint id "$rehearsal_image" -g)"
+[[ "$rehearsal_uid" =~ ^[1-9][0-9]*$ && "$rehearsal_gid" =~ ^[1-9][0-9]*$ ]]
+mkdir "$root/rehearsal-pair" "$root/rehearsal-keys" "$root/rehearsal-scratch"
+sudo cp -a "$root/m14-upgrade/$pair_id" "$root/rehearsal-pair/$pair_id"
+sudo cp "$root/m14-input/active" "$root/rehearsal-keys/active"
+sudo chmod 0600 "$root/rehearsal-keys/active"
+sudo chown -R "$rehearsal_uid:$rehearsal_gid" "$root/rehearsal-pair" "$root/rehearsal-keys" "$root/rehearsal-scratch"
+# The expected binary hash comes from the actual source origin, not the
+# rehearsal image itself. This checks build equivalence, not publisher trust.
+docker cp "$origin_id:/chezhi-server" "$root/rehearsal-expected-server"
+binary_digest="$(sha256sum "$root/rehearsal-expected-server" | cut -d' ' -f1)"
+rm -- "$root/rehearsal-expected-server"
+rehearse() {
+    docker run --rm --pull never --network none --read-only \
+      --cap-drop ALL --security-opt no-new-privileges --memory 384m --pids-limit 128 \
+      --tmpfs /var/lib/postgresql:rw,noexec,nosuid,nodev,size=1m \
+      --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
+      --mount "type=bind,src=$root/rehearsal-pair,dst=/received,readonly" \
+      --mount "type=bind,src=$root/rehearsal-keys,dst=/keys,readonly" \
+      --mount "type=bind,src=$root/rehearsal-scratch,dst=/scratch" \
+      "$rehearsal_image" /received "$pair_id" "$1" /keys /chezhi-server "$binary_digest" /scratch server
+}
+# Wrong trusted digest must fail before cluster creation.
+if rehearse "$(printf '%064d' 0)" >"$root/rehearsal-negative.log" 2>&1; then
+    echo 'wrong manifest digest accepted' >&2
+    exit 1
+fi
+grep -Fx 'PAIR_REHEARSAL_HOLD stage=preflight_or_cleanup' "$root/rehearsal-negative.log"
+rehearse "$pair_digest" > "$root/rehearsal-report.json"
+python3 - "$root/rehearsal-report.json" "$pair_id" "$pair_digest" "$binary_digest" <<'PY'
+import json,sys
+with open(sys.argv[1]) as f:
+    report=json.load(f)
+assert report["schema"] == "chezhi.pair.rehearsal-evidence.v1"
+assert report["pair_id"] == sys.argv[2] and report["manifest_sha256"] == sys.argv[3]
+assert report["server_binary_sha256"] == sys.argv[4] and report["postgres_major"] == 18
+assert report["database"] == "chezhi"
+assert set(report["checks"]) == {"native_database_restore","ordinary_data_and_sequences_equal",
+    "deployment_identity_and_grants","vault_restore_and_authentication","expected_inventory_equality"}
+assert all(v is True for v in report["checks"].values())
+assert report["ordinary_tables"] > 0 and report["ordinary_rows"] > 0
+assert report["full_recovery_receipt"] is False and report["deletion_authorized"] is False
+assert set(report["pending"]) == {"off_device_ciphertext_durable","trusted_pair_digests_independent_custody",
+    "authorization_and_reveal","independent_key_custody"}
+print("compose_m14_networkless_native_restore_and_inventory PASS")
+PY
+test -z "$(sudo ls -A "$root/rehearsal-scratch")"
+# The source DB remains stopped for writers, with its original identity.
+test "$(system_id)" = "$system_before"
+no_other_clients
+for id in "$admin_id" "$gateway_id" "$origin_id"; do
+    test "$(docker inspect "$id" --format '{{.State.Status}}')" = exited
+done
+sudo env PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/upgrade_backup_gate.py \
+    --root "$root/m14-upgrade" --pair-id "$pair_id" --pair-sha256 "$pair_digest" \
+    --transaction-id "$transaction_id" --deployment-id "$deployment_id" --manifest-sha256 "$manifest_digest" \
+    --system-id "$system_before" --observed-system-id "$system_before" --frozen-at "$frozen_at" \
+    | grep -F '"state":"local_pair_verified"'
+echo 'compose_m14_source_preserved_after_isolated_restore PASS'
 # No actual version switch, migration or production authorization follows.
 "${admin_compose[@]}" stop admin-gateway
 "${admin_compose[@]}" rm -f admin-gateway
