@@ -71,6 +71,7 @@ class Fixture:
                                          self.env["CHEZHI_LICENSE_GATEWAY_IMAGE"], self.env["CHEZHI_ADMIN_GATEWAY_IMAGE"])))
         self.image_ids = {service: self.run(["image", "inspect", "--format", "{{.Id}}", image])
                           for service, image in self.images.items()}
+        require(all(re.fullmatch(r"sha256:[0-9a-f]{64}", value) for value in self.image_ids.values()), "fixture_image_id")
         self.ids = self.discover()
         self.inventory()
         require(self.all_running(SERVICES), "fixture_initial_stack_not_running")
@@ -110,6 +111,13 @@ class Fixture:
         require(network.get("Internal") is True and network.get("Driver") == "bridge"
                 and network.get("Labels", {}).get("com.docker.compose.project") == self.project,
                 "fixture_network_boundary")
+        require(set((network.get("Containers") or {}).keys()).issubset({self.ids["postgres"]}),
+                "fixture_foreign_network_member")
+        volume = json.loads(self.run(["volume", "inspect", "--format", "{{json .}}", self.env["CHEZHI_PG_VOLUME"]]))
+        require(volume.get("Name") == self.env["CHEZHI_PG_VOLUME"] and volume.get("Driver") == "local"
+                and volume.get("Scope") == "local" and not volume.get("Options")
+                and (volume.get("Labels") or {}).get("com.chezhi.fixture-project") == self.project,
+                "fixture_volume_identity")
         states = {}
         for service, cid in self.ids.items():
             data = json.loads(self.run(["container", "inspect", "--format", "{{json .}}", cid]))
@@ -160,7 +168,7 @@ class Fixture:
 
     def gateway_status(self, admin):
         ca = self.root/("probe-admin-ca" if admin else "probe-ca")
-        args = ["run", "--rm", "--network", "container:"+self.ids["postgres"], "--read-only",
+        args = ["run", "--rm", "--pull", "never", "--network", "container:"+self.ids["postgres"], "--read-only",
                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "96m",
                 "--pids-limit", "64", "--mount", f"type=bind,src={ca},dst=/probe-ca,readonly",
                 "--entrypoint", "curl", self.images["admin-gateway"], "--noproxy", "*",
@@ -252,6 +260,14 @@ def execute(fixture, operation, *, interrupt=False):
     if interrupt:
         with locked(str(directory)) as journal:
             require(journal.read()["phase"] == "pending", "fixture_pending_missing")
+            def reject_replay(*_):
+                raise AssertionError("uncertain operation replayed")
+            try:
+                journal.advance(*binding, reject_replay, reject_replay)
+            except Hold as exc:
+                require(str(exc) == "journal_pending_requires_reconciliation", "fixture_unexpected_replay_error")
+            else:
+                raise Hold("fixture_replay_not_blocked")
             journal.reconcile(*binding, fixture.observe)
             while journal.read()["phase"] != "committed":
                 journal.advance(*binding, fixture.apply, fixture.observe)
@@ -275,7 +291,11 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (Hold, OSError, ValueError, KeyError, TypeError):
-        # Never print raw Docker configuration, DSNs or secrets.
-        print("compose_transaction_fixture HOLD", file=sys.stderr)
+    except Hold as exc:
+        # Only fixed, typed error codes from the reviewed fixture/kernel.
+        code = str(exc)
+        print("compose_transaction_fixture HOLD " + (code if re.fullmatch(r"[a-z_]+", code) else "unknown"), file=sys.stderr)
+        raise SystemExit(1)
+    except (OSError, ValueError, KeyError, TypeError):
+        print("compose_transaction_fixture HOLD invalid_inventory_or_io", file=sys.stderr)
         raise SystemExit(1)

@@ -1,0 +1,75 @@
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+import compose_lifecycle_fixture as f
+from compose_plan import Hold
+
+
+class FixtureTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)/"chezhi-l2-real.fixture"
+        self.root.mkdir(mode=0o700)
+        self.env = dict(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted",
+                        GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2", RUNNER_TEMP=self.temp.name,
+                        CHEZHI_PG_VOLUME="chezhi-l2-real-123-2-data",
+                        CHEZHI_LICENSE_HOST="license.fixture.invalid", CHEZHI_ADMIN_HOST="admin.fixture.invalid",
+                        CHEZHI_ORIGIN_INPUTS=str(self.root/"runtime"), CHEZHI_GATEWAY_INPUTS=str(self.root/"gateway"),
+                        CHEZHI_ADMIN_INPUTS=str(self.root/"admin"), CHEZHI_ORIGIN_IMAGE="chezhi-l2-origin:ci",
+                        CHEZHI_LICENSE_GATEWAY_IMAGE="chezhi-l2-license-gateway:ci",
+                        CHEZHI_ADMIN_GATEWAY_IMAGE="chezhi-l2-admin-gateway:ci",
+                        CHEZHI_PG_IMAGE="postgres@sha256:"+"a"*64)
+
+    def test_exact_fixture_scope(self):
+        self.assertEqual(f.fixture_scope(self.root,self.env), "chezhi-l2-real-123-2")
+
+    def test_non_ci_and_foreign_targets_refused(self):
+        for key, value in (("GITHUB_ACTIONS","false"),("RUNNER_ENVIRONMENT","self-hosted"),
+                           ("GITHUB_RUN_ID","../1"),("CHEZHI_PG_VOLUME","production"),
+                           ("CHEZHI_ADMIN_HOST","admin.example.org"),("CHEZHI_ORIGIN_INPUTS","/etc"),
+                           ("CHEZHI_ORIGIN_IMAGE","other:latest"),("CHEZHI_PG_IMAGE","postgres:latest")):
+            with self.subTest(key=key), self.assertRaises(Hold):
+                f.fixture_scope(self.root,self.env|{key:value})
+
+    def test_public_directory_denied(self):
+        self.root.chmod(0o755)
+        with self.assertRaises(Hold):
+            f.fixture_scope(self.root,self.env)
+
+    def test_symlink_directory_denied(self):
+        link = Path(self.temp.name)/"chezhi-l2-real.link"
+        link.symlink_to(self.root, target_is_directory=True)
+        with self.assertRaises(Hold):
+            f.fixture_scope(link,self.env)
+
+    def adapter(self):
+        obj = object.__new__(f.Fixture)
+        obj.inventory = Mock(return_value={"postgres":"running"})
+        obj.compose = ["compose","-p","fixture"]
+        obj.run = Mock(return_value="")
+        obj.all_stopped = Mock(return_value=False)
+        obj.database_identity = Mock(return_value="foreign")
+        obj.system_id = "expected"
+        obj.origin_ready = Mock(return_value=False)
+        return obj
+
+    def test_unsafe_action_preconditions(self):
+        for step in ("stop_database","start_origin","start_gateways","switch_runtime"):
+            obj = self.adapter()
+            with self.subTest(step=step), self.assertRaises(Hold):
+                obj.apply(step, ())
+            obj.run.assert_not_called()
+
+    def test_gateway_stop_order(self):
+        obj = self.adapter()
+        obj.apply("stop_gateways", ())
+        self.assertEqual([call.args[0][-2:] for call in obj.run.call_args_list],
+                         [["stop","admin-gateway"],["stop","license-gateway"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

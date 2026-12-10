@@ -62,7 +62,7 @@ docker pull postgres:18.7-alpine
 image="$(docker image inspect postgres:18.7-alpine --format '{{index .RepoDigests 0}}')"
 [[ "$image" =~ ^(docker\.io/library/)?postgres@sha256:[0-9a-f]{64}$ ]]
 export CHEZHI_PG_IMAGE="$image"
-docker volume create "$prefix-data" >/dev/null
+docker volume create --label "com.chezhi.fixture-project=$prefix" "$prefix-data" >/dev/null
 docker network create --internal "$prefix-net" >/dev/null
 docker run -d --name "$prefix-pg" --network "$prefix-net" --memory 384m --pids-limit 128 \
     --mount "type=volume,src=$prefix-data,dst=/var/lib/postgresql" \
