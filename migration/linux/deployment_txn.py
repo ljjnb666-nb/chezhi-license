@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""L2 durable transaction kernel. No Docker mutations or production executor."""
+import argparse
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+import secrets
+import stat
+import sys
+
+from compose_plan import HEX, IDENTITY, Hold, canonical_path, exact_keys, require, unique_object
+
+SCHEMA = "chezhi.compose.transaction.v1"
+LOCK = "transaction.lock"
+STATE = "transaction.json"
+MAX_STATE = 16384
+# Plans are ordered contracts, not implemented production actions.
+START = ("verify_identity", "start_database", "verify_database",
+         "start_origin", "verify_origin", "start_gateways", "verify_gateways")
+STOP = ("verify_identity", "quiesce_ingress", "stop_gateways",
+        "stop_origin", "stop_database", "verify_stopped")
+PLANS = {
+    "start": START,
+    "stop": STOP,
+    "upgrade": ("verify_identity", "verify_paired_backup", "quiesce_ingress",
+                "stop_gateways", "stop_origin", "stop_database", "verify_stopped",
+                "verify_candidate", "switch_runtime", "start_database", "verify_database",
+                "start_origin", "verify_origin", "start_gateways", "verify_gateways"),
+}
+
+
+def match(pattern, value):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def validate(record):
+    require(exact_keys(record, ("schema", "transaction_id", "deployment_id", "manifest_sha256",
+                                "operation", "phase", "receipts")), "journal_field_contract")
+    require(record["schema"] == SCHEMA, "journal_schema")
+    require(match(IDENTITY, record["transaction_id"]) and match(IDENTITY, record["deployment_id"])
+            and match(HEX, record["manifest_sha256"]), "journal_identity")
+    op = record["operation"]
+    require(isinstance(op, str) and op in PLANS, "journal_operation")
+    phase = record["phase"]
+    require(phase in ("ready", "pending", "committed"), "journal_phase")
+    steps = PLANS[op]
+    receipts = record["receipts"]
+    require(isinstance(receipts, list) and len(receipts) <= len(steps), "journal_receipts")
+    for index, receipt in enumerate(receipts):
+        require(exact_keys(receipt, ("step", "evidence_sha256"))
+                and receipt["step"] == steps[index]
+                and match(HEX, receipt["evidence_sha256"]), "journal_receipt_contract")
+    require((phase == "committed") == (len(receipts) == len(steps)), "journal_completion")
+    return record
+
+
+def private_regular(info):
+    return (stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
+            and info.st_uid == os.geteuid() and info.st_nlink == 1)
+
+
+@contextmanager
+def open_directory(path):
+    require(canonical_path(path) and os.path.realpath(path) == path, "journal_private_absolute_directory")
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        info = os.fstat(fd)
+        require(stat.S_IMODE(info.st_mode) == 0o700 and info.st_uid == os.geteuid(),
+                "journal_directory_permissions")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def read_state(directory):
+    try:
+        fd = os.open(STATE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as stream:
+        require(private_regular(os.fstat(stream.fileno())), "journal_file_permissions")
+        raw = stream.read(MAX_STATE + 1)
+    require(len(raw) <= MAX_STATE, "journal_size")
+    try:
+        data = json.loads(raw, object_pairs_hook=unique_object)
+    except (ValueError, UnicodeError, RecursionError):
+        raise Hold("journal_invalid_json") from None
+    return validate(data)
+
+
+def save_state(directory, record):
+    validate(record)
+    raw = (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    require(len(raw) <= MAX_STATE, "journal_size")
+    name = ".transaction-" + secrets.token_hex(16)
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, STATE, src_dir_fd=directory, dst_dir_fd=directory)
+        os.fsync(directory)
+    finally:
+        try:
+            os.unlink(name, dir_fd=directory)
+        except FileNotFoundError:
+            pass
+
+
+class Journal:
+    """Only valid within the exclusive lock context; never use after close."""
+    def __init__(self, directory):
+        self.directory = directory
+        self.live = True
+
+    def read(self):
+        require(self.live, "journal_lock_required")
+        return read_state(self.directory)
+
+    def write(self, record):
+        require(self.live, "journal_lock_required")
+        save_state(self.directory, record)
+
+    def begin(self, transaction_id, deployment_id, manifest_sha256, operation):
+        candidate = validate(dict(schema=SCHEMA, transaction_id=transaction_id,
+                                  deployment_id=deployment_id, manifest_sha256=manifest_sha256,
+                                  operation=operation, phase="ready", receipts=[]))
+        old = self.read()
+        if old is not None:
+            require(all(old[key] == candidate[key] for key in
+                        ("transaction_id", "deployment_id", "manifest_sha256", "operation")),
+                    "journal_existing_transaction_hold")
+            return old
+        self.write(candidate)
+        return candidate
+
+    def bound(self, transaction_id, deployment_id, manifest_sha256):
+        record = self.read()
+        require(record is not None, "journal_missing")
+        require((record["transaction_id"], record["deployment_id"], record["manifest_sha256"]) ==
+                (transaction_id, deployment_id, manifest_sha256), "journal_binding_mismatch")
+        return record
+
+    def acknowledge(self, record, evidence):
+        require(match(HEX, evidence), "journal_step_evidence_unconfirmed")
+        step = PLANS[record["operation"]][len(record["receipts"])]
+        updated = dict(record, receipts=record["receipts"] + [{"step": step, "evidence_sha256": evidence}])
+        updated["phase"] = "committed" if len(updated["receipts"]) == len(PLANS[updated["operation"]]) else "ready"
+        self.write(updated)
+        return updated
+
+    def advance(self, transaction_id, deployment_id, manifest_sha256, apply, observe):
+        """Persist intent before apply; never auto-replay an uncertain action.
+
+        Adapter receives exact step and binding, and must independently verify
+        the postcondition. It returns a trusted evidence digest or None.
+        No production adapter is provided.
+        """
+        record = self.bound(transaction_id, deployment_id, manifest_sha256)
+        if record["phase"] == "committed":
+            return record
+        require(record["phase"] == "ready", "journal_pending_requires_reconciliation")
+        step = PLANS[record["operation"]][len(record["receipts"])]
+        pending = dict(record, phase="pending")
+        self.write(pending)
+        # If any callback or evidence write fails, durable intent remains.
+        apply(step, (transaction_id, deployment_id, manifest_sha256))
+        return self.acknowledge(pending, observe(step, (transaction_id, deployment_id, manifest_sha256)))
+
+    def reconcile(self, transaction_id, deployment_id, manifest_sha256, observe):
+        """Read-only observation only. Unknown outcome remains HOLD."""
+        record = self.bound(transaction_id, deployment_id, manifest_sha256)
+        require(record["phase"] == "pending", "journal_no_pending_step")
+        step = PLANS[record["operation"]][len(record["receipts"])]
+        return self.acknowledge(record, observe(step, (transaction_id, deployment_id, manifest_sha256)))
+
+
+@contextmanager
+def locked(path):
+    # One fixed, private controller directory must be provisioned by the future
+    # installer. The lock is cooperative and cannot exclude arbitrary Docker users.
+    with open_directory(path) as directory:
+        fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                     0o600, dir_fd=directory)
+        try:
+            require(private_regular(os.fstat(fd)), "journal_lock_permissions")
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Hold("journal_busy") from None
+            require(os.path.samestat(os.fstat(fd), os.stat(LOCK, dir_fd=directory, follow_symlinks=False)),
+                    "journal_lock_replaced")
+            os.fsync(directory)
+            journal = Journal(directory)
+            try:
+                yield journal
+            finally:
+                journal.live = False
+        finally:
+            os.close(fd)
+
+
+def status(path):
+    # Atomic snapshot, not live service health. Does not create a lock or file.
+    with open_directory(path) as directory:
+        record = read_state(directory)
+    report = {"schema": SCHEMA, "state": "empty" if record is None else record["phase"],
+              "deployment_authorized": False, "production_ready": False}
+    if record is not None:
+        steps = PLANS[record["operation"]]
+        count = len(record["receipts"])
+        report.update(operation=record["operation"], completed_steps=count, total_steps=len(steps),
+                      next_step=steps[count] if count < len(steps) else None,
+                      reconciliation_required=record["phase"] == "pending")
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["status"])
+    parser.add_argument("--state-dir", required=True)
+    args = parser.parse_args()
+    try:
+        report = status(args.state_dir)
+    except (Hold, OSError):
+        report = {"schema": SCHEMA, "state": "hold", "blockers": ["journal_unavailable_or_invalid"],
+                  "deployment_authorized": False, "production_ready": False}
+    print(json.dumps(report, separators=(",", ":")))
+    return 1 if report["state"] in ("hold", "pending") else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
