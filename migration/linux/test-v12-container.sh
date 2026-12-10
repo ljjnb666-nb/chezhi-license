@@ -20,7 +20,7 @@ export CHEZHI_ORIGIN_IMAGE=chezhi-l2-origin:ci
 export CHEZHI_LICENSE_GATEWAY_IMAGE=chezhi-l2-license-gateway:ci
 cleanup() {
     if test -n "${CHEZHI_PG_IMAGE:-}"; then "${admin_compose[@]}" down --remove-orphans >/dev/null 2>&1 || true; fi
-    docker rm -fv "$prefix-gateway" "$prefix-origin" "$prefix-pg" >/dev/null 2>&1 || true
+    docker rm -fv "$prefix-wrong-signer" "$prefix-gateway" "$prefix-origin" "$prefix-pg" >/dev/null 2>&1 || true
     docker network rm "$prefix-net" >/dev/null 2>&1 || true
     docker volume rm "$prefix-data" "$prefix-empty" >/dev/null 2>&1 || true
     sudo rm -rf -- "$root"
@@ -159,6 +159,20 @@ runtime_flags=(--mount "type=bind,src=$root/runtime,dst=/runtime,readonly"
     --env CHEZHI_SIGNING_KEY_FILE=/runtime/signing-key
     --env CHEZHI_CARD_RECOVERY=production --env CHEZHI_CARD_RECOVERY_ACTIVE_FILE=/runtime/recovery/active)
 docker run --rm "${common[@]}" "${runtime_flags[@]}" chezhi-l2-origin:ci db-check --runtime
+# A different, valid seed must fail the actual server startup policy.
+openssl rand -hex 32 > "$root/wrong-signing-key"
+! cmp -s "$root/bootstrap/secrets/signing-key" "$root/wrong-signing-key"
+chmod 0600 "$root/wrong-signing-key"
+sudo chown 65532:65532 "$root/wrong-signing-key"
+docker run -d --name "$prefix-wrong-signer" "${common[@]}" "${runtime_flags[@]}" \
+    --mount "type=bind,src=$root/wrong-signing-key,dst=/wrong-signing-key,readonly" \
+    --env CHEZHI_SIGNING_KEY_FILE=/wrong-signing-key chezhi-l2-origin:ci >/dev/null
+wrong_status="$(timeout 30s docker wait "$prefix-wrong-signer")"
+test "$wrong_status" = 1
+docker logs "$prefix-wrong-signer" 2>&1 | grep -Fq 'signing key does not match database policy'
+docker rm "$prefix-wrong-signer" >/dev/null
+sudo rm -- "$root/wrong-signing-key"
+echo 'compose_wrong_signing_seed_startup_denied PASS'
 docker run -d --name "$prefix-origin" "${common[@]}" "${runtime_flags[@]}" chezhi-l2-origin:ci >/dev/null
 for i in $(seq 1 40); do
     if docker exec "$prefix-origin" /chezhi-server health-probe >/dev/null 2>&1; then break; fi
