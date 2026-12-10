@@ -15,6 +15,8 @@ import operation_authorization as auth
 import cloud_install_adapter as install
 import cloud_lifecycle_adapter as lifecycle
 import runtime_adoption as adoption
+import host_custody as custody
+from offline_pg_identity import observe_clean_cluster
 from compose_plan import require
 
 MAX_HISTORY=4096
@@ -76,8 +78,9 @@ def execute_operation(*,operation,transaction_id,previous_transaction_id,
                       release_raw,release_signature,release_key,release_key_pin,
                       source_commit,minimum_sequence,operator_raw,operator_signature,
                       operator_key,operator_key_pin,host_sha256,database_sha256,
+                      custody_raw,custody_signature,custody_key,custody_key_pin,custody_evidence,
                       host_identity,verify_custody,fence_check,preprovisioned_check,gateway_check,
-                      system_id=None,container_ids=None,resume=False):
+                      system_id,container_ids=None,resume=False):
     """One execution path for install/start/stop; explicit authorization required.
 
     host_identity returns a separately observed trusted host digest.
@@ -92,7 +95,12 @@ def execute_operation(*,operation,transaction_id,previous_transaction_id,
                                     preprovisioned_check,gateway_check)),"cloud_command_required_checks")
     require(txn.match(plan.HEX,host_sha256) and txn.match(plan.HEX,database_sha256),
             "cloud_command_trust_pins")
-    require(operator_key_pin!=release_key_pin,"cloud_command_separate_operator_key")
+    require(len({operator_key_pin,release_key_pin,custody_key_pin})==3,
+            "cloud_command_separate_trust_keys")
+    require(custody.valid_system_id(system_id),"cloud_command_system_id")
+    evidence=copy.deepcopy(custody_evidence)
+    observed_host=custody.observe_host(local_command)
+    require(observed_host["host_sha256"]==host_sha256,"cloud_command_local_host_mismatch")
     root=Path(bundle_root)
     manifest=plan.read_manifest(str(manifest_path),manifest_sha256)
     release=trust.verify_bundle(release_raw,release_signature,release_key,release_key_pin,
@@ -105,7 +113,10 @@ def execute_operation(*,operation,transaction_id,previous_transaction_id,
 
     def verify(permit):
         require(all(permit[k]==expected[k] for k in auth.CONTEXT),"cloud_command_permit_context")
-        require(host_identity()==host_sha256,"cloud_command_host_changed")
+        require(host_identity()==host_sha256 and custody.observe_host(local_command)==observed_host,
+                "cloud_command_host_changed")
+        custody.verify(custody_raw,custody_signature,custody_key,custody_key_pin,
+                       expected,observed_host["boot_sha256"],system_id,evidence)
         require(plan.read_manifest(str(manifest_path),manifest_sha256)==manifest,
                 "cloud_command_manifest_changed")
         require(trust.verify_bundle(release_raw,release_signature,release_key,release_key_pin,
@@ -114,12 +125,20 @@ def execute_operation(*,operation,transaction_id,previous_transaction_id,
         return True
 
     def fence():
-        return host_identity()==host_sha256 and fence_check() is True
+        return (host_identity()==host_sha256 and custody.observe_host(local_command)==observed_host
+                and fence_check() is True)
 
     if operation==install.OP:
-        require(system_id is None and container_ids is None,"cloud_command_install_existing_ids")
+        require(container_ids is None,"cloud_command_install_existing_ids")
+        def offline_baseline():
+            require(preprovisioned_check() is True and fence(),"cloud_command_offline_custody")
+            found=observe_clean_cluster(manifest["pg_volume"],release["images"]["postgres"]["image_id"],
+                       lambda:adapter.stage(()),lambda args,**_:local_command(args),
+                       deployment_id=binding[1],preprovisioned=True)
+            require(found==system_id,"cloud_command_offline_system_id")
+            return fence()
         adapter=install.CloudInstall(manifest,release,binding,database_sha256,root,local_command,
-                    trust_check=verify,fence_check=fence,preprovisioned_check=preprovisioned_check,
+                    trust_check=verify,fence_check=fence,preprovisioned_check=offline_baseline,
                     gateway_check=gateway_check)
         locked_context=None
     else:

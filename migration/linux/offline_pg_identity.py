@@ -24,7 +24,7 @@ def parse_control(raw):
     return identity
 
 
-def observe_clean_cluster(volume,image_id,inventory,command,*,deployment_id=None):
+def observe_clean_cluster(volume,image_id,inventory,command,*,deployment_id=None,preprovisioned=False):
     if deployment_id is None:
         require(isinstance(volume,str) and re.fullmatch(r"chezhi-l2-real-[0-9]+-[0-9]+-data",volume),
                 "offline_pg_fixture_volume")
@@ -34,8 +34,14 @@ def observe_clean_cluster(volume,image_id,inventory,command,*,deployment_id=None
     require(isinstance(image_id,str) and re.fullmatch(r"sha256:[0-9a-f]{64}",image_id),
             "offline_pg_image")
     before=inventory()
-    require(set(before)=={"postgres","origin","license-gateway","admin-gateway"}
-            and all(state=="exited" for state in before.values()),"offline_pg_writers_not_stopped")
+    require(type(preprovisioned) is bool,"offline_pg_preprovisioned_flag")
+    if preprovisioned:
+        # The caller must independently verify volume labels, absence of all
+        # volume users and empty project before and after this readonly probe.
+        require(deployment_id is not None and before=={},"offline_pg_preprovisioned_not_empty")
+    else:
+        require(set(before)=={"postgres","origin","license-gateway","admin-gateway"}
+                and all(state=="exited" for state in before.values()),"offline_pg_writers_not_stopped")
     raw=command(["run","--rm","--pull","never","--network","none","--read-only",
                  "--cap-drop","ALL","--security-opt","no-new-privileges","--user","postgres",
                  "--memory","96m","--pids-limit","64","--env","LC_ALL=C",
