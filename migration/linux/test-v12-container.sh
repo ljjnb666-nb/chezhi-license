@@ -120,6 +120,11 @@ migrate db-card-recovery-status chezhi chezhi_runtime | grep -F V11_UNMIGRATED
 migrate db-card-recovery-migrate chezhi chezhi_runtime
 migrate db-card-recovery-status chezhi chezhi_runtime | grep -F V12_REGISTERED
 migrate db-check --migrator
+# Pin the full identity BEFORE replacing the original fixture containers.
+# The trusted baseline in this CI is the deliberately initialized V12 DB,
+# not an observation of the candidate Compose stack after adoption.
+sql -Atq -c "$(PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/database_identity.py query)" \
+    | PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/database_identity.py digest > "$root/expected-db-identity"
 sudo rm -- "$root/setup/owner-password"
 runtime_flags=(--mount "type=bind,src=$root/runtime,dst=/runtime,readonly"
     --env CHEZHI_MODE=server --env CHEZHI_LISTEN=127.0.0.1:18443

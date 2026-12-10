@@ -17,6 +17,7 @@ import time
 from compose_plan import Hold, require
 from deployment_txn import locked, status
 import runtime_adoption
+import database_identity as db_identity
 
 SERVICES = ("postgres", "origin", "license-gateway", "admin-gateway")
 GATEWAYS = SERVICES[2:]
@@ -76,9 +77,11 @@ class Fixture:
         self.ids = self.discover()
         self.inventory()
         require(self.all_running(SERVICES), "fixture_initial_stack_not_running")
+        self.trusted_db_digest = (self.root/"expected-db-identity").read_text().strip()
         self.system_id = self.database_identity()
         require(self.system_id is not None, "fixture_db_identity_unconfirmed")
-        self.manifest = digest([self.project, self.ids, self.image_ids, self.env["CHEZHI_PG_VOLUME"], self.system_id])
+        self.manifest = digest([self.project, self.ids, self.image_ids, self.env["CHEZHI_PG_VOLUME"],
+                                self.system_id, self.trusted_db_digest])
         self.deployment_id = digest([self.project, self.system_id])[:32]
 
     def run(self, args, *, timeout=45, allow_failure=False):
@@ -159,9 +162,11 @@ class Fixture:
 
     def database_identity(self):
         value = self.run(["exec", self.ids["postgres"], "psql", "-X", "-w", "-U", "chezhi_migrator",
-                          "-d", "chezhi", "-Atqc", "SELECT system_identifier FROM pg_control_system()"],
+                          "-d", "chezhi", "-v", "ON_ERROR_STOP=1", "-Atqc", db_identity.QUERY],
                          allow_failure=True)
-        return value if value and re.fullmatch(r"[0-9]{10,25}", value) else None
+        if value is None:
+            return None
+        return db_identity.verify(value,self.trusted_db_digest)["system_identifier"]
 
     def origin_ready(self):
         return (self.all_running(("postgres", "origin"))
@@ -305,6 +310,7 @@ def main():
     require(fixture.all_running(SERVICES) and fixture.database_identity() == fixture.system_id,
             "fixture_restart_identity_changed")
     print("compose_transaction_restart_same_pg18_identity PASS", flush=True)
+    print("compose_v12_database_identity_pretransition_and_restart PASS",flush=True)
     # Independently run the generalized structural adoption contract against
     # the actual reviewed four-container fixture. No state writes.
     containers={role:json.loads(fixture.run(["container","inspect","--format","{{json .}}",cid]))
