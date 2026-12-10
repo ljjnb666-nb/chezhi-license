@@ -23,9 +23,10 @@ STOP = ("verify_identity", "quiesce_ingress", "stop_gateways",
 PLANS = {
     "start": START,
     "stop": STOP,
-    "upgrade": ("verify_identity", "verify_paired_backup", "quiesce_ingress",
-                "stop_gateways", "stop_origin", "stop_database", "verify_stopped",
-                "verify_candidate", "switch_runtime", "start_database", "verify_database",
+    "upgrade": ("verify_identity", "verify_candidate", "quiesce_ingress",
+                "stop_gateways", "stop_origin", "verify_writers_quiesced",
+                "verify_paired_backup", "stop_database", "verify_stopped",
+                "switch_runtime", "start_database", "verify_database",
                 "start_origin", "verify_origin", "start_gateways", "verify_gateways"),
 }
 
@@ -123,7 +124,13 @@ class Journal:
 
     def write(self, record):
         require(self.live, "journal_lock_required")
-        save_state(self.directory, record)
+        try:
+            save_state(self.directory, record)
+        except BaseException:
+            # If rename succeeded but directory fsync failed, visibility does
+            # not establish durability. No further actions under this lock.
+            self.live = False
+            raise
 
     def begin(self, transaction_id, deployment_id, manifest_sha256, operation):
         candidate = validate(dict(schema=SCHEMA, transaction_id=transaction_id,
@@ -145,7 +152,8 @@ class Journal:
                 (transaction_id, deployment_id, manifest_sha256), "journal_binding_mismatch")
         return record
 
-    def acknowledge(self, record, evidence):
+    def _acknowledge(self, record, evidence):
+        require(record["phase"] == "pending", "journal_pending_step_required")
         require(match(HEX, evidence), "journal_step_evidence_unconfirmed")
         step = PLANS[record["operation"]][len(record["receipts"])]
         updated = dict(record, receipts=record["receipts"] + [{"step": step, "evidence_sha256": evidence}])
@@ -167,16 +175,17 @@ class Journal:
         step = PLANS[record["operation"]][len(record["receipts"])]
         pending = dict(record, phase="pending")
         self.write(pending)
-        # If any callback or evidence write fails, durable intent remains.
+        # If callback fails, intent remains. A failed commit write invalidates
+        # this session; a fresh lock fsyncs the directory before reading.
         apply(step, (transaction_id, deployment_id, manifest_sha256))
-        return self.acknowledge(pending, observe(step, (transaction_id, deployment_id, manifest_sha256)))
+        return self._acknowledge(pending, observe(step, (transaction_id, deployment_id, manifest_sha256)))
 
     def reconcile(self, transaction_id, deployment_id, manifest_sha256, observe):
         """Read-only observation only. Unknown outcome remains HOLD."""
         record = self.bound(transaction_id, deployment_id, manifest_sha256)
         require(record["phase"] == "pending", "journal_no_pending_step")
         step = PLANS[record["operation"]][len(record["receipts"])]
-        return self.acknowledge(record, observe(step, (transaction_id, deployment_id, manifest_sha256)))
+        return self._acknowledge(record, observe(step, (transaction_id, deployment_id, manifest_sha256)))
 
 
 @contextmanager

@@ -114,21 +114,55 @@ class TransactionTests(unittest.TestCase):
             with patch.object(t, "save_state", side_effect=OSError("fixture ENOSPC")):
                 with self.assertRaises(OSError):
                     j.advance(*BINDING, lambda *_: self.fail("unsafe apply"), lambda *_: EVIDENCE)
-            self.assertEqual(j.read()["phase"], "ready")
+            with self.assertRaises(Hold):
+                j.read()
+        self.assertEqual(t.status(self.directory)["state"], "ready")
 
     def test_receipt_write_failure_stays_pending(self):
         with t.locked(self.directory) as j:
             j.begin(*BINDING, "start")
-            def apply(*_):
-                pass
-            def observe(*_):
-                # Fail when saving the evidence, after durable intent and apply.
-                with patch.object(t, "save_state", side_effect=OSError("fixture failure")):
-                    self.assertRaises(OSError, j.acknowledge, j.read(), EVIDENCE)
-                return None
+            effects = []
+            real_save = t.save_state
+            def save(directory, record):
+                if record["phase"] == "pending":
+                    return real_save(directory, record)
+                raise OSError("fixture ENOSPC while saving receipt")
+            with patch.object(t, "save_state", side_effect=save):
+                with self.assertRaises(OSError):
+                    j.advance(*BINDING, lambda step, _: effects.append(step), lambda *_: EVIDENCE)
+            self.assertEqual(effects, ["verify_identity"])
             with self.assertRaises(Hold):
-                j.advance(*BINDING, apply, observe)
+                j.read()
+        with t.locked(self.directory) as j:
             self.assertEqual(j.read()["phase"], "pending")
+            j.reconcile(*BINDING, lambda *_: EVIDENCE)
+            self.assertEqual(j.read()["phase"], "ready")
+
+    def test_post_rename_fsync_failure_invalidates_session(self):
+        with t.locked(self.directory) as j:
+            j.begin(*BINDING, "start")
+            real_fsync = os.fsync
+            def fsync(fd):
+                if fd == j.directory:
+                    raise OSError("fixture directory fsync failure")
+                return real_fsync(fd)
+            with patch.object(t.os, "fsync", side_effect=fsync):
+                with self.assertRaises(OSError):
+                    j.advance(*BINDING, lambda *_: self.fail("intent durability unknown"), lambda *_: EVIDENCE)
+            with self.assertRaises(Hold):
+                j.read()
+        with t.locked(self.directory) as j:
+            self.assertEqual(j.read()["phase"], "pending")
+            with self.assertRaises(Hold):
+                j.reconcile(*BINDING, lambda *_: None)
+
+    def test_upgrade_freezes_writers_before_backup_and_switch(self):
+        steps = t.PLANS["upgrade"]
+        self.assertLess(steps.index("verify_candidate"), steps.index("quiesce_ingress"))
+        self.assertLess(steps.index("stop_origin"), steps.index("verify_writers_quiesced"))
+        self.assertLess(steps.index("verify_writers_quiesced"), steps.index("verify_paired_backup"))
+        self.assertLess(steps.index("verify_paired_backup"), steps.index("stop_database"))
+        self.assertLess(steps.index("verify_stopped"), steps.index("switch_runtime"))
 
     def test_binding_and_invalid_evidence(self):
         with t.locked(self.directory) as j:
