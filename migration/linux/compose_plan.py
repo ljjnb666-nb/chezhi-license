@@ -132,6 +132,11 @@ def protected_inputs(role, value):
                     return False
             elif not check_path(item, uid, False):
                 return False
+            elif role == "admin_gateway" and name == "access.conf":
+                # Match the actual Go gateway file contract, not the generic TLS limit.
+                info = item.lstat()
+                if stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 1024:
+                    return False
         return True
     except OSError:
         return False

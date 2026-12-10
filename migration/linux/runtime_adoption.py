@@ -133,8 +133,10 @@ def collect(manifest,command):
     for role in UIDS:
         require(plan.protected_inputs(role.replace("-","_"),paths[role]),"adoption_input_contract")
     result=verify_inventory(project,manifest["pg_volume"],paths,manifest["hosts"],images,containers,network)
-    require(command(["ps","-aq","--no-trunc","--filter","label=com.docker.compose.project="+project]).splitlines()==ids,
+    after=command(["ps","-aq","--no-trunc","--filter","label=com.docker.compose.project="+project])
+    require(isinstance(after,str) and sorted(after.splitlines())==sorted(ids),
             "adoption_inventory_changed")
+    result["image_ids"]=images
     return result
 
 
@@ -148,7 +150,8 @@ def main():
     try:
         result=collect(plan.read_manifest(a.manifest,a.manifest_sha256),plan.compose_preflight.command)
         report.update(state=result["state"],lifecycle=result["lifecycle"])
-        report["inventory_sha256"]=hashlib.sha256(json.dumps(result,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+        evidence={"manifest_sha256":a.manifest_sha256,"inventory":result}
+        report["inventory_sha256"]=hashlib.sha256(json.dumps(evidence,sort_keys=True,separators=(",",":")).encode()).hexdigest()
     except (Hold,OSError,ValueError,TypeError,KeyError,AttributeError):
         pass
     print(json.dumps(report,separators=(",",":")))

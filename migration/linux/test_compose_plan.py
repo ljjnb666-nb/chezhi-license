@@ -119,5 +119,28 @@ class PlanTests(unittest.TestCase):
                 p.INPUTS["license_gateway"]=old
 
 
+    def test_admin_access_config_exact_permissions_and_size(self):
+        with tempfile.TemporaryDirectory() as directory:
+            if os.getuid()!=os.getgid():
+                self.skipTest("fixture needs matching uid/gid")
+            path=Path(directory)
+            old=p.INPUTS["admin_gateway"]
+            p.INPUTS["admin_gateway"]=(os.getuid(),old[1])
+            try:
+                for name in old[1]:
+                    item=path/name
+                    item.write_text("fixture")
+                    item.chmod(0o600)
+                self.assertTrue(p.protected_inputs("admin_gateway",str(path)))
+                access=path/"access.conf"
+                access.chmod(0o400)
+                self.assertFalse(p.protected_inputs("admin_gateway",str(path)))
+                access.chmod(0o600)
+                access.write_bytes(b"x"*1025)
+                self.assertFalse(p.protected_inputs("admin_gateway",str(path)))
+            finally:
+                p.INPUTS["admin_gateway"]=old
+
+
 if __name__ == "__main__":
     unittest.main()
