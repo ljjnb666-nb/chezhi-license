@@ -208,6 +208,26 @@ class TransactionTests(unittest.TestCase):
         with self.assertRaises(Hold):
             j.read()
 
+    def test_preprovisioned_install_intent_order_and_no_replay(self):
+        effects = []
+        with t.locked(self.directory) as j:
+            j.begin(*BINDING, "install_preprovisioned")
+            j.advance(*BINDING, lambda step,_: effects.append(step), lambda *_: EVIDENCE)
+            def interrupted(step,_):
+                effects.append(step)
+                raise RuntimeError("lost database acknowledgement")
+            with self.assertRaises(RuntimeError):
+                j.advance(*BINDING, interrupted, lambda *_: EVIDENCE)
+        with t.locked(self.directory) as j:
+            with self.assertRaises(Hold):
+                j.advance(*BINDING, lambda *_: self.fail("replayed install"), lambda *_: EVIDENCE)
+            j.reconcile(*BINDING, lambda *_: EVIDENCE)
+            while j.read()["phase"] != "committed":
+                j.advance(*BINDING, lambda step,_: effects.append(step), lambda *_: EVIDENCE)
+            self.assertEqual(effects,list(t.PLANS["install_preprovisioned"]))
+            with self.assertRaises(Hold):
+                j.begin_next(BINDING[0],"e"*32,*BINDING[1:],"stop")
+
     def test_plans_refuse_restore_or_downgrade(self):
         with t.locked(self.directory) as j:
             for op in ("restore", "rollback", "install", "arbitrary"):

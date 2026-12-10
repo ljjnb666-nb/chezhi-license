@@ -176,7 +176,7 @@ for service in gateway origin pg; do
 done
 docker rm "$prefix-gateway" "$prefix-origin" "$prefix-pg" >/dev/null
 "${compose[@]}" config --quiet
-"${compose[@]}" up -d --wait --wait-timeout 90
+PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/compose_install_fixture.py "$root"
 anchor="$("${compose[@]}" ps -q postgres)"
 origin_id="$("${compose[@]}" ps -q origin)"
 gateway_id="$("${compose[@]}" ps -q license-gateway)"
@@ -199,7 +199,7 @@ case "$status" in 400|403) ;; *) exit 1;; esac
 # Optional isolated admin gateway: no real Access credentials, JWKS egress
 # or public ingress. Test the actual TLS server and fail-closed boundaries.
 "${admin_compose[@]}" config --quiet
-"${admin_compose[@]}" up -d --no-deps admin-gateway
+# Admin gateway has already been created by the installation transaction.
 admin_id="$("${admin_compose[@]}" ps -q admin-gateway)"
 test -n "$admin_id"
 test "$(docker inspect "$admin_id" --format '{{len .HostConfig.PortBindings}}')" = 0

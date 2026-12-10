@@ -24,6 +24,8 @@ STOP = ("verify_identity", "quiesce_ingress", "stop_gateways",
 PLANS = {
     "start": START,
     "stop": STOP,
+    "install_preprovisioned": ("verify_empty_project", "create_database", "verify_database",
+                               "create_origin", "verify_origin", "create_gateways", "verify_gateways"),
     "upgrade": ("verify_identity", "verify_candidate", "quiesce_ingress",
                 "stop_gateways", "stop_origin", "verify_writers_quiesced",
                 "verify_paired_backup", "stop_database", "verify_stopped",
