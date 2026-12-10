@@ -48,18 +48,21 @@ APP_ENTRYPOINT={"origin":["/chezhi-server"],"license-gateway":["/chezhi-license-
                 "admin-gateway":["/app/chezhi-admin-gateway"]}
 
 
-def verify_inventory(project,volume,paths,hosts,image_ids,containers,network,*,allow_partial=False):
+def verify_inventory(project,volume,paths,hosts,image_ids,containers,network,*,allow_partial=False,install_prefix=None):
     """Structural evidence only; caller obtains independently reviewed manifest and image IDs."""
-    require(set(containers)==set(ROLES) and set(image_ids)==set(ROLES),"adoption_role_set")
-    ids={role:containers[role]["Id"] for role in ROLES}
-    require(len(set(ids.values()))==4 and all(isinstance(v,str) and ID.fullmatch(v) for v in ids.values()),
+    roles=ROLES if install_prefix is None else install_prefix
+    require(roles in (ROLES,ROLES[:1],ROLES[:2]) and
+            (install_prefix is None or not allow_partial),"adoption_install_prefix")
+    require(set(containers)==set(roles) and set(image_ids)==set(ROLES),"adoption_role_set")
+    ids={role:containers[role]["Id"] for role in roles}
+    require(len(set(ids.values()))==len(roles) and all(isinstance(v,str) and ID.fullmatch(v) for v in ids.values()),
             "adoption_container_ids")
     require(all(isinstance(v,str) and IMAGE_ID.fullmatch(v) for v in image_ids.values()),"adoption_image_ids")
     require(network["Name"]==project+"_private" and network["Driver"]=="bridge" and network["Internal"] is True
             and network["Labels"]["com.docker.compose.project"]==project
             and set((network.get("Containers") or {}).keys()).issubset({ids["postgres"]}),"adoption_network")
     states={}
-    for role in ROLES:
+    for role in roles:
         data=containers[role]
         cfg,host,state=data["Config"],data["HostConfig"],data["State"]
         labels=cfg["Labels"]
@@ -100,6 +103,9 @@ def verify_inventory(project,volume,paths,hosts,image_ids,containers,network,*,a
         require(state["Status"] in ("running","exited") and not state.get("OOMKilled")
                 and not state.get("Restarting") and not state.get("Dead"),"adoption_container_state")
         states[role]=state["Status"]
+    if install_prefix is not None:
+        require(all(state=="running" for state in states.values()) and
+                set((network.get("Containers") or {}).keys())=={ids["postgres"]},"adoption_install_not_running")
     uniform=len(set(states.values()))==1
     require(uniform or allow_partial,"adoption_partial_stack")
     result={"state":"structure_verified","lifecycle":states["postgres"] if uniform else "partial",
