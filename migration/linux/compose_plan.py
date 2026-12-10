@@ -169,6 +169,21 @@ def volume_confirmed(manifest, command):
             and labels.get("com.chezhi.volume-role") == "postgres18")
 
 
+def volume_users(volume, command):
+    """List all containers referencing a named volume, including stopped ones.
+
+    None means inventory is unavailable or malformed, not an unused volume.
+    This is a point-in-time observation, not an exclusive lock.
+    """
+    raw = command(["ps", "-aq", "--no-trunc", "--filter", "volume=" + volume])
+    if not isinstance(raw, str):
+        return None
+    ids = raw.splitlines()
+    if len(ids) != len(set(ids)) or not all(HEX.fullmatch(i) for i in ids):
+        return None
+    return set(ids)
+
+
 def assess(manifest, command=compose_preflight.command, inputs_check=protected_inputs):
     blockers = []
     for role in SERVICES:
@@ -176,6 +191,11 @@ def assess(manifest, command=compose_preflight.command, inputs_check=protected_i
             blockers.append("image_unconfirmed_" + role)
     if not volume_confirmed(manifest, command):
         blockers.append("volume_identity_labels_unconfirmed")
+    users = volume_users(manifest["pg_volume"], command)
+    if users is None:
+        blockers.append("volume_users_inventory_unavailable")
+    elif users:
+        blockers.append("database_volume_already_referenced")
     for role in INPUTS:
         if not inputs_check(role, manifest["inputs"][role]):
             blockers.append("protected_inputs_unconfirmed_" + role)

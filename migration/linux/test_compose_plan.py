@@ -60,7 +60,7 @@ class PlanTests(unittest.TestCase):
             with self.assertRaises(p.Hold):
                 p.read_manifest(str(link),digest)
 
-    def inventory(self, data, *, existing="", bad_image=False, bad_volume=False):
+    def inventory(self, data, *, existing="", bad_image=False, bad_volume=False, users=""):
         calls=[]
         def command(args):
             calls.append(args)
@@ -71,6 +71,9 @@ class PlanTests(unittest.TestCase):
                    labels={"com.chezhi.deployment-id":"b"*32 if bad_volume else data["deployment_id"],
                            "com.chezhi.volume-role":"postgres18"}))
             if args[:2]==["ps","-aq"]:
+                if args[-1]=="volume="+data["pg_volume"]:
+                    self.assertEqual(args,["ps","-aq","--no-trunc","--filter","volume="+data["pg_volume"]])
+                    return users
                 return existing
             self.fail("unexpected command")
         return command,calls
@@ -83,7 +86,7 @@ class PlanTests(unittest.TestCase):
         self.assertFalse(report["deployment_authorized"])
         self.assertFalse(report["production_ready"])
         self.assertIn("database_identity",report["remaining_gates"])
-        self.assertEqual(len(calls),6)
+        self.assertEqual(len(calls),7)
         self.assertNotIn(data["deployment_id"],json.dumps(report))
         self.assertNotIn(data["hosts"]["admin"],json.dumps(report))
 
@@ -95,6 +98,21 @@ class PlanTests(unittest.TestCase):
         command,_=self.inventory(data)
         self.assertEqual(p.assess(data,command,lambda *_:False)["state"],"hold")
         self.assertEqual(p.assess(data,lambda _:None,lambda *_:True)["state"],"hold")
+
+    def test_volume_users_fail_closed(self):
+        data=self.manifest()
+        cid="a"*64
+        for raw,reason in ((cid,"database_volume_already_referenced"),
+                           (None,"volume_users_inventory_unavailable"),
+                           ("short","volume_users_inventory_unavailable"),
+                           (cid+"\n"+cid,"volume_users_inventory_unavailable")):
+            with self.subTest(raw=raw):
+                command,_=self.inventory(data,users=raw)
+                report=p.assess(data,command,lambda *_:True)
+                self.assertEqual(report["state"],"hold")
+                self.assertIn(reason,report["blockers"])
+                self.assertFalse(report["deployment_authorized"])
+                self.assertNotIn(cid,json.dumps(report))
 
     def test_directory_contract(self):
         with tempfile.TemporaryDirectory() as directory:

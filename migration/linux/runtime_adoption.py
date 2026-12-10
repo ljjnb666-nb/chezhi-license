@@ -136,6 +136,9 @@ def collect(manifest,command):
     after=command(["ps","-aq","--no-trunc","--filter","label=com.docker.compose.project="+project])
     require(isinstance(after,str) and sorted(after.splitlines())==sorted(ids),
             "adoption_inventory_changed")
+    # The project-label filter alone cannot detect foreign containers sharing PGDATA.
+    require(plan.volume_users(manifest["pg_volume"], command)=={result["container_ids"]["postgres"]},
+            "adoption_volume_users_mismatch")
     result["image_ids"]=images
     return result
 

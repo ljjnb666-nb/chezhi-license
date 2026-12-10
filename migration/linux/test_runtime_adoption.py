@@ -1,5 +1,6 @@
 import copy
 import unittest
+from unittest.mock import patch
 
 import runtime_adoption as a
 from compose_plan import Hold
@@ -80,6 +81,32 @@ class AdoptionTests(unittest.TestCase):
         origin["Mounts"][0]["RW"]=True
         with self.assertRaises(Hold):
             self.check()
+
+    def test_collect_rejects_foreign_or_unavailable_volume_users(self):
+        manifest={"project":PROJECT,"pg_volume":VOLUME,"hosts":HOSTS,
+                  "images":{r.replace("-","_"):IMAGES[r] for r in a.ROLES},
+                  "inputs":{r.replace("-","_"):PATHS[r] for r in a.UIDS}}
+        def command(args):
+            if args[:2]==["image","inspect"]:
+                return args[-1]
+            if args[:2]==["ps","-aq"] and args[-1].startswith("label="):
+                return "\n".join(IDS.values())
+            raise AssertionError(args)
+        def inspect(_,args):
+            if args[0]=="network":
+                return self.network
+            return next(c for c in self.containers.values() if c["Id"]==args[-1])
+        with patch.object(a.plan,"volume_confirmed",return_value=True), \
+             patch.object(a.plan,"image_confirmed",return_value=True), \
+             patch.object(a.plan,"protected_inputs",return_value=True), \
+             patch.object(a,"inspect",side_effect=inspect):
+            for users in ({IDS["postgres"]},set(),{IDS["postgres"],"f"*64},None):
+                with self.subTest(users=users), patch.object(a.plan,"volume_users",return_value=users):
+                    if users=={IDS["postgres"]}:
+                        self.assertEqual(a.collect(manifest,command)["state"],"structure_verified")
+                    else:
+                        with self.assertRaisesRegex(Hold,"adoption_volume_users_mismatch"):
+                            a.collect(manifest,command)
 
     def test_wrong_image_or_volume_refused(self):
         pg=self.containers["postgres"]
