@@ -34,6 +34,13 @@ jobs:
           persist-credentials: false
       - name: Candidate trust and preflight regressions
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/linux -v
+      - name: Read-only operational monitoring unit contract
+        run: |
+          set -euo pipefail
+          systemd-analyze verify migration/linux/systemd/chezhi-cloud-ops-status.service migration/linux/systemd/chezhi-cloud-ops-status.timer
+          systemd-analyze calendar '*-*-* *:00/15:00 UTC'
+          grep -Fx 'ProtectSystem=strict' migration/linux/systemd/chezhi-cloud-ops-status.service
+          grep -Fx 'Persistent=true' migration/linux/systemd/chezhi-cloud-ops-status.timer
       - name: Disposable Compose contract
         run: |
           export CHEZHI_TEST_PASSWORD_FILE="$RUNNER_TEMP/chezhi-l2-fixture-password"
