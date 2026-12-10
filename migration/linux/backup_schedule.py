@@ -4,7 +4,7 @@ from datetime import date
 
 from compose_plan import Hold, require
 import daily_backup as backup
-from deployment_txn import RUNNING_OPERATIONS
+from deployment_txn import RUNNING_OPERATIONS, backup_compatible
 
 
 def tick(journal, today, apply, observe):
@@ -24,8 +24,7 @@ def tick(journal, today, apply, observe):
     require(current is not None,"schedule_controller_missing")
     if old is not None:
         require(old["day_utc"] <= today,"schedule_clock_rollback")
-        require(all(old[k]==current[k] for k in ("deployment_id","manifest_sha256")),
-                "schedule_identity_mismatch")
+        require(backup_compatible(journal.directory,current,old),"schedule_identity_mismatch")
     if old is not None and old["phase"]=="pending":
         binding=tuple(old[k] for k in ("transaction_id","deployment_id","manifest_sha256"))
         require(current["transaction_id"]==binding[0],"schedule_pending_binding")

@@ -33,9 +33,9 @@ def validate(record):
     return record
 
 
-def read_backup(directory):
+def read_backup(directory,name=STATE):
     try:
-        fd = os.open(STATE,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+        fd = os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
     except FileNotFoundError:
         return None
     with os.fdopen(fd,"rb") as stream:
@@ -83,8 +83,7 @@ def dispatch(journal,binding,day,apply,observe):
     candidate,old = context(journal,binding,day)
     if old is not None:
         require(old["phase"] == "committed","daily_backup_requires_reconciliation")
-        require(old["deployment_id"] == candidate["deployment_id"]
-                and old["manifest_sha256"] == candidate["manifest_sha256"],"daily_backup_identity_changed")
+        require(txn.backup_compatible(journal.directory,journal.read(),old),"daily_backup_identity_changed")
         require(old["day_utc"] <= day,"daily_backup_clock_rollback")
         if old["day_utc"] == day:
             # Same-day repeat is observation only, even after a new start.
@@ -109,13 +108,14 @@ def report(path,day):
     with txn.open_directory(path) as directory:
         old = read_backup(directory)
         current = txn.read_state(directory)
+        compatible=old is None or txn.backup_compatible(directory,current,old)
     state = "missing"
     if old is not None:
         if old["phase"] == "pending":
             state = "reconciliation_required"
         elif old["day_utc"] > day:
             state = "clock_hold"
-        elif current is None or old["deployment_id"] != current["deployment_id"] or old["manifest_sha256"] != current["manifest_sha256"]:
+        elif not compatible:
             state = "identity_hold"
         elif old["day_utc"] < day:
             state = "daily_due"

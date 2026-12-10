@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import json
 import os
 import secrets
@@ -31,6 +32,7 @@ PLANS = {
                             "register_signer", "migrate_recovery", "verify_database"),
     "install_preprovisioned": ("verify_empty_project", "create_database", "verify_database",
                                "create_origin", "verify_origin", "create_gateways", "verify_gateways"),
+    "activate_upgrade": ("verify_active_release",),
     "upgrade": ("verify_identity", "verify_candidate", "quiesce_ingress",
                 "stop_gateways", "stop_origin", "verify_writers_quiesced",
                 "verify_paired_backup", "stop_database", "verify_stopped",
@@ -39,7 +41,7 @@ PLANS = {
 }
 
 
-RUNNING_OPERATIONS = ("start", "install_preprovisioned")
+RUNNING_OPERATIONS = ("start", "install_preprovisioned", "activate_upgrade")
 
 
 def allowed_transition(previous, following):
@@ -65,6 +67,10 @@ def validate_upgrade_transition(value,old_manifest):
     return value
 
 
+def record_digest(record):
+    return hashlib.sha256(json.dumps(record,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+
 def validate(record):
     fields = ("schema", "transaction_id", "deployment_id", "manifest_sha256",
               "operation", "phase", "receipts")
@@ -77,11 +83,13 @@ def validate(record):
     op = record["operation"]
     require(isinstance(op, str) and op in PLANS, "journal_operation")
     if "previous_transaction_id" in record:
-        require(op in ("start","stop","upgrade") and match(IDENTITY,record["previous_transaction_id"])
+        require(op in ("start","stop","upgrade","activate_upgrade") and match(IDENTITY,record["previous_transaction_id"])
                 and record["previous_transaction_id"]!=record["transaction_id"],"journal_predecessor_binding")
         require(("upgrade_transition" in record)==(op=="upgrade"),"journal_upgrade_transition_required")
         if op=="upgrade":
             validate_upgrade_transition(record["upgrade_transition"],record["manifest_sha256"])
+    require(op!="activate_upgrade" or "previous_transaction_id" in record,
+            "journal_activation_predecessor_required")
     phase = record["phase"]
     require(phase in ("ready", "pending", "committed"), "journal_phase")
     steps = PLANS[op]
@@ -92,6 +100,7 @@ def validate(record):
                 and receipt["step"] == steps[index]
                 and match(HEX, receipt["evidence_sha256"]), "journal_receipt_contract")
     require((phase == "committed") == (len(receipts) == len(steps)), "journal_completion")
+    require(op!="activate_upgrade" or phase=="committed","journal_activation_observation_only")
     return record
 
 
@@ -155,6 +164,75 @@ def save_state(directory, record, destination=STATE):
     save_private_json(directory, record, destination)
 
 
+def predecessor_matches(previous,record):
+    if previous is None or previous["deployment_id"]!=record["deployment_id"]:
+        return False
+    if record["operation"]=="activate_upgrade":
+        return (previous["operation"]=="upgrade" and previous["phase"]=="committed"
+                and "upgrade_transition" in previous
+                and previous["upgrade_transition"]["new_manifest_sha256"]==record["manifest_sha256"])
+    return (previous["manifest_sha256"]==record["manifest_sha256"]
+            and (previous["operation"] in RUNNING_OPERATIONS if record["operation"]=="upgrade"
+                 else allowed_transition(previous["operation"],record["operation"])))
+
+
+def backup_archive_name(upgrade_id):
+    require(match(IDENTITY,upgrade_id),"journal_backup_archive_id")
+    return "daily-before-upgrade-"+upgrade_id+".json"
+
+
+def backup_compatible(directory,current,backup):
+    if current is None or current["deployment_id"]!=backup["deployment_id"]:
+        return False
+    if current["manifest_sha256"]==backup["manifest_sha256"]:
+        return True
+    if backup["phase"]!="committed":
+        return False
+    # Cross-version carry is allowed only for an exact preserved receipt
+    # anchored in the actual controller chain, not an arbitrary older digest.
+    from daily_backup import read_backup
+    seen=set()
+    preserved=False
+    record=current
+    while record is not None:
+        tid=record["transaction_id"]
+        require(tid not in seen and len(seen)<4096,"journal_backup_lineage")
+        seen.add(tid)
+        if tid==backup["transaction_id"]:
+            return (preserved and record["phase"]=="committed"
+                    and record["operation"] in RUNNING_OPERATIONS
+                    and record["manifest_sha256"]==backup["manifest_sha256"])
+        prior=record.get("previous_transaction_id")
+        if prior is None:
+            return False
+        old=archive_record(directory,prior)
+        require(predecessor_matches(old,record),"journal_backup_predecessor")
+        if record["operation"]=="activate_upgrade":
+            saved=read_backup(directory,backup_archive_name(prior))
+            preserved=preserved or saved==backup
+        record=old
+    return False
+
+
+def release_floor(directory,record):
+    """Return the latest activated release pin, if a handoff exists."""
+    seen=set()
+    while record is not None:
+        tid=record["transaction_id"]
+        require(tid not in seen and len(seen)<4096,"journal_release_lineage")
+        seen.add(tid)
+        prior=record.get("previous_transaction_id")
+        if prior is None:
+            return None
+        old=archive_record(directory,prior)
+        require(predecessor_matches(old,record),"journal_release_predecessor")
+        if record["operation"]=="activate_upgrade":
+            transition=old["upgrade_transition"]
+            return (transition["new_sequence"],transition["new_release_sha256"])
+        record=old
+    return None
+
+
 def require_backup_clear(directory):
     # Lazy import keeps the transaction and backup kernel on one lock.
     from daily_backup import read_backup
@@ -162,8 +240,7 @@ def require_backup_clear(directory):
     require(backup is None or backup["phase"] == "committed", "daily_backup_requires_reconciliation")
     if backup is not None:
         current = read_state(directory)
-        require(current is not None and all(current[k] == backup[k] for k in
-                ("deployment_id","manifest_sha256")), "daily_backup_controller_identity_hold")
+        require(backup_compatible(directory,current,backup),"daily_backup_controller_identity_hold")
 
 
 def archive_name(transaction_id):
@@ -190,12 +267,7 @@ class Journal:
         record = read_state(self.directory)
         if record is not None and "previous_transaction_id" in record:
             predecessor = archive_record(self.directory, record["previous_transaction_id"])
-            require(predecessor is not None and predecessor["deployment_id"] == record["deployment_id"]
-                    and predecessor["manifest_sha256"] == record["manifest_sha256"]
-                    and (predecessor["operation"] in RUNNING_OPERATIONS
-                         if record["operation"]=="upgrade" else
-                         allowed_transition(predecessor["operation"],record["operation"])),
-                    "journal_predecessor_missing_or_invalid")
+            require(predecessor_matches(predecessor,record),"journal_predecessor_missing_or_invalid")
         return record
 
     def write(self, record):
@@ -210,6 +282,7 @@ class Journal:
 
     def begin(self, transaction_id, deployment_id, manifest_sha256, operation):
         require(self.live, "journal_lock_required")
+        require(operation!="activate_upgrade","journal_activation_requires_handoff")
         require_backup_clear(self.directory)
         candidate = validate(dict(schema=SCHEMA, transaction_id=transaction_id,
                                   deployment_id=deployment_id, manifest_sha256=manifest_sha256,
@@ -298,11 +371,67 @@ class Journal:
             return old
         require(old["transaction_id"]==previous_id and old["phase"]=="committed" and
                 old["operation"] in RUNNING_OPERATIONS,"journal_upgrade_predecessor")
+        floor=release_floor(self.directory,old)
+        require(floor is None or floor==(transition["old_sequence"],transition["old_release_sha256"]),
+                "journal_upgrade_release_floor")
         require(archive_record(self.directory,transaction_id) is None,"journal_history_replay")
         require(predecessor is None or predecessor==old,"journal_archive_conflict")
         try:
             if predecessor is None:
                 save_state(self.directory,old,archive_name(previous_id))
+            else:
+                os.fsync(self.directory)
+            self.write(candidate)
+        except BaseException:
+            self.live=False
+            raise
+        return candidate
+
+    def activate_upgrade(self,previous_id,transaction_id,deployment_id,manifest_sha256,*,verify):
+        """Commit an observation-only handoff to the exact candidate manifest.
+
+        verify(upgrade_record) must independently validate authorization,
+        signed release/sequence, complete old/new receipt lineage, actual DB,
+        runtime IDs, health, backup custody and external fence. No default
+        and no production caller are supplied. Never execute service effects.
+        """
+        require(self.live and callable(verify),"journal_activation_lock_or_verifier")
+        require(match(IDENTITY,previous_id) and match(IDENTITY,transaction_id)
+                and previous_id!=transaction_id,"journal_activation_ids")
+        require_backup_clear(self.directory)
+        current=self.read()
+        require(current is not None,"journal_activation_missing")
+        replay=current["transaction_id"]==transaction_id
+        upgrade=archive_record(self.directory,previous_id) if replay else current
+        require(upgrade is not None and upgrade["operation"]=="upgrade"
+                and upgrade["phase"]=="committed" and upgrade["transaction_id"]==previous_id
+                and upgrade["deployment_id"]==deployment_id and "upgrade_transition" in upgrade
+                and upgrade["upgrade_transition"]["new_manifest_sha256"]==manifest_sha256,
+                "journal_activation_upgrade_binding")
+        evidence=verify(json.loads(json.dumps(upgrade)))
+        require(match(HEX,evidence) and evidence!="0"*64,"journal_activation_evidence")
+        require(self.read()==current,"journal_activation_record_changed")
+        receipt=record_digest([upgrade,transaction_id,manifest_sha256,evidence])
+        candidate=validate(dict(schema=SCHEMA,transaction_id=transaction_id,
+                      deployment_id=deployment_id,manifest_sha256=manifest_sha256,
+                      operation="activate_upgrade",phase="committed",previous_transaction_id=previous_id,
+                      receipts=[{"step":"verify_active_release","evidence_sha256":receipt}]))
+        if replay:
+            require(current==candidate,"journal_activation_replay_changed")
+            return current
+        require(archive_record(self.directory,transaction_id) is None,"journal_history_replay")
+        archived=archive_record(self.directory,previous_id)
+        require(archived is None or archived==upgrade,"journal_archive_conflict")
+        from daily_backup import read_backup
+        daily=read_backup(self.directory)
+        name=backup_archive_name(previous_id)
+        preserved=read_backup(self.directory,name)
+        require(preserved is None or preserved==daily,"journal_activation_backup_conflict")
+        try:
+            if daily is not None and preserved is None:
+                save_private_json(self.directory,daily,name)
+            if archived is None:
+                save_state(self.directory,upgrade,archive_name(previous_id))
             else:
                 os.fsync(self.directory)
             self.write(candidate)
