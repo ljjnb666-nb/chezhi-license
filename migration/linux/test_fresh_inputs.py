@@ -127,5 +127,36 @@ class FreshTests(unittest.TestCase):
         self.assertEqual(record.read_text(),raw)
 
 
+    def test_valid_replacement_tls_pair_is_not_accepted(self):
+        self.prepare(allow_new=True)
+        replacement=f.bootstrap_tls.generate()
+        for part in ("cert","key"):
+            name="origin-tls-"+part
+            (self.path/f.FINAL/name).write_bytes(replacement[name])
+        with patch.object(f,"create_staging",side_effect=AssertionError("regenerated")):
+            with self.assertRaisesRegex(Hold,"bootstrap_digest_mismatch"):
+                self.prepare(allow_new=True)
+
+    def test_expiring_bundle_holds_without_regeneration(self):
+        self.prepare(allow_new=True)
+        final=self.path/f.FINAL
+        original={p.name:p.read_bytes() for p in final.iterdir()}
+        with patch.object(f.bootstrap_tls,"MIN_REMAINING",3*86400), \
+                patch.object(f,"create_staging",side_effect=AssertionError("regenerated")):
+            with self.assertRaises(Hold):
+                self.prepare(allow_new=True)
+        self.assertEqual(original,{p.name:p.read_bytes() for p in final.iterdir()})
+
+    def test_v2_bundle_does_not_trigger_tls_generation(self):
+        self.prepare(allow_new=True)
+        record=self.path/f.STATE
+        raw=record.read_text().replace(f.SCHEMA,"chezhi.bootstrap.secrets.v2")
+        record.write_text(raw)
+        with patch.object(f.bootstrap_tls,"generate",side_effect=AssertionError("regenerated")):
+            with self.assertRaises(Hold):
+                self.prepare(allow_new=True)
+        self.assertEqual(record.read_text(),raw)
+
+
 if __name__=="__main__":
     unittest.main()
