@@ -71,5 +71,17 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(o.report(self.path,DAY)["state"],"hold")
 
 
+    def test_install_recorded_is_not_upgrade_or_live_health(self):
+        with t.locked(self.path) as j:
+            j.begin(*BIND,"install_preprovisioned")
+        self.assertEqual(o.report(self.path,DAY)["state"],"maintenance")
+        with t.locked(self.path) as j:
+            while j.read()["phase"]!="committed":
+                j.advance(*BIND,lambda *_:None,lambda *_:D)
+        result=o.report(self.path,DAY)
+        self.assertEqual(result["lifecycle"],"install_recorded")
+        self.assertEqual(result["state"],"recorded")
+        self.assertFalse(result["live_health_verified"])
+
 if __name__=="__main__":
     unittest.main()

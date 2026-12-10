@@ -80,5 +80,19 @@ class ScheduleTests(unittest.TestCase):
             apply.assert_not_called()
 
 
+    def test_committed_install_can_backup_without_redundant_start(self):
+        with t.locked(self.path) as j:
+            j.begin(*BIND,"install_preprovisioned")
+            apply=Mock()
+            self.assertEqual(s.tick(j,DAY,apply,Mock())["action"],"maintenance_hold")
+            apply.assert_not_called()
+            while j.read()["phase"]!="committed":
+                j.advance(*BIND,lambda *_:None,lambda *_:DIGEST)
+            self.assertEqual(s.tick(j,DAY,apply,Mock(return_value=DIGEST))["action"],"dispatched")
+            apply.assert_called_once_with(DAY,BIND)
+            self.assertEqual(b.read_backup(j.directory)["transaction_id"],BIND[0])
+            j.begin_next(BIND[0],"e"*32,*BIND[1:],"stop")
+            self.assertEqual(s.tick(j,NEXT,apply,Mock())["action"],"maintenance_hold")
+
 if __name__=="__main__":
     unittest.main()
