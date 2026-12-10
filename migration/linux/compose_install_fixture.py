@@ -18,6 +18,10 @@ from compose_plan import Hold, require
 from compose_lifecycle_fixture import Fixture, SERVICES, fixture_scope, digest, verified_db_baseline
 from deployment_txn import locked, PLANS
 from controller_executor import drive
+from cloud_install_adapter import CloudInstall, CREATE
+import operation_authorization as auth
+from signed_lifecycle_fixture import ssl
+import time
 
 
 INSTALL_OP="install_preprovisioned"
@@ -207,31 +211,111 @@ class Install(Fixture):
         return digest([binding,step,observed,self.trusted_db_digest])
 
 
+class HostedInstall(CloudInstall):
+    """Hosted-only adapter with real signed approvals and test-only scope."""
+    def __init__(self,fixture,binding):
+        self.fixture=fixture
+        self.binding=binding
+        self.db_digest=fixture.trusted_db_digest
+        self.pinned={}
+        self.effects=[]
+        self.command=lambda args:fixture.run(args,timeout=45,allow_failure=True)
+        self.expected=dict(host_sha256=digest([fixture.project,str(fixture.root)]),
+                           release_sha256=digest(fixture.image_ids),database_sha256=self.db_digest,
+                           manifest_sha256=binding[2],deployment_id=binding[1],transaction_id=binding[0],
+                           previous_transaction_id=None,operation=INSTALL_OP)
+        self.trust_check=lambda permit: all(permit[k]==self.expected[k] for k in auth.CONTEXT)
+        self.fence_check=lambda:fixture_scope(fixture.root,os.environ)==fixture.project
+        self.preprovisioned_check=lambda: verified_db_baseline(fixture.root,fixture.project)==self.db_digest
+        self.gateway_check=self.gateway_health
+
+    def gateway_health(self,observed):
+        found=self.fixture.full()
+        return {role:item["Id"] for role,item in found.items()}==observed
+
+    def verify_release(self):
+        for role,key in zip(SERVICES,("CHEZHI_PG_IMAGE","CHEZHI_ORIGIN_IMAGE",
+                                      "CHEZHI_LICENSE_GATEWAY_IMAGE","CHEZHI_ADMIN_GATEWAY_IMAGE")):
+            require(self.fixture.run(["image","inspect","--format","{{.Id}}",self.fixture.env[key]])==
+                    self.fixture.image_ids[role],"signed_install_image_changed")
+
+    def stage(self,roles):
+        f=self.fixture
+        f.pinned_ids.update(self.pinned)
+        found=f.stage(roles)
+        if roles:
+            network=json.loads(f.run(["network","inspect","--format","{{json .}}",f.project+"_private"]))
+            paths={"origin":str(f.root/"runtime"),"license-gateway":str(f.root/"gateway"),
+                   "admin-gateway":str(f.root/"admin")}
+            adoption.verify_inventory(f.project,f.env["CHEZHI_PG_VOLUME"],paths,
+                {"license":"license.fixture.invalid","admin":"admin.fixture.invalid"},
+                f.image_ids,found,network,install_prefix=roles)
+        return {role:item["Id"] for role,item in found.items()}
+
+    def create(self,step):
+        require(step in CREATE,"signed_install_create_step")
+        f=self.fixture
+        require(fixture_scope(f.root,os.environ)==f.project,"signed_install_scope")
+        f.run(f.compose+["up","-d","--no-deps","--no-build","--pull","never",
+                         "--no-recreate","--wait","--wait-timeout","90",*CREATE[step]],timeout=120)
+        return True
+
+    def apply(self,step,binding):
+        super().apply(step,binding)
+        self.effects.append(step)
+
+
+def signed_execute(adapter,*,resume=False,interrupt=None,invalid=False):
+    root=adapter.fixture.root/"install-approval"
+    key=root/"key.pem"
+    pub=(root/"public.der").read_bytes()
+    pin=(root/"public.sha256").read_text().strip()
+    now=int(time.time())
+    raw=json.dumps(dict(schema=auth.SCHEMA,**adapter.expected,issued_at=now-1,expires_at=now+899),
+                   sort_keys=True,separators=(",",":")).encode()
+    src,sig=root/"permit",root/"signature"
+    src.write_bytes(raw)
+    ssl("pkeyutl","-sign","-inkey",str(key),"-rawin","-in",str(src),"-out",str(sig))
+    def apply(step,binding):
+        adapter.apply(step,binding)
+        if interrupt==step:
+            raise InterruptedError("fixture lost creation acknowledgement")
+    return auth.execute(str(adapter.fixture.root/"controller"),raw+b" " if invalid else raw,
+                sig.read_bytes(),pub,pin,adapter.expected,check_context=adapter.check_context,
+                apply=apply,observe=adapter.observe,resume=resume)
+
+
 def main(root):
     installer=Install(root)
     directory=root/"controller"
     directory.mkdir(mode=0o700)
-    binding=installer.binding
-    with locked(str(directory)) as journal:
-        journal.begin(*binding,"install_preprovisioned")
-        def lost_ack(step,binding):
-            installer.apply(step,binding)
-            if step=="create_database":
-                raise InterruptedError("fixture lost database creation acknowledgement")
-        try:
-            drive(journal,binding,INSTALL_OP,apply=lost_ack,observe=installer.observe,
-                  validate_context=installer.revalidate)
-        except InterruptedError:
+    approval=root/"install-approval"
+    approval.mkdir(mode=0o700)
+    ssl("genpkey","-algorithm","ED25519","-out",str(approval/"key.pem"))
+    (approval/"key.pem").chmod(0o600)
+    ssl("pkey","-in",str(approval/"key.pem"),"-pubout","-outform","DER","-out",str(approval/"public.der"))
+    (approval/"public.sha256").write_text(auth.trust.sha((approval/"public.der").read_bytes()))
+    adapter=HostedInstall(installer,installer.binding)
+    try:
+        signed_execute(adapter,invalid=True)
+    except Hold:
+        require(not adapter.effects and adapter.stage(())=={},"signed_install_invalid_effect")
+    else:
+        raise Hold("signed_install_invalid_signature_accepted")
+    try:
+        signed_execute(adapter,interrupt="create_database")
+    except InterruptedError:
+        with locked(str(directory)) as journal:
             require(journal.read()["phase"]=="pending","install_pending_missing")
-        else:
-            raise Hold("install_interrupt_missing")
-        original=installer.stage(("postgres",))["postgres"]["Id"]
-    # An entirely new process reopens the durable state, not an in-memory retry.
+    else:
+        raise Hold("install_interrupt_missing")
+    original=installer.stage(("postgres",))["postgres"]["Id"]
     for flag in ("--resume-origin-interrupt","--resume"):
         subprocess.run([sys.executable,str(Path(__file__).resolve()),flag,str(root)],
                        check=True,timeout=300,stdin=subprocess.DEVNULL)
     require(installer.full()["postgres"]["Id"]==original,"install_database_recreated")
     print("compose_preprovisioned_install_pending_reconciliation PASS",flush=True)
+    print("compose_signed_cloud_install_real_container PASS",flush=True)
 
 
 def resume(root, interrupt_origin=False):
@@ -239,40 +323,41 @@ def resume(root, interrupt_origin=False):
     directory=root/"controller"
     with locked(str(directory)) as journal:
         record=journal.read()
-        require(record is not None and record["operation"]==INSTALL_OP,
+        require(record is not None and record["operation"]==INSTALL_OP and record["phase"]=="pending",
                 "install_resume_unexpected_state")
         binding=(record["transaction_id"],*installer.binding[1:])
         installer.binding=binding
         journal.bound(*binding)
         original=installer.revalidate(record).get("postgres")
-        if record["phase"]=="pending":
-            def reject(*_):
-                raise AssertionError("uncertain install replayed")
-            try:
-                journal.advance(*binding,reject,reject)
-            except Hold as exc:
-                require(str(exc)=="journal_pending_requires_reconciliation","install_replay_error")
-            else:
-                raise Hold("install_replay_not_blocked")
-        def apply(step, context):
-            installer.apply(step,context)
-            if interrupt_origin and step=="create_origin":
-                raise InterruptedError("fixture lost origin creation acknowledgement")
-        try:
-            drive(journal,binding,INSTALL_OP,apply=apply,observe=installer.observe,
-                  validate_context=installer.revalidate,resume=True)
-        except InterruptedError:
-            require(interrupt_origin and journal.read()["phase"]=="pending"
-                    and PLANS[INSTALL_OP][len(journal.read()["receipts"])]=="create_origin",
+    adapter=HostedInstall(installer,binding)
+    try:
+        signed_execute(adapter)
+    except Hold as exc:
+        require(str(exc)=="operation_authorization_resume_required" and not adapter.effects,
+                "signed_install_resume_gate")
+    else:
+        raise Hold("signed_install_resume_not_required")
+    try:
+        result=signed_execute(adapter,resume=True,interrupt="create_origin" if interrupt_origin else None)
+    except InterruptedError:
+        with locked(str(directory)) as journal:
+            pending=journal.read()
+            require(interrupt_origin and pending["phase"]=="pending"
+                    and PLANS[INSTALL_OP][len(pending["receipts"])]=="create_origin",
                     "install_origin_interrupt_unexpected")
-            print("compose_install_origin_interruption PASS",flush=True)
-            return
-        require(not interrupt_origin,"install_origin_interrupt_missing")
-        found=installer.revalidate(journal.read())
-        if original is not None:
-            require(found["postgres"]==original,"install_database_recreated")
-        require(len(journal.read()["receipts"])==len(PLANS[INSTALL_OP]),"install_incomplete")
+        require(adapter.effects==["verify_database","create_origin"],"signed_install_database_replayed")
+        print("compose_install_origin_interruption PASS",flush=True)
+        return
+    require(not interrupt_origin,"install_origin_interrupt_missing")
+    require(adapter.effects==["verify_origin","create_gateways","verify_gateways"],
+            "signed_install_origin_replayed")
+    require(result["phase"]=="committed" and len(result["receipts"])==len(PLANS[INSTALL_OP]),"install_incomplete")
+    found=installer.full()
+    require(original is not None and found["postgres"]["Id"]==original,"install_database_recreated")
+    before=list(adapter.effects)
+    require(signed_execute(adapter)==result and adapter.effects==before,"signed_install_committed_replayed")
     print("compose_preprovisioned_install_cold_process_resume PASS",flush=True)
+    print("compose_signed_cloud_install_cold_reconciliation PASS",flush=True)
 
 
 if __name__=="__main__":

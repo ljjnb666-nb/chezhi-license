@@ -142,12 +142,18 @@ class CloudInstall:
     def receipt(self,step,observed):
         return digest([self.binding,step,observed,self.db_digest])
 
+    def verify_release(self):
+        trust.verify_local(self.release,self.manifest,self.command)
+
+    def create(self,step):
+        return run_create(self.root,step,self.manifest,self.release)
+
     def check_context(self,permit,record):
         require(permit["operation"]==OP and permit["database_sha256"]==self.db_digest and
                 tuple(permit[k] for k in ("transaction_id","deployment_id","manifest_sha256"))==self.binding,
                 "cloud_install_permit")
         require(self.trust_check(permit) is True,"cloud_install_trust")
-        trust.verify_local(self.release,self.manifest,self.command)
+        self.verify_release()
         self.fence()
         count=0
         if record is not None:
@@ -175,7 +181,7 @@ class CloudInstall:
     def apply(self,step,binding):
         i=self.index(step,binding)
         self.fence()
-        trust.verify_local(self.release,self.manifest,self.command)
+        self.verify_release()
         observed=self.stage(boundary(i))
         self.verify_health(observed)
         if step not in CREATE:
@@ -184,7 +190,7 @@ class CloudInstall:
             require(self.preprovisioned_check() is True,"cloud_install_preprovisioned_hold")
         self.fence()
         require(self.stage(boundary(i))==observed,"cloud_install_inventory_changed")
-        require(run_create(self.root,step,self.manifest,self.release),"cloud_install_effect_unconfirmed")
+        require(self.create(step),"cloud_install_effect_unconfirmed")
 
     def observe(self,step,binding):
         i=self.index(step,binding)
