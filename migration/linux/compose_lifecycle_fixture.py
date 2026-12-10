@@ -16,6 +16,7 @@ import time
 
 from compose_plan import Hold, require
 from deployment_txn import locked, status
+import runtime_adoption
 
 SERVICES = ("postgres", "origin", "license-gateway", "admin-gateway")
 GATEWAYS = SERVICES[2:]
@@ -304,6 +305,17 @@ def main():
     require(fixture.all_running(SERVICES) and fixture.database_identity() == fixture.system_id,
             "fixture_restart_identity_changed")
     print("compose_transaction_restart_same_pg18_identity PASS", flush=True)
+    # Independently run the generalized structural adoption contract against
+    # the actual reviewed four-container fixture. No state writes.
+    containers={role:json.loads(fixture.run(["container","inspect","--format","{{json .}}",cid]))
+                for role,cid in fixture.ids.items()}
+    network=json.loads(fixture.run(["network","inspect","--format","{{json .}}",fixture.project+"_private"]))
+    paths={"origin":str(fixture.root/"runtime"),"license-gateway":str(fixture.root/"gateway"),
+           "admin-gateway":str(fixture.root/"admin")}
+    result=runtime_adoption.verify_inventory(fixture.project,fixture.env["CHEZHI_PG_VOLUME"],paths,
+        {"license":"license.fixture.invalid","admin":"admin.fixture.invalid"},fixture.image_ids,containers,network)
+    require(result["state"]=="structure_verified" and result["lifecycle"]=="running","fixture_adoption_contract")
+    print("compose_readonly_existing_stack_adoption PASS",flush=True)
 
 
 if __name__ == "__main__":
