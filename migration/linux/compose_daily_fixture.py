@@ -9,6 +9,7 @@ from compose_plan import Hold, require
 from compose_lifecycle_fixture import Fixture
 from deployment_txn import locked
 import daily_backup
+import backup_schedule
 
 # Executed in a networkless, read-only probe as the backup file owner.
 # The manifest hash is local integrity evidence, not independent trust.
@@ -93,10 +94,25 @@ def main(root):
         current=journal.read()
         require(current is not None,"daily_fixture_controller_missing")
         binding=(current["transaction_id"],fixture.deployment_id,fixture.manifest)
-        first=daily_backup.dispatch(journal,binding,day,apply,observe)
-        require(first["phase"]=="committed","daily_fixture_commit_missing")
-        second=daily_backup.dispatch(journal,binding,day,apply,observe)
-        require(second==first and len(commands)==2,"daily_fixture_repeat_replayed")
+        def lost_ack(day,binding):
+            apply(day,binding)
+            raise InterruptedError("fixture lost backup acknowledgement")
+        try:
+            backup_schedule.tick(journal,day,lost_ack,observe)
+        except InterruptedError:
+            require(daily_backup.read_backup(journal.directory)["phase"]=="pending","daily_fixture_pending_missing")
+        else:
+            raise Hold("daily_fixture_interrupt_missing")
+    # Reopen the exact controller as a later scheduled invocation would do.
+    with locked(controller) as journal:
+        def deny_apply(*_):
+            raise AssertionError("pending backup replayed")
+        first=backup_schedule.tick(journal,day,deny_apply,observe)
+        require(first["action"]=="reconciled" and first["record"]["phase"]=="committed","daily_fixture_reconcile")
+        second=backup_schedule.tick(journal,day,deny_apply,observe)
+        require(second["action"]=="observed" and second["record"]==first["record"]
+                and len(commands)==2,"daily_fixture_repeat_replayed")
+    print("compose_m14_scheduled_pending_reconcile PASS",flush=True)
     require(daily_backup.report(controller,day)["state"]=="recorded_today","daily_fixture_status")
     print("compose_m14_shared_controller_daily_dispatch PASS",flush=True)
 
