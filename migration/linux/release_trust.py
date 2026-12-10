@@ -15,14 +15,16 @@ from compose_plan import Hold, require, exact_keys, unique_object
 
 SCHEMA = "chezhi.compose.release.v1"
 ROLES = plan.SERVICES + ("paired_backup", "paired_rehearsal")
-FILES = (
+# Bundle root preserves the reviewed migration/ layout. Include the
+# imported M14 validator, not just the immediate controller entrypoints.
+FILES = tuple("migration/linux/"+name for name in (
     "compose.runtime-candidate.yml", "compose.admin-candidate.yml",
     "compose_plan.py", "compose_preflight.py", "preflight.py",
     "runtime_adoption.py", "database_identity.py", "deployment_txn.py",
     "daily_backup.py", "backup_schedule.py", "ops_status.py",
-    "upgrade_backup_gate.py", "release_trust.py",
+    "upgrade_backup_gate.py", "release_trust.py", "deployment_entry.py",
     "systemd/chezhi-cloud-ops-status.service", "systemd/chezhi-cloud-ops-status.timer",
-)
+)) + ("migration/termux/paired-transfer.py",)
 SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
