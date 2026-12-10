@@ -51,6 +51,7 @@ class FixtureTests(unittest.TestCase):
         obj = object.__new__(f.Fixture)
         obj.inventory = Mock(return_value={"postgres":"running"})
         obj.compose = ["compose","-p","fixture"]
+        obj.ids = {role:str(n)*64 for n,role in enumerate(f.SERVICES,1)}
         obj.run = Mock(return_value="")
         obj.all_stopped = Mock(return_value=False)
         obj.database_identity = Mock(return_value="foreign")
@@ -68,8 +69,9 @@ class FixtureTests(unittest.TestCase):
     def test_gateway_stop_order(self):
         obj = self.adapter()
         obj.apply("stop_gateways", ())
-        self.assertEqual([call.args[0][-2:] for call in obj.run.call_args_list],
-                         [["stop","admin-gateway"],["stop","license-gateway"]])
+        self.assertEqual([call.args[0] for call in obj.run.call_args_list],
+                         [["stop","--time","25",obj.ids["admin-gateway"]],
+                          ["stop","--time","25",obj.ids["license-gateway"]]])
 
 
 
@@ -78,6 +80,7 @@ class FixtureTests(unittest.TestCase):
         fixture.deployment_id="a"*32
         fixture.manifest="b"*64
         fixture.trusted_db_digest="c"*64
+        fixture.system_id="1234567890123456789"
         fixture.ids={role:str(n)*64 for n,role in enumerate(f.SERVICES,1)}
         binding=("d"*32,fixture.deployment_id,fixture.manifest)
         controller=self.root/"controller"
@@ -93,11 +96,18 @@ class FixtureTests(unittest.TestCase):
             stopped=("e"*32,*binding[1:])
             journal.begin_next(binding[0],*stopped,"stop")
             while journal.read()["phase"]!="committed":
-                journal.advance(*stopped,lambda *_:None,lambda *_:"f"*64)
+                journal.advance(*stopped,lambda *_:None,
+                                lambda step,ctx:f.digest([ctx,step,fixture.ids,fixture.system_id]))
             self.assertEqual(f.verify_install_lineage(fixture,journal),binding[0])
             fixture.ids["origin"]="9"*64
-            with self.assertRaisesRegex(Hold,"fixture_installed_container_identity"):
+            with self.assertRaisesRegex(Hold,"fixture_lifecycle_receipt_changed"):
                 f.verify_install_lineage(fixture,journal)
+            fixture.ids["origin"]="2"*64
+            self.assertEqual(f.verify_install_lineage(fixture,journal),binding[0])
+            fixture.system_id="9876543210987654321"
+            with self.assertRaisesRegex(Hold,"fixture_lifecycle_receipt_changed"):
+                f.verify_install_lineage(fixture,journal)
+            fixture.system_id="1234567890123456789"
         (controller/txn.archive_name(binding[0])).unlink()
         with txn.locked(str(controller)) as journal:
             with self.assertRaises(Hold):
