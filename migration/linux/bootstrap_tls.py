@@ -39,6 +39,13 @@ def generate():
     return result
 
 
+def single_pem(raw,label):
+    # Construct the exact PEM envelope from its type; no embedded key material.
+    return (raw.startswith(b"-----BEGIN "+label+b"-----\n")
+            and raw.endswith(b"-----END "+label+b"-----\n")
+            and raw.count(b"-----BEGIN ")==1 and raw.count(b"-----END ")==1)
+
+
 def verify(values):
     require(set(values)==set(NAMES),"bootstrap_tls_inventory")
     public_keys=set()
@@ -46,12 +53,7 @@ def verify(values):
         cert,key=(values[scope+"-tls-"+part] for part in ("cert","key"))
         require(all(isinstance(x,bytes) and 0<len(x)<=MAX_BYTES for x in (cert,key)),
                 "bootstrap_tls_file_size")
-        require(cert.startswith(b"-----BEGIN CERTIFICATE-----\n")
-                and cert.endswith(b"-----END CERTIFICATE-----\n")
-                and cert.count(b"-----BEGIN ")==1 and cert.count(b"-----END ")==1
-                and key.startswith(b"-----BEGIN PRIVATE KEY-----\n")
-                and key.endswith(b"-----END PRIVATE KEY-----\n")
-                and key.count(b"-----BEGIN ")==1 and key.count(b"-----END ")==1,
+        require(single_pem(cert,b"CERTIFICATE") and single_pem(key,b"PRIVATE KEY"),
                 "bootstrap_tls_pem")
         pub=ssl("pkey","-pubout",data=key)
         cert_pub=ssl("x509","-pubkey","-noout",data=cert)
