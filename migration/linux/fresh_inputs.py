@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import stat
+import subprocess
 
 from compose_plan import Hold, require, exact_keys, unique_object, IDENTITY, HEX
 from deployment_txn import locked, private_regular, save_private_json, match
@@ -13,8 +14,8 @@ from deployment_txn import locked, private_regular, save_private_json, match
 STATE="bootstrap.json"
 STAGING=".prepared-secrets"
 FINAL="secrets"
-SCHEMA="chezhi.bootstrap.secrets.v1"
-SIZES={"pg-password":64,"runtime-password":64,"owner-password":48,"csrf-key":65,"active":32}
+SCHEMA="chezhi.bootstrap.secrets.v2"
+SIZES={"pg-password":64,"runtime-password":64,"owner-password":48,"csrf-key":65,"active":32,"signing-key":65}
 
 
 def read_state(directory):
@@ -56,7 +57,7 @@ def verify_bundle(directory,name):
                         and before.st_ctime_ns==after.st_ctime_ns
                         and os.path.samestat(after,os.stat(key,dir_fd=fd,follow_symlinks=False)),
                         "bootstrap_secret_changed")
-            if key=="csrf-key":
+            if key in ("csrf-key","signing-key"):
                 require(re.fullmatch(rb"[0-9a-f]{64}\n",raw),"bootstrap_secret_format")
             elif key!="active":
                 require(re.fullmatch(rb"[0-9a-f]+",raw),"bootstrap_secret_format")
@@ -77,7 +78,7 @@ def create_staging(directory):
     try:
         values={"pg-password":secrets.token_hex(32).encode(),"runtime-password":secrets.token_hex(32).encode(),
                 "owner-password":secrets.token_hex(24).encode(),"csrf-key":secrets.token_hex(32).encode()+b"\n",
-                "active":secrets.token_bytes(32)}
+                "active":secrets.token_bytes(32), "signing-key":secrets.token_hex(32).encode()+b"\n"}
         for name,data in values.items():
             child=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=fd)
             with os.fdopen(child,"wb") as stream:
@@ -126,3 +127,52 @@ def prepare(path,deployment_id,*,allow_new=False):
         require(set(os.listdir(fd))==base|{FINAL},"bootstrap_final_inventory")
         require(verify_bundle(fd,FINAL)==record["bundle_sha256"],"bootstrap_digest_mismatch")
         return {"state":"committed","deployment_authorized":False,"production_ready":False}
+
+
+def signing_public_from_seed(raw):
+    """Derive the public key from the existing Go seed format without logging it."""
+    require(isinstance(raw,bytes) and re.fullmatch(rb"[0-9a-f]{64}\n",raw),
+            "bootstrap_signing_seed_format")
+    seed=bytes.fromhex(raw[:-1].decode("ascii"))
+    require(seed!=bytes(32),"bootstrap_signing_seed_zero")
+    # RFC 8410 PKCS#8 Ed25519 seed and SubjectPublicKeyInfo DER.
+    private=bytes.fromhex("302e020100300506032b657004220420")+seed
+    try:
+        result=subprocess.run(["/usr/bin/openssl","pkey","-inform","DER","-pubout","-outform","DER"],
+                              input=private,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                              env={"PATH":"/usr/bin:/bin","LC_ALL":"C"},timeout=10,check=True)
+    except (OSError,subprocess.SubprocessError):
+        raise Hold("bootstrap_signing_derivation") from None
+    public=result.stdout
+    require(len(public)==44 and public.startswith(bytes.fromhex("302a300506032b6570032100"))
+            and public[12:]!=bytes(32),"bootstrap_signing_public_format")
+    return public[12:].hex()
+
+
+def signing_public(path,deployment_id):
+    """Only the committed exact bundle may supply a public signing identity."""
+    require(match(IDENTITY,deployment_id),"bootstrap_deployment_id")
+    with locked(path) as journal:
+        fd=journal.directory
+        record=read_state(fd)
+        require(record is not None and record["phase"]=="committed"
+                and record["deployment_id"]==deployment_id,"bootstrap_signing_uncommitted")
+        require(set(os.listdir(fd))=={"transaction.lock",STATE,FINAL},"bootstrap_final_inventory")
+        require(verify_bundle(fd,FINAL)==record["bundle_sha256"],"bootstrap_digest_mismatch")
+        directory=os.open(FINAL,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=fd)
+        try:
+            child=os.open("signing-key",os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+            with os.fdopen(child,"rb") as stream:
+                before=os.fstat(stream.fileno())
+                require(private_regular(before) and before.st_size==65,"bootstrap_secret_permissions")
+                raw=stream.read(66)
+                after=os.fstat(stream.fileno())
+                require(len(raw)==65 and before.st_mtime_ns==after.st_mtime_ns
+                        and before.st_ctime_ns==after.st_ctime_ns
+                        and os.path.samestat(after,os.stat("signing-key",dir_fd=directory,follow_symlinks=False)),
+                        "bootstrap_secret_changed")
+            public=signing_public_from_seed(raw)
+        finally:
+            os.close(directory)
+        require(verify_bundle(fd,FINAL)==record["bundle_sha256"],"bootstrap_digest_mismatch")
+        return public

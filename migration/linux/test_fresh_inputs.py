@@ -95,5 +95,37 @@ class FreshTests(unittest.TestCase):
             self.prepare()
 
 
+    def test_ed25519_known_vector_and_bad_seed(self):
+        # RFC 8032 test vector 1, not a production key.
+        seed=b"9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60\n"
+        public="d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        self.assertEqual(f.signing_public_from_seed(seed),public)
+        for raw in (b"x"*65,b"0"*64+b"\n",seed[:-1]):
+            with self.subTest(length=len(raw)),self.assertRaises(Hold):
+                f.signing_public_from_seed(raw)
+
+    def test_signing_identity_requires_committed_exact_bundle(self):
+        with self.assertRaises(Hold):
+            f.signing_public(str(self.path),ID)
+        self.prepare(allow_new=True)
+        public=f.signing_public(str(self.path),ID)
+        self.assertRegex(public,r"^[0-9a-f]{64}$")
+        self.assertEqual(f.signing_public(str(self.path),ID),public)
+        with self.assertRaises(Hold):
+            f.signing_public(str(self.path),"b"*32)
+        (self.path/f.FINAL/"signing-key").write_bytes(b"1"*64+b"\n")
+        with self.assertRaisesRegex(Hold,"bootstrap_digest_mismatch"):
+            f.signing_public(str(self.path),ID)
+
+    def test_old_bundle_is_not_silently_extended(self):
+        self.prepare(allow_new=True)
+        record=self.path/f.STATE
+        raw=record.read_text().replace(f.SCHEMA,"chezhi.bootstrap.secrets.v1")
+        record.write_text(raw)
+        with self.assertRaises(Hold):
+            self.prepare(allow_new=True)
+        self.assertEqual(record.read_text(),raw)
+
+
 if __name__=="__main__":
     unittest.main()

@@ -45,6 +45,7 @@ cp "$root/bootstrap/secrets/pg-password" "$root/pg-password"
 cp "$root/bootstrap/secrets/runtime-password" "$root/runtime-password"
 cp "$root/bootstrap/secrets/owner-password" "$root/setup/owner-password"
 cp "$root/bootstrap/secrets/csrf-key" "$root/runtime/csrf-key"
+cp "$root/bootstrap/secrets/signing-key" "$root/runtime/signing-key"
 mkdir "$root/runtime/recovery"
 cp "$root/bootstrap/secrets/active" "$root/runtime/recovery/active"
 printf 'postgres://chezhi_migrator:%s@127.0.0.1:55439/chezhi?sslmode=disable\n' "$(cat "$root/pg-password")" > "$root/setup/migration-url"
@@ -122,9 +123,19 @@ docker run --rm "${common[@]}" \
 sql < migration/postgres_runtime_grants.sql
 migrate db-set-mode chezhi server
 migrate db-owner-init
-public="$(migrate license-key-generate /runtime/signing-key | awk 'END {print $NF}')"
+public="$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=migration/linux python3 - "$root/bootstrap" "$prefix" <<'PY'
+import hashlib,sys
+from fresh_inputs import signing_public
+print(signing_public(sys.argv[1],hashlib.sha256(sys.argv[2].encode()).hexdigest()[:32]))
+PY
+)"
 [[ "$public" =~ ^[0-9a-f]{64}$ ]]
 migrate db-set-signing-key chezhi none "$public"
+# A repeated registration must not rotate or reinitialize the signing identity.
+if migrate db-set-signing-key chezhi none "$public" >/dev/null 2>&1; then
+    echo 'unexpected signing policy reinitialization' >&2
+    exit 1
+fi
 recovery_mode=production
 recovery_active=/runtime/recovery/active
 migrate db-card-recovery-status chezhi chezhi_runtime | grep -F V11_UNMIGRATED
@@ -135,7 +146,8 @@ migrate db-check --migrator
 # The trusted baseline in this CI is the deliberately initialized V12 DB,
 # not an observation of the candidate Compose stack after adoption.
 sql -Atq -c "$(PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/database_identity.py query)" \
-    | PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/database_identity.py digest > "$root/expected-db-identity"
+    | PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/database_identity.py digest-with-public "$public" > "$root/expected-db-identity"
+echo 'compose_bootstrap_signing_public_database_binding PASS'
 sudo rm -- "$root/setup/owner-password"
 runtime_flags=(--mount "type=bind,src=$root/runtime,dst=/runtime,readonly"
     --env CHEZHI_MODE=server --env CHEZHI_LISTEN=127.0.0.1:18443

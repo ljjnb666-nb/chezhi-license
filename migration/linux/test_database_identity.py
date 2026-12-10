@@ -9,7 +9,8 @@ class IdentityTests(unittest.TestCase):
     def setUp(self):
         self.data={"database":"chezhi","system_identifier":"7654321098765432100","database_oid":"16384",
                    "generation":2,"mode":"server","binding_matches":True,"postgres_major":18,
-                   "schema_version":12,"namespace":"a"*64}
+                   "schema_version":12,"namespace":"a"*64,"signing_scope":"b"*64,
+                   "signing_public_key":"c"*64,"signing_history_matches":True}
         self.expected=d.digest(self.data)
 
     def test_canonical_digest_independent_of_json_order(self):
@@ -18,14 +19,15 @@ class IdentityTests(unittest.TestCase):
 
     def test_replacement_cluster_database_generation_namespace(self):
         for key,value in (("system_identifier","7654321098765432101"),("database_oid","16385"),
-                          ("generation",3),("namespace","b"*64)):
+                          ("generation",3),("namespace","b"*64),("signing_scope","d"*64),("signing_public_key","e"*64)):
             with self.subTest(key=key),self.assertRaisesRegex(Hold,"database_identity_changed"):
                 d.verify(json.dumps(self.data|{key:value}),self.expected)
 
     def test_unbound_or_wrong_version(self):
         for key,value in (("binding_matches",False),("mode","test"),("schema_version",11),
                           ("postgres_major",17),("generation",True),("namespace","0"*64),
-                          ("database_oid","4294967296"),("database","foreign")):
+                          ("database_oid","4294967296"),("database","foreign"),("signing_history_matches",False),
+                          ("signing_scope","0"*64),("signing_public_key","invalid")):
             with self.subTest(key=key),self.assertRaises(Hold):
                 d.parse(json.dumps(self.data|{key:value}))
 
