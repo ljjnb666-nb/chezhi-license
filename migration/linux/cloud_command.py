@@ -16,6 +16,7 @@ import cloud_install_adapter as install
 import cloud_lifecycle_adapter as lifecycle
 import runtime_adoption as adoption
 import host_custody as custody
+import upgrade_lineage as lineage
 from offline_pg_identity import observe_clean_cluster
 from compose_plan import require
 
@@ -35,7 +36,9 @@ def local_command(args):
         return None
 
 
-def verify_lineage(journal,record,ids,db_digest,system_id,binding):
+def verify_lineage(journal,record,ids,db_digest,system_id,binding,*,
+                   activation_proofs=None,review_key=None,review_key_pin=None,
+                   host_sha256=None,release_pin=None):
     """Walk the actual locked controller archive to the initial install.
 
     Verify every recorded receipt, not just the most recent one. This is local
@@ -44,15 +47,42 @@ def verify_lineage(journal,record,ids,db_digest,system_id,binding):
     require(journal.live and journal.read()==record and record is not None,
             "cloud_command_lineage_record")
     seen=set()
+    manifest=binding[2]
+    ids=dict(ids)
+    proofs=activation_proofs or {}
+    require(isinstance(proofs,dict) and len(proofs)<=MAX_HISTORY,"cloud_command_activation_proofs")
+    floor=txn.release_floor(journal.directory,record)
+    require(floor is None or floor==release_pin,"cloud_command_active_release_floor")
+    expected_release=release_pin
     while True:
         txn.validate(record)
         tid=record["transaction_id"]
         require(tid not in seen and len(seen)<MAX_HISTORY and
-                (record["deployment_id"],record["manifest_sha256"])==binding[1:],
+                (record["deployment_id"],record["manifest_sha256"])==(binding[1],manifest),
                 "cloud_command_lineage_binding")
         seen.add(tid)
-        ctx=(tid,*binding[1:])
+        ctx=(tid,binding[1],manifest)
         op=record["operation"]
+        if op=="activate_upgrade":
+            prior=record["previous_transaction_id"]
+            upgrade=txn.archive_record(journal.directory,prior)
+            require(upgrade is not None and txn.predecessor_matches(upgrade,record),
+                    "cloud_command_upgrade_predecessor")
+            require(prior not in seen and len(seen)<MAX_HISTORY,"cloud_command_upgrade_cycle")
+            seen.add(prior)
+            proof=proofs.get(tid)
+            require(isinstance(proof,tuple) and len(proof)==2,"cloud_command_activation_proof_missing")
+            evidence=lineage.verify(proof[0],proof[1],review_key,review_key_pin,
+                      activation=record,upgrade=upgrade,ids=ids,db_digest=db_digest,
+                      system_id=system_id,host_sha256=host_sha256,release_pin=expected_release)
+            ids=evidence["old_ids"]
+            manifest=upgrade["manifest_sha256"]
+            transition=upgrade["upgrade_transition"]
+            expected_release=(transition["old_sequence"],transition["old_release_sha256"])
+            previous=txn.archive_record(journal.directory,upgrade["previous_transaction_id"])
+            require(txn.predecessor_matches(previous,upgrade),"cloud_command_upgrade_source_missing")
+            record=previous
+            continue
         if op==install.OP:
             require(record["phase"]=="committed" and "previous_transaction_id" not in record,
                     "cloud_command_install_root")
@@ -80,7 +110,7 @@ def execute_operation(*,operation,transaction_id,previous_transaction_id,
                       operator_key,operator_key_pin,host_sha256,database_sha256,
                       custody_raw,custody_signature,custody_key,custody_key_pin,custody_evidence,
                       host_identity,verify_custody,fence_check,preprovisioned_check,gateway_check,
-                      system_id,container_ids=None,resume=False):
+                      system_id,container_ids=None,resume=False,activation_proofs=None):
     """One execution path for install/start/stop; explicit authorization required.
 
     host_identity returns a separately observed trusted host digest.
@@ -146,7 +176,10 @@ def execute_operation(*,operation,transaction_id,previous_transaction_id,
         ids=dict(container_ids)
         validated=[]
         def locked_context(journal,permit,record):
-            verify_lineage(journal,record,ids,database_sha256,system_id,binding)
+            verify_lineage(journal,record,ids,database_sha256,system_id,binding,
+                           activation_proofs=activation_proofs,review_key=custody_key,
+                           review_key_pin=custody_key_pin,host_sha256=host_sha256,
+                           release_pin=(release["sequence"],expected["release_sha256"]))
             validated[:]=[copy.deepcopy(record)]
         adapter=lifecycle.CloudLifecycle(manifest,release,binding,operation,ids,database_sha256,
                     system_id,local_command,trust_check=verify,fence_check=fence,
