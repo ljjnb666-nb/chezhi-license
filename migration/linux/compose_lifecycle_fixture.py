@@ -17,6 +17,7 @@ import time
 from compose_plan import Hold, require
 from deployment_txn import locked, status, PLANS
 from controller_executor import drive
+from lifecycle_actions import container_action
 import runtime_adoption
 import database_identity as db_identity
 from offline_pg_identity import observe_clean_cluster
@@ -246,8 +247,7 @@ class Fixture:
         for service in services:
             # Act on the verified immutable container ID, not a name that can be rebound.
             self.inventory()
-            args=[verb, self.ids[service]] if verb=="start" else [verb, "--time", "30" if service=="postgres" else "25", self.ids[service]]
-            self.run(args, timeout=55)
+            self.run(container_action(verb,service,self.ids[service]), timeout=55)
             self.inventory()
 
     def observe(self, step, binding):
