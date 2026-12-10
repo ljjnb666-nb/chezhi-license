@@ -222,6 +222,7 @@ test "$(admin_probe -H 'Host: foreign.fixture.invalid' https://admin.fixture.inv
 test "$(admin_probe -H 'Host: admin.fixture.invalid' https://admin.fixture.invalid:18447/readyz)" = 404
 test "$(admin_probe -H 'Host: admin.fixture.invalid' https://admin.fixture.invalid:18447/api/v2/licenses/challenge)" = 404
 echo 'compose_admin_tls_default_deny_and_mount_isolation PASS'
+PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/compose_lifecycle_fixture.py "$root"
 "${admin_compose[@]}" stop admin-gateway
 "${admin_compose[@]}" rm -f admin-gateway
 "${compose[@]}" down

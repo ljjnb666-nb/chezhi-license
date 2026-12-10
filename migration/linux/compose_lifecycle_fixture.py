@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Hosted CI only: bind the transaction kernel to an existing disposable stack.
+
+No production CLI, install, upgrade, restore, deletion, pull or volume creation.
+The fixture must already have four reviewed containers and a synthetic PG18 DB.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import time
+
+from compose_plan import Hold, require
+from deployment_txn import locked, status
+
+SERVICES = ("postgres", "origin", "license-gateway", "admin-gateway")
+GATEWAYS = SERVICES[2:]
+DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
+HEX_ID = re.compile(r"[0-9a-f]{64}")
+
+
+def digest(data):
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def fixture_scope(root, env):
+    require(env.get("GITHUB_ACTIONS") == "true" and env.get("RUNNER_ENVIRONMENT") == "github-hosted",
+            "hosted_fixture_only")
+    run, attempt = env.get("GITHUB_RUN_ID", ""), env.get("GITHUB_RUN_ATTEMPT", "")
+    require(re.fullmatch(r"[0-9]+", run) and re.fullmatch(r"[0-9]+", attempt), "fixture_run_identity")
+    prefix = f"chezhi-l2-real-{run}-{attempt}"
+    temp = Path(env.get("RUNNER_TEMP", "")).resolve()
+    require(bool(env.get("RUNNER_TEMP")) and root.is_absolute() and root.resolve() == root
+            and root.parent == temp and root.name.startswith("chezhi-l2-real.") and root.is_dir(),
+            "fixture_private_directory")
+    require(root.stat().st_uid == os.geteuid() and root.stat().st_mode & 0o777 == 0o700,
+            "fixture_directory_permissions")
+    require(env.get("CHEZHI_PG_VOLUME") == prefix+"-data", "fixture_volume")
+    require(env.get("CHEZHI_LICENSE_HOST") == "license.fixture.invalid"
+            and env.get("CHEZHI_ADMIN_HOST") == "admin.fixture.invalid", "fixture_hosts")
+    for key, name in (("CHEZHI_ORIGIN_INPUTS", "runtime"), ("CHEZHI_GATEWAY_INPUTS", "gateway"),
+                      ("CHEZHI_ADMIN_INPUTS", "admin")):
+        require(env.get(key) == str(root/name), "fixture_mount_identity")
+    for key, image in (("CHEZHI_ORIGIN_IMAGE", "origin"), ("CHEZHI_LICENSE_GATEWAY_IMAGE", "license-gateway"),
+                       ("CHEZHI_ADMIN_GATEWAY_IMAGE", "admin-gateway")):
+        require(env.get(key) == f"chezhi-l2-{image}:ci", "fixture_image_identity")
+    require(re.fullmatch(r"(docker\.io/library/)?postgres@sha256:[0-9a-f]{64}",
+                         env.get("CHEZHI_PG_IMAGE", "")), "fixture_pg_digest")
+    return prefix
+
+
+class Fixture:
+    def __init__(self, root):
+        self.root = root
+        self.project = fixture_scope(root, os.environ)
+        self.env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LC_ALL": "C"}
+        for name in ("CHEZHI_PG_VOLUME", "CHEZHI_LICENSE_HOST", "CHEZHI_ADMIN_HOST",
+                     "CHEZHI_ORIGIN_INPUTS", "CHEZHI_GATEWAY_INPUTS", "CHEZHI_ADMIN_INPUTS",
+                     "CHEZHI_ORIGIN_IMAGE", "CHEZHI_LICENSE_GATEWAY_IMAGE", "CHEZHI_ADMIN_GATEWAY_IMAGE",
+                     "CHEZHI_PG_IMAGE"):
+            self.env[name] = os.environ[name]
+        here = Path(__file__).resolve().parent
+        self.compose = ["compose", "-p", self.project, "--env-file", "/dev/null",
+                        "-f", str(here/"compose.runtime-candidate.yml"),
+                        "-f", str(here/"compose.admin-candidate.yml"), "--profile", "runtime", "--profile", "admin"]
+        self.images = dict(zip(SERVICES, (self.env["CHEZHI_PG_IMAGE"], self.env["CHEZHI_ORIGIN_IMAGE"],
+                                         self.env["CHEZHI_LICENSE_GATEWAY_IMAGE"], self.env["CHEZHI_ADMIN_GATEWAY_IMAGE"])))
+        self.image_ids = {service: self.run(["image", "inspect", "--format", "{{.Id}}", image])
+                          for service, image in self.images.items()}
+        self.ids = self.discover()
+        self.inventory()
+        require(self.all_running(SERVICES), "fixture_initial_stack_not_running")
+        self.system_id = self.database_identity()
+        require(self.system_id is not None, "fixture_db_identity_unconfirmed")
+        self.manifest = digest([self.project, self.ids, self.image_ids, self.env["CHEZHI_PG_VOLUME"], self.system_id])
+        self.deployment_id = digest([self.project, self.system_id])[:32]
+
+    def run(self, args, *, timeout=45, allow_failure=False):
+        try:
+            result = subprocess.run(DOCKER+args, env=self.env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, check=True)
+            require(len(result.stdout) <= 262144, "fixture_output_limit")
+            return result.stdout.decode("utf-8").strip()
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            if allow_failure:
+                return None
+            raise Hold("fixture_docker_command_failed") from None
+
+    def discover(self):
+        raw = self.run(["ps", "-aq", "--no-trunc", "--filter", "label=com.docker.compose.project="+self.project])
+        ids = raw.splitlines()
+        require(len(ids) == len(SERVICES) and all(HEX_ID.fullmatch(i) for i in ids), "fixture_container_count")
+        result = {}
+        for cid in ids:
+            data = json.loads(self.run(["container", "inspect", "--format", "{{json .Config.Labels}}", cid]))
+            service = data.get("com.docker.compose.service")
+            require(data.get("com.docker.compose.project") == self.project and service in SERVICES
+                    and service not in result and data.get("com.docker.compose.oneoff", "").lower() == "false",
+                    "fixture_container_labels")
+            result[service] = cid
+        return result
+
+    def inventory(self):
+        require(self.discover() == self.ids, "fixture_container_set_changed")
+        network = json.loads(self.run(["network", "inspect", "--format", "{{json .}}", self.project+"_private"]))
+        require(network.get("Internal") is True and network.get("Driver") == "bridge"
+                and network.get("Labels", {}).get("com.docker.compose.project") == self.project,
+                "fixture_network_boundary")
+        states = {}
+        for service, cid in self.ids.items():
+            data = json.loads(self.run(["container", "inspect", "--format", "{{json .}}", cid]))
+            host, config, mounts = data["HostConfig"], data["Config"], data["Mounts"]
+            require(data["Image"] == self.image_ids[service] and not host.get("PortBindings")
+                    and not host.get("Privileged") and host["RestartPolicy"]["Name"] == "no",
+                    "fixture_container_contract")
+            require(len(mounts) == 1, "fixture_mount_count")
+            mount = mounts[0]
+            if service == "postgres":
+                require(host["NetworkMode"] == self.project+"_private"
+                        and mount["Type"] == "volume" and mount["Name"] == self.env["CHEZHI_PG_VOLUME"]
+                        and mount["Destination"] == "/var/lib/postgresql" and mount["RW"],
+                        "fixture_database_mount")
+            else:
+                name, target, user = {"origin": ("runtime", "/runtime", "65532:65532"),
+                                      "license-gateway": ("gateway", "/gateway", "65533:65533"),
+                                      "admin-gateway": ("admin", "/admin", "65534:65534")}[service]
+                require(host["NetworkMode"] == "container:"+self.ids["postgres"]
+                        and config["User"] == user and host["ReadonlyRootfs"]
+                        and "ALL" in (host.get("CapDrop") or [])
+                        and mount["Type"] == "bind" and mount["Source"] == str(self.root/name)
+                        and mount["Destination"] == target and not mount["RW"],
+                        "fixture_service_boundary")
+            state = data["State"]
+            require(not state.get("OOMKilled") and state["Status"] in ("running", "exited"),
+                    "fixture_unexpected_container_state")
+            states[service] = state["Status"]
+        return states
+
+    def all_running(self, services):
+        states = self.inventory()
+        return all(states[s] == "running" for s in services)
+
+    def all_stopped(self, services):
+        states = self.inventory()
+        return all(states[s] == "exited" for s in services)
+
+    def database_identity(self):
+        value = self.run(["exec", self.ids["postgres"], "psql", "-X", "-w", "-U", "chezhi_migrator",
+                          "-d", "chezhi", "-Atqc", "SELECT system_identifier FROM pg_control_system()"],
+                         allow_failure=True)
+        return value if value and re.fullmatch(r"[0-9]{10,25}", value) else None
+
+    def origin_ready(self):
+        return (self.all_running(("postgres", "origin"))
+                and self.run(["exec", self.ids["origin"], "/chezhi-server", "health-probe"], allow_failure=True) is not None)
+
+    def gateway_status(self, admin):
+        ca = self.root/("probe-admin-ca" if admin else "probe-ca")
+        args = ["run", "--rm", "--network", "container:"+self.ids["postgres"], "--read-only",
+                "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "96m",
+                "--pids-limit", "64", "--mount", f"type=bind,src={ca},dst=/probe-ca,readonly",
+                "--entrypoint", "curl", self.images["admin-gateway"], "--noproxy", "*",
+                "--cacert", "/probe-ca", "--max-time", "4", "--silent", "--show-error",
+                "-o", "/dev/null", "-w", "%{http_code}"]
+        if admin:
+            args += ["--resolve", "admin.fixture.invalid:18447:127.0.0.1", "-H", "Host: admin.fixture.invalid",
+                     "https://admin.fixture.invalid:18447/login"]
+        else:
+            args += ["-H", "Host: license.fixture.invalid", "https://127.0.0.1:18445/"]
+        return self.run(args, timeout=12, allow_failure=True)
+
+    def eventually(self, check, seconds=40):
+        deadline = time.monotonic()+seconds
+        while time.monotonic() < deadline:
+            if check():
+                return True
+            time.sleep(0.5)
+        return False
+
+    def apply(self, step, binding):
+        self.inventory()
+        actions = {"start_database": ("start", ("postgres",)), "start_origin": ("start", ("origin",)),
+                   "start_gateways": ("start", GATEWAYS), "stop_gateways": ("stop", tuple(reversed(GATEWAYS))),
+                   "stop_origin": ("stop", ("origin",)), "stop_database": ("stop", ("postgres",))}
+        if step not in actions:
+            require(step in ("verify_identity", "quiesce_ingress", "verify_stopped", "verify_database",
+                             "verify_origin", "verify_gateways"), "fixture_unknown_step")
+            return
+        verb, services = actions[step]
+        if step == "stop_database":
+            require(self.all_stopped(SERVICES[1:]), "fixture_writers_not_stopped")
+        if step == "start_origin":
+            require(self.database_identity() == self.system_id, "fixture_db_identity_changed")
+        if step == "start_gateways":
+            require(self.origin_ready(), "fixture_origin_not_ready")
+        for service in services:
+            self.run(self.compose+[verb, service], timeout=55)
+            self.inventory()
+
+    def observe(self, step, binding):
+        checks = {
+            "verify_identity": lambda: bool(self.inventory()) and
+                (self.all_stopped(SERVICES) or self.database_identity() == self.system_id),
+            # No connector is present in this explicitly private fixture.
+            "quiesce_ingress": lambda: bool(self.inventory()),
+            "stop_gateways": lambda: self.all_stopped(GATEWAYS),
+            "stop_origin": lambda: self.all_stopped(SERVICES[1:]),
+            "stop_database": lambda: self.all_stopped(SERVICES),
+            "verify_stopped": lambda: self.all_stopped(SERVICES),
+            "start_database": lambda: self.all_running(("postgres",)) and self.database_identity() == self.system_id,
+            "verify_database": lambda: self.database_identity() == self.system_id,
+            "start_origin": self.origin_ready,
+            "verify_origin": lambda: self.origin_ready() and
+                self.run(["exec", self.ids["origin"], "/chezhi-server", "db-check", "--runtime"], allow_failure=True) is not None,
+            "start_gateways": lambda: self.all_running(SERVICES) and self.gateway_status(False) == "404"
+                and self.gateway_status(True) == "403",
+            "verify_gateways": lambda: self.all_running(SERVICES) and self.gateway_status(False) == "404"
+                and self.gateway_status(True) == "403",
+        }
+        require(step in checks, "fixture_unknown_observation")
+        if not self.eventually(checks[step]):
+            return None
+        return digest([binding, step, self.ids, self.system_id])
+
+
+def execute(fixture, operation, *, interrupt=False):
+    # Separate fixture journals only. Production archival/rotation is not implemented.
+    directory = fixture.root/("txn-"+operation)
+    directory.mkdir(mode=0o700)
+    binding = (secrets.token_hex(16), fixture.deployment_id, fixture.manifest)
+    with locked(str(directory)) as journal:
+        journal.begin(*binding, operation)
+        if interrupt:
+            def apply(step, context):
+                fixture.apply(step, context)
+                if step == "stop_origin":
+                    raise InterruptedError("fixture lost acknowledgement")
+            try:
+                while journal.read()["phase"] != "committed":
+                    journal.advance(*binding, apply, fixture.observe)
+            except InterruptedError:
+                require(journal.read()["phase"] == "pending", "fixture_pending_missing")
+            else:
+                raise Hold("fixture_interrupt_missing")
+        else:
+            while journal.read()["phase"] != "committed":
+                journal.advance(*binding, fixture.apply, fixture.observe)
+    if interrupt:
+        with locked(str(directory)) as journal:
+            require(journal.read()["phase"] == "pending", "fixture_pending_missing")
+            journal.reconcile(*binding, fixture.observe)
+            while journal.read()["phase"] != "committed":
+                journal.advance(*binding, fixture.apply, fixture.observe)
+    report = status(str(directory))
+    require(report["state"] == "committed" and report["completed_steps"] == report["total_steps"],
+            "fixture_transaction_not_committed")
+    print("compose_transaction_"+operation+" PASS", flush=True)
+
+
+def main():
+    require(len(sys.argv) == 2, "fixture_root_required")
+    fixture = Fixture(Path(sys.argv[1]))
+    execute(fixture, "stop", interrupt=True)
+    require(fixture.all_stopped(SERVICES), "fixture_stop_incomplete")
+    execute(fixture, "start")
+    require(fixture.all_running(SERVICES) and fixture.database_identity() == fixture.system_id,
+            "fixture_restart_identity_changed")
+    print("compose_transaction_restart_same_pg18_identity PASS", flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (Hold, OSError, ValueError, KeyError, TypeError):
+        # Never print raw Docker configuration, DSNs or secrets.
+        print("compose_transaction_fixture HOLD", file=sys.stderr)
+        raise SystemExit(1)
