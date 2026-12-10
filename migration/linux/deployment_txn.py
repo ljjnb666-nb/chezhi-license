@@ -96,8 +96,7 @@ def read_state(directory, name=STATE):
     return validate(data)
 
 
-def save_state(directory, record, destination=STATE):
-    validate(record)
+def save_private_json(directory, record, destination):
     raw = (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode()
     require(len(raw) <= MAX_STATE, "journal_size")
     name = ".transaction-" + secrets.token_hex(16)
@@ -116,6 +115,18 @@ def save_state(directory, record, destination=STATE):
             os.unlink(name, dir_fd=directory)
         except FileNotFoundError:
             pass
+
+
+def save_state(directory, record, destination=STATE):
+    validate(record)
+    save_private_json(directory, record, destination)
+
+
+def require_backup_clear(directory):
+    # Lazy import keeps the transaction and backup kernel on one lock.
+    from daily_backup import read_backup
+    backup = read_backup(directory)
+    require(backup is None or backup["phase"] == "committed", "daily_backup_requires_reconciliation")
 
 
 def archive_name(transaction_id):
@@ -160,6 +171,8 @@ class Journal:
             raise
 
     def begin(self, transaction_id, deployment_id, manifest_sha256, operation):
+        require(self.live, "journal_lock_required")
+        require_backup_clear(self.directory)
         candidate = validate(dict(schema=SCHEMA, transaction_id=transaction_id,
                                   deployment_id=deployment_id, manifest_sha256=manifest_sha256,
                                   operation=operation, phase="ready", receipts=[]))
@@ -180,6 +193,8 @@ class Journal:
         Only the same deployment and manifest may continue. Upgrade rotation,
         history pruning and arbitrary rollback remain outside this contract.
         """
+        require(self.live, "journal_lock_required")
+        require_backup_clear(self.directory)
         require(match(IDENTITY, previous_id) and previous_id != transaction_id,
                 "journal_predecessor_required")
         candidate = validate(dict(schema=SCHEMA, transaction_id=transaction_id,
@@ -244,6 +259,8 @@ class Journal:
         the postcondition. It returns a trusted evidence digest or None.
         No production adapter is provided.
         """
+        require(self.live, "journal_lock_required")
+        require_backup_clear(self.directory)
         record = self.bound(transaction_id, deployment_id, manifest_sha256)
         if record["phase"] == "committed":
             return record
@@ -258,6 +275,8 @@ class Journal:
 
     def reconcile(self, transaction_id, deployment_id, manifest_sha256, observe):
         """Read-only observation only. Unknown outcome remains HOLD."""
+        require(self.live, "journal_lock_required")
+        require_backup_clear(self.directory)
         record = self.bound(transaction_id, deployment_id, manifest_sha256)
         require(record["phase"] == "pending", "journal_no_pending_step")
         step = PLANS[record["operation"]][len(record["receipts"])]
