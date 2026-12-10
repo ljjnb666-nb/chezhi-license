@@ -277,6 +277,58 @@ print("compose_m14_local_pair_integrity PASS")
 PY
 docker exec "$origin_id" /chezhi-server health-probe
 echo 'compose_m14_daily_pair_idempotence_and_origin_health PASS'
+# Dedicated maintenance pair: no daily reuse, exact transaction context.
+"${admin_compose[@]}" stop admin-gateway license-gateway origin
+for id in "$admin_id" "$gateway_id" "$origin_id"; do
+    test "$(docker inspect "$id" --format '{{.State.Status}}')" = exited
+done
+system_id() {
+    docker exec "$anchor" psql -X -w -U chezhi_migrator -d chezhi -Atqc 'SELECT system_identifier FROM pg_control_system()'
+}
+no_other_clients() {
+    test "$(docker exec "$anchor" psql -X -w -U chezhi_migrator -d chezhi -Atqc \
+      "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend'")" = 0
+}
+system_before="$(system_id)"
+[[ "$system_before" =~ ^[0-9]{10,25}$ ]]
+no_other_clients
+frozen_at="$(date -u +%s)"
+transaction_id="$(openssl rand -hex 16)"
+pair_id="$(date -u +%Y%m%dT%H%M%SZ)-$(printf '%s' "$transaction_id" | cut -c1-16)"
+read -r deployment_id manifest_digest < <(python3 - "$root/controller/transaction.json" <<'PY'
+import json,sys
+with open(sys.argv[1]) as f:
+    data=json.load(f)
+assert data["phase"] == "committed" and data["operation"] == "start"
+print(data["deployment_id"],data["manifest_sha256"])
+PY
+)
+mkdir "$root/m14-upgrade"
+sudo chown 65535:65535 "$root/m14-upgrade"
+fresh="$(docker run --rm --pull never --network "container:$anchor" --read-only \
+      --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 64 \
+      --tmpfs /var/lib/postgresql:rw,noexec,nosuid,nodev,size=1m \
+      --mount "type=bind,src=$root/m14-input,dst=/backup-input,readonly" \
+      --mount "type=bind,src=$root/m14-upgrade,dst=/pairs" \
+      --env CHEZHI_MODE=server --env CHEZHI_CARD_RECOVERY=production \
+      --env CHEZHI_DATABASE_URL_FILE=/backup-input/migration-url \
+      --env CHEZHI_CARD_RECOVERY_ACTIVE_FILE=/backup-input/active \
+      chezhi-l2-paired-backup:ci db-card-recovery-pair chezhi /pairs "$pair_id" \
+      /usr/local/bin/pg_dump /usr/local/bin/pg_restore /backup-input/pgpass)"
+[[ "$fresh" =~ ^PAIRED_BACKUP_CREATED[[:space:]]manifest_sha256=([0-9a-f]{64})$ ]]
+pair_digest="$(printf '%s' "$fresh" | cut -d= -f2)"
+no_other_clients
+system_after="$(system_id)"
+for id in "$admin_id" "$gateway_id" "$origin_id"; do
+    test "$(docker inspect "$id" --format '{{.State.Status}}')" = exited
+done
+sudo env PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/upgrade_backup_gate.py \
+    --root "$root/m14-upgrade" --pair-id "$pair_id" --pair-sha256 "$pair_digest" \
+    --transaction-id "$transaction_id" --deployment-id "$deployment_id" --manifest-sha256 "$manifest_digest" \
+    --system-id "$system_before" --observed-system-id "$system_after" --frozen-at "$frozen_at" \
+    | grep -F '"state":"local_pair_verified"'
+echo 'compose_m14_fresh_quiesced_upgrade_pair PASS'
+# No actual version switch, migration or production authorization follows.
 "${admin_compose[@]}" stop admin-gateway
 "${admin_compose[@]}" rm -f admin-gateway
 "${compose[@]}" down
