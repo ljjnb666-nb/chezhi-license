@@ -55,6 +55,21 @@ def fixture_scope(root, env):
     return prefix
 
 
+def verified_db_baseline(root,project):
+    value=(root/"expected-db-identity").read_text().strip()
+    require(re.fullmatch(r"[0-9a-f]{64}",value),"fixture_db_baseline_format")
+    with locked(str(root/"db-init-controller")) as journal:
+        record=journal.read()
+        require(record is not None and record["phase"]=="committed"
+                and record["operation"]=="initialize_database"
+                and record["deployment_id"]==digest(project)[:32],"fixture_db_initialization_missing")
+        binding=tuple(record[k] for k in ("transaction_id","deployment_id","manifest_sha256"))
+        require(record["receipts"][-1]["step"]=="verify_database"
+                and record["receipts"][-1]["evidence_sha256"]==digest([binding,"verify_database",value]),
+                "fixture_db_initialization_receipt")
+    return value
+
+
 class Fixture:
     def __init__(self, root):
         self.root = root
@@ -77,7 +92,7 @@ class Fixture:
         self.ids = self.discover()
         self.inventory()
         require(self.all_running(SERVICES), "fixture_initial_stack_not_running")
-        self.trusted_db_digest = (self.root/"expected-db-identity").read_text().strip()
+        self.trusted_db_digest = verified_db_baseline(self.root,self.project)
         self.system_id = self.database_identity()
         require(self.system_id is not None, "fixture_db_identity_unconfirmed")
         # Stable from before installation; exact created IDs live in the

@@ -15,7 +15,7 @@ import sys
 import database_identity as db
 import runtime_adoption as adoption
 from compose_plan import Hold, require
-from compose_lifecycle_fixture import Fixture, SERVICES, fixture_scope, digest
+from compose_lifecycle_fixture import Fixture, SERVICES, fixture_scope, digest, verified_db_baseline
 from deployment_txn import locked, PLANS
 
 
@@ -39,7 +39,7 @@ class Install(Fixture):
                         for role,key in zip(SERVICES,("CHEZHI_PG_IMAGE","CHEZHI_ORIGIN_IMAGE",
                                                    "CHEZHI_LICENSE_GATEWAY_IMAGE","CHEZHI_ADMIN_GATEWAY_IMAGE"))}
         require(all(adoption.IMAGE_ID.fullmatch(x) for x in self.image_ids.values()),"install_image_identity")
-        self.trusted_db_digest=(root/"expected-db-identity").read_text().strip()
+        self.trusted_db_digest=verified_db_baseline(root,self.project)
         require(re.fullmatch(r"[0-9a-f]{64}",self.trusted_db_digest),"install_db_baseline")
         self.pinned_ids={}
         self.binding=(secrets.token_hex(16),digest(self.project)[:32],

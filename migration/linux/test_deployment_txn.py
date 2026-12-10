@@ -237,6 +237,28 @@ class TransactionTests(unittest.TestCase):
             with self.assertRaises(Hold):
                 j.begin_next(started[0],*BINDING,"stop")
 
+    def test_database_init_pending_registration_never_replays(self):
+        effects=[]
+        with t.locked(self.directory) as j:
+            j.begin(*BINDING,"initialize_database")
+            for _ in range(6):
+                j.advance(*BINDING,lambda step,_:effects.append(step),lambda *_:EVIDENCE)
+            def lost_ack(step,_):
+                effects.append(step)
+                raise RuntimeError("lost acknowledgement")
+            with self.assertRaises(RuntimeError):
+                j.advance(*BINDING,lost_ack,lambda *_:EVIDENCE)
+        with t.locked(self.directory) as j:
+            self.assertEqual(j.read()["phase"],"pending")
+            with self.assertRaises(Hold):
+                j.advance(*BINDING,lambda *_:self.fail("replayed"),lambda *_:EVIDENCE)
+            j.reconcile(*BINDING,lambda *_:EVIDENCE)
+            while j.read()["phase"]!="committed":
+                j.advance(*BINDING,lambda step,_:effects.append(step),lambda *_:EVIDENCE)
+            self.assertEqual(effects,list(t.PLANS["initialize_database"]))
+            with self.assertRaises(Hold):
+                j.begin_next(BINDING[0],"e"*32,*BINDING[1:],"start")
+
     def test_plans_refuse_restore_or_downgrade(self):
         with t.locked(self.directory) as j:
             for op in ("restore", "rollback", "install", "arbitrary"):

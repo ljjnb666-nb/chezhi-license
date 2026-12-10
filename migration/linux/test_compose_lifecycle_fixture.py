@@ -104,5 +104,27 @@ class FixtureTests(unittest.TestCase):
                 f.verify_install_lineage(fixture,journal)
 
 
+    def test_database_baseline_requires_committed_original_receipt(self):
+        directory=self.root/"db-init-controller"
+        directory.mkdir(mode=0o700)
+        project="fixture"
+        binding=("a"*32,f.digest(project)[:32],"b"*64)
+        baseline="c"*64
+        path=self.root/"expected-db-identity"
+        path.write_text(baseline)
+        with txn.locked(str(directory)) as journal:
+            journal.begin(*binding,"initialize_database")
+        with self.assertRaises(Hold):
+            f.verified_db_baseline(self.root,project)
+        with txn.locked(str(directory)) as journal:
+            while journal.read()["phase"]!="committed":
+                journal.advance(*binding,lambda *_:None,
+                                lambda step,ctx:f.digest([ctx,step,baseline]))
+        self.assertEqual(f.verified_db_baseline(self.root,project),baseline)
+        path.write_text("d"*64)
+        with self.assertRaisesRegex(Hold,"fixture_db_initialization_receipt"):
+            f.verified_db_baseline(self.root,project)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -61,7 +61,9 @@ SQL
         echo verified
         ;;
     apply:initialize_schema)
-        migrate db-init
+        docker run --rm "${common[@]}" \
+            --mount "type=bind,src=$root/setup,dst=/setup,readonly" \
+            --env CHEZHI_DATABASE_URL_FILE=/setup/migration-url chezhi-l2-origin:ci db-init
         ;;
     observe:initialize_schema)
         test "$(sql -Atq -c 'SELECT max(version) FROM public.chezhi_schema')" = 11
