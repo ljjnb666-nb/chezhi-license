@@ -10,7 +10,7 @@ ROOT = HERE.parent.parent
 
 
 def current_query(name):
-    source = (ROOT / "postgres_dashboard.go").read_text(encoding="utf-8")
+    source = (ROOT / "cmd" / "chezhi-server" / "postgres_dashboard.go").read_text(encoding="utf-8")
     return re.search(rf"const {name} = `([\s\S]+?)`", source).group(1)
 
 
