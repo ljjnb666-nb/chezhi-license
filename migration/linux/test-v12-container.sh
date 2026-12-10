@@ -255,8 +255,9 @@ print("compose_m14_local_pair_integrity PASS")
 PY
 docker exec "$origin_id" /chezhi-server health-probe
 echo 'compose_m14_daily_pair_idempotence_and_origin_health PASS'
-# Dedicated maintenance pair: no daily reuse, exact transaction context.
-"${admin_compose[@]}" stop admin-gateway license-gateway origin
+# Dedicated maintenance pair: journaled freeze before capture.
+transaction_id="$(openssl rand -hex 16)"
+PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/upgrade_switch_fixture.py --prepare "$root" "$transaction_id"
 for id in "$admin_id" "$gateway_id" "$origin_id"; do
     test "$(docker inspect "$id" --format '{{.State.Status}}')" = exited
 done
@@ -271,7 +272,6 @@ system_before="$(system_id)"
 [[ "$system_before" =~ ^[0-9]{10,25}$ ]]
 no_other_clients
 frozen_at="$(date -u +%s)"
-transaction_id="$(openssl rand -hex 16)"
 pair_id="$(date -u +%Y%m%dT%H%M%SZ)-$(printf '%s' "$transaction_id" | cut -c1-16)"
 read -r deployment_id manifest_digest < <(python3 - "$root/controller/transaction.json" <<'PY'
 import json,sys
@@ -371,7 +371,7 @@ sudo env PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/upgrade_backup_gate.p
 echo 'compose_m14_source_preserved_after_isolated_restore PASS'
 # Exercise the actual stopped-only application replacement after the isolated
 # backup/restore rehearsal. No production authorization or schema change.
-PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/upgrade_switch_fixture.py "$root"
+PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/upgrade_switch_fixture.py --finish "$root" "$pair_id" "$pair_digest" "$frozen_at"
 # The original fixture is disposable; cleanup only after the switch test.
 "${admin_compose[@]}" stop admin-gateway
 "${admin_compose[@]}" rm -f admin-gateway
