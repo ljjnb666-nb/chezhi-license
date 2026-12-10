@@ -12,6 +12,7 @@ from compose_plan import Hold, require
 from compose_lifecycle_fixture import Fixture, fixture_scope, digest
 from deployment_txn import locked, PLANS
 import fresh_inputs
+from cluster_init_fixture import verify_committed
 
 HERE=Path(__file__).resolve().parent
 OP="initialize_database"
@@ -34,6 +35,7 @@ class Bootstrap(Fixture):
         self.pg_id=self.inventory()
         self.physical=self.command("observe","physical")
         require(re.fullmatch(r"[1-9][0-9]{9,19}:[1-9][0-9]{0,9}",self.physical),"db_init_physical_identity")
+        verify_committed(root,self.project,self.pg_id,self.physical)
         self.manifest=digest([self.project,self.pg_id,self.physical,self.bundle_digest,self.public])
         self.binding=(secrets.token_hex(16),self.deployment_id,self.manifest)
 

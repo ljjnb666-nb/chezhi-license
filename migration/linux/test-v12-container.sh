@@ -79,36 +79,7 @@ pg_gid="$(docker run --rm --network none --entrypoint id "$image" -g postgres)"
 test "$pg_uid" != 0
 sudo chown "$pg_uid:$pg_gid" "$root/cluster-admin-password" "$root/pg-password" "$root/runtime-password"
 sudo chmod 0400 "$root/cluster-admin-password" "$root/pg-password" "$root/runtime-password"
-docker volume create --label "com.chezhi.fixture-project=$prefix" "$prefix-data" >/dev/null
-docker network create --internal "$prefix-net" >/dev/null
-docker run -d --name "$prefix-pg" --network "$prefix-net" --memory 384m --pids-limit 128 \
-    --mount "type=volume,src=$prefix-data,dst=/var/lib/postgresql" \
-    --env POSTGRES_USER=chezhi_cluster_admin --env POSTGRES_DB=chezhi \
-    --env POSTGRES_PASSWORD_FILE=/run/cluster-admin-password --env PGPORT=55439 \
-    --mount "type=bind,src=$root/cluster-admin-password,dst=/run/cluster-admin-password,readonly" \
-    --mount "type=bind,src=$root/pg-password,dst=/run/pg-password,readonly" \
-    --mount "type=bind,src=$root/runtime-password,dst=/run/runtime-password,readonly" \
-    "$image" -c listen_addresses=127.0.0.1 -c port=55439 -c shared_buffers=64MB -c max_connections=20 >/dev/null
-for i in $(seq 1 60); do
-    if docker exec "$prefix-pg" pg_isready -h 127.0.0.1 -p 55439 -U chezhi_cluster_admin -d chezhi >/dev/null; then break; fi
-    sleep 1
-done
-docker exec "$prefix-pg" pg_isready -h 127.0.0.1 -p 55439 -U chezhi_cluster_admin -d chezhi >/dev/null
-# Provision only the database owner; the later journal creates the runtime role.
-# The separate cluster administrator is disabled after the role-creation transaction.
-docker exec -i "$prefix-pg" sh -ec '
-    export PGPASSWORD="$(cat /run/cluster-admin-password)"
-    export MIGRATOR_PASSWORD="$(cat /run/pg-password)"
-    exec psql -X -w -h 127.0.0.1 -p 55439 -U chezhi_cluster_admin -d chezhi -v ON_ERROR_STOP=1
-' <<'SQL'
-\getenv migrator_password MIGRATOR_PASSWORD
-BEGIN;
-SET password_encryption = 'scram-sha-256';
-CREATE ROLE chezhi_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'migrator_password';
-ALTER DATABASE chezhi OWNER TO chezhi_migrator;
-GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO chezhi_migrator;
-COMMIT;
-SQL
+PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/cluster_init_fixture.py "$root"
 common=(--network "container:$prefix-pg" --read-only --cap-drop ALL --security-opt no-new-privileges --memory 192m --pids-limit 64)
 recovery_mode=
 recovery_active=

@@ -24,6 +24,8 @@ STOP = ("verify_identity", "quiesce_ingress", "stop_gateways",
 PLANS = {
     "start": START,
     "stop": STOP,
+    "create_cluster": ("verify_absent", "create_volume", "create_network", "boot_cluster",
+                       "provision_migrator", "verify_cluster"),
     "initialize_database": ("verify_empty_schema", "create_runtime_role", "initialize_schema",
                             "grant_runtime", "configure_mode", "initialize_owner",
                             "register_signer", "migrate_recovery", "verify_database"),
