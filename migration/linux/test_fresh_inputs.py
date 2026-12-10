@@ -158,5 +158,20 @@ class FreshTests(unittest.TestCase):
         self.assertEqual(record.read_text(),raw)
 
 
+    def test_cluster_administrator_credential_distinct_and_private(self):
+        self.prepare(allow_new=True)
+        final=self.path/f.FINAL
+        names=("cluster-admin-password","pg-password","runtime-password")
+        values=[(final/name).read_bytes() for name in names]
+        self.assertEqual(len(set(values)),3)
+        for name in names:
+            self.assertEqual((final/name).stat().st_mode & 0o777,0o600)
+        old=self.path/f.STATE
+        raw=old.read_text().replace(f.SCHEMA,"chezhi.bootstrap.secrets.v3")
+        old.write_text(raw)
+        with self.assertRaises(Hold):
+            self.prepare(allow_new=True)
+
+
 if __name__=="__main__":
     unittest.main()

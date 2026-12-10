@@ -15,8 +15,8 @@ import bootstrap_tls
 STATE="bootstrap.json"
 STAGING=".prepared-secrets"
 FINAL="secrets"
-SCHEMA="chezhi.bootstrap.secrets.v3"
-SIZES={"pg-password":64,"runtime-password":64,"owner-password":48,"csrf-key":65,"active":32,"signing-key":65}
+SCHEMA="chezhi.bootstrap.secrets.v4"
+SIZES={"cluster-admin-password":64,"pg-password":64,"runtime-password":64,"owner-password":48,"csrf-key":65,"active":32,"signing-key":65}
 
 
 def read_state(directory):
@@ -84,7 +84,8 @@ def create_staging(directory):
     os.mkdir(STAGING,0o700,dir_fd=directory)
     fd=os.open(STAGING,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=directory)
     try:
-        values={"pg-password":secrets.token_hex(32).encode(),"runtime-password":secrets.token_hex(32).encode(),
+        values={"cluster-admin-password":secrets.token_hex(32).encode(),
+                "pg-password":secrets.token_hex(32).encode(),"runtime-password":secrets.token_hex(32).encode(),
                 "owner-password":secrets.token_hex(24).encode(),"csrf-key":secrets.token_hex(32).encode()+b"\n",
                 "active":secrets.token_bytes(32), "signing-key":secrets.token_hex(32).encode()+b"\n"}
         values.update(bootstrap_tls.generate())

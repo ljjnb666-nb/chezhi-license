@@ -48,16 +48,29 @@ case "$action:$step" in
         echo verified
         ;;
     apply:create_runtime_role)
-sql <<'SQL'
+        docker exec -i "$prefix-pg" sh -ec '
+          export PGPASSWORD="$(cat /run/cluster-admin-password)"
+          export FIXTURE_RUNTIME="$(cat /run/runtime-password)"
+          exec psql -X -w -h 127.0.0.1 -p 55439 -U chezhi_cluster_admin -d chezhi -v ON_ERROR_STOP=1
+        ' <<'SQL'
 \getenv runtime_password FIXTURE_RUNTIME
+BEGIN;
 SET password_encryption = 'scram-sha-256';
-CREATE ROLE chezhi_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD :'runtime_password';
+CREATE ROLE chezhi_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'runtime_password';
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO chezhi_runtime;
+ALTER ROLE chezhi_cluster_admin NOLOGIN;
+COMMIT;
 SQL
         ;;
     observe:create_runtime_role)
         test "$(sql -Atq -c "SELECT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls FROM pg_roles WHERE rolname='chezhi_runtime'")" = t
+        test "$(sql -Atq -c "SELECT NOT rolcanlogin FROM pg_roles WHERE rolname='chezhi_cluster_admin'")" = t
+        test "$(sql -Atq -c "SELECT rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls) AND NOT EXISTS(SELECT FROM pg_auth_members WHERE member=pg_roles.oid) FROM pg_roles WHERE rolname='chezhi_migrator'")" = t
+        test "$(sql -Atq -c "SELECT pg_get_userbyid(datdba)='chezhi_migrator' FROM pg_database WHERE datname=current_database()")" = t
         # Use the generated runtime credential over TCP, not local trust.
         docker exec "$prefix-pg" sh -ec 'export PGPASSWORD="$(cat /run/runtime-password)"; exec psql -X -w -h 127.0.0.1 -p 55439 -U chezhi_runtime -d chezhi -Atqc "SELECT current_user"' | grep -Fxq chezhi_runtime
+        # Verify administrative login is denied and neither service account has role creation rights.
+        if docker exec "$prefix-pg" sh -ec 'export PGPASSWORD="$(cat /run/cluster-admin-password)"; exec psql -X -w -h 127.0.0.1 -p 55439 -U chezhi_cluster_admin -d chezhi -Atqc "SELECT 1"' >/dev/null 2>&1; then exit 1; fi
         echo verified
         ;;
     apply:initialize_schema)

@@ -53,8 +53,13 @@ class Bootstrap(Fixture):
         require(v["Driver"]=="local" and v["Scope"]=="local" and not v.get("Options")
                 and (v.get("Labels") or {}).get("com.chezhi.fixture-project")==self.project,"db_init_volume")
         require(self.run(["ps","-aq","--no-trunc","--filter","volume="+volume])==cid,"db_init_volume_users")
-        require(any(m["Type"]=="volume" and m["Name"]==volume and m["Destination"]=="/var/lib/postgresql"
-                    and m["RW"] for m in data["Mounts"]),"db_init_volume_mount")
+        mounts=data["Mounts"]
+        require(len(mounts)==4 and any(m["Type"]=="volume" and m["Name"]==volume
+                    and m["Destination"]=="/var/lib/postgresql" and m["RW"] for m in mounts),"db_init_volume_mount")
+        for name in ("cluster-admin-password","pg-password","runtime-password"):
+            require(any(m["Type"]=="bind" and m["Source"]==str(self.root/name)
+                        and m["Destination"]=="/run/"+name and not m["RW"] for m in mounts),
+                    "db_init_credential_mount")
         net=json.loads(self.run(["network","inspect","--format","{{json .}}",self.project+"-net"]))
         require(net["Internal"] is True and net["Driver"]=="bridge"
                 and set((net.get("Containers") or {}).keys())=={cid},"db_init_network")
