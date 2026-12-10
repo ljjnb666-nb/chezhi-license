@@ -1,9 +1,11 @@
 package main
 
 import (
+	databaseassets "chezhi.local/licenseprototype/database"
+	migrationassets "chezhi.local/licenseprototype/migration"
+
 	"context"
 	"database/sql"
-	_ "embed"
 	"errors"
 	"fmt"
 	"strconv"
@@ -13,38 +15,27 @@ import (
 	"github.com/lib/pq"
 )
 
-//go:embed database/postgres_v1.sql
-var postgresV1 string
+var postgresV1 = databaseassets.PostgresV1
 
-//go:embed database/postgres_v2.sql
-var postgresV2 string
+var postgresV2 = databaseassets.PostgresV2
 
-//go:embed database/postgres_v3.sql
-var postgresV3 string
+var postgresV3 = databaseassets.PostgresV3
 
-//go:embed database/postgres_v4.sql
-var postgresV4 string
+var postgresV4 = databaseassets.PostgresV4
 
-//go:embed database/postgres_v5.sql
-var postgresV5 string
+var postgresV5 = databaseassets.PostgresV5
 
-//go:embed database/postgres_v6.sql
-var postgresV6 string
+var postgresV6 = databaseassets.PostgresV6
 
-//go:embed database/postgres_v7.sql
-var postgresV7 string
+var postgresV7 = databaseassets.PostgresV7
 
-//go:embed database/postgres_v8.sql
-var postgresV8 string
+var postgresV8 = databaseassets.PostgresV8
 
-//go:embed database/postgres_v9.sql
-var postgresV9 string
+var postgresV9 = databaseassets.PostgresV9
 
-//go:embed migration/offline-activation/ledger.sql
-var postgresV10 string
+var postgresV10 = migrationassets.PostgresV10
 
-//go:embed migration/offline-activation/automatic-actor-candidate.sql
-var postgresV11 string
+var postgresV11 = migrationassets.PostgresV11
 
 var postgresMigrations = []string{postgresV1, postgresV2, postgresV3, postgresV4, postgresV5, postgresV6, postgresV7, postgresV8, postgresV9, postgresV10, postgresV11}
 
