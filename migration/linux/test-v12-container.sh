@@ -28,17 +28,28 @@ cleanup() {
 trap cleanup EXIT
 umask 077
 mkdir "$root/setup" "$root/runtime" "$root/gateway" "$root/admin"
-migrator="$(openssl rand -hex 32)"
-runtime="$(openssl rand -hex 32)"
-printf '%s' "$migrator" > "$root/pg-password"
-printf '%s' "$runtime" > "$root/runtime-password"
-printf 'postgres://chezhi_migrator:%s@127.0.0.1:55439/chezhi?sslmode=disable\n' "$migrator" > "$root/setup/migration-url"
-printf 'postgres://chezhi_runtime:%s@127.0.0.1:55439/chezhi?sslmode=disable\n' "$runtime" > "$root/runtime/runtime-url"
-unset migrator runtime
-printf '%s' "$(openssl rand -hex 24)" > "$root/setup/owner-password"
-openssl rand -hex 32 > "$root/runtime/csrf-key"
+mkdir "$root/bootstrap"
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=migration/linux python3 - "$root/bootstrap" "$prefix" <<'PY'
+import hashlib,sys
+from fresh_inputs import prepare
+identity=hashlib.sha256(sys.argv[2].encode()).hexdigest()[:32]
+assert prepare(sys.argv[1],identity,allow_new=True)["state"]=="committed"
+PY
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=migration/linux python3 - "$root/bootstrap" "$prefix" <<'PY'
+import hashlib,sys
+from fresh_inputs import prepare
+identity=hashlib.sha256(sys.argv[2].encode()).hexdigest()[:32]
+assert prepare(sys.argv[1],identity)["state"]=="committed"
+PY
+cp "$root/bootstrap/secrets/pg-password" "$root/pg-password"
+cp "$root/bootstrap/secrets/runtime-password" "$root/runtime-password"
+cp "$root/bootstrap/secrets/owner-password" "$root/setup/owner-password"
+cp "$root/bootstrap/secrets/csrf-key" "$root/runtime/csrf-key"
 mkdir "$root/runtime/recovery"
-openssl rand 32 > "$root/runtime/recovery/active"
+cp "$root/bootstrap/secrets/active" "$root/runtime/recovery/active"
+printf 'postgres://chezhi_migrator:%s@127.0.0.1:55439/chezhi?sslmode=disable\n' "$(cat "$root/pg-password")" > "$root/setup/migration-url"
+printf 'postgres://chezhi_runtime:%s@127.0.0.1:55439/chezhi?sslmode=disable\n' "$(cat "$root/runtime-password")" > "$root/runtime/runtime-url"
+echo 'compose_fresh_private_bootstrap_bundle_reopen PASS'
 for scope in runtime gateway; do
     openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 \
       -addext subjectAltName=IP:127.0.0.1 -keyout "$root/$scope/tls-key" \
