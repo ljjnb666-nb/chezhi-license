@@ -18,6 +18,7 @@ from compose_plan import Hold, require
 from deployment_txn import locked, status, PLANS
 import runtime_adoption
 import database_identity as db_identity
+from offline_pg_identity import observe_clean_cluster
 
 SERVICES = ("postgres", "origin", "license-gateway", "admin-gateway")
 GATEWAYS = SERVICES[2:]
@@ -90,10 +91,12 @@ class Fixture:
                           for service, image in self.images.items()}
         require(all(re.fullmatch(r"sha256:[0-9a-f]{64}", value) for value in self.image_ids.values()), "fixture_image_id")
         self.ids = self.discover()
-        self.inventory()
-        require(self.all_running(("postgres",) if recovering else SERVICES), "fixture_initial_stack_not_running")
+        states = self.inventory()
+        require(recovering or all(state=="running" for state in states.values()),
+                "fixture_initial_stack_not_running")
         self.trusted_db_digest = verified_db_baseline(self.root,self.project)
-        self.system_id = self.database_identity()
+        self.system_id = (self.database_identity() if states["postgres"]=="running"
+                          else self.offline_identity())
         require(self.system_id is not None, "fixture_db_identity_unconfirmed")
         # Stable from before installation; exact created IDs live in the
         # committed install receipt, verified again before later operations.
@@ -187,6 +190,13 @@ class Fixture:
             return None
         return db_identity.verify(value,self.trusted_db_digest)["system_identifier"]
 
+    def offline_identity(self):
+        return observe_clean_cluster(self.env["CHEZHI_PG_VOLUME"],self.image_ids["postgres"],
+                                     self.inventory,self.run)
+
+    def stopped_identity(self):
+        return self.all_stopped(SERVICES) and self.offline_identity()==self.system_id
+
     def origin_ready(self):
         return (self.all_running(("postgres", "origin"))
                 and self.run(["exec", self.ids["origin"], "/chezhi-server", "health-probe"], allow_failure=True) is not None)
@@ -226,6 +236,8 @@ class Fixture:
         verb, services = actions[step]
         if step == "stop_database":
             require(self.all_stopped(SERVICES[1:]), "fixture_writers_not_stopped")
+        if step == "start_database":
+            require(self.stopped_identity(),"fixture_offline_identity_changed")
         if step == "start_origin":
             require(self.database_identity() == self.system_id, "fixture_db_identity_changed")
         if step == "start_gateways":
@@ -240,13 +252,13 @@ class Fixture:
     def observe(self, step, binding):
         checks = {
             "verify_identity": lambda: bool(self.inventory()) and
-                (self.all_stopped(SERVICES) or self.database_identity() == self.system_id),
+                (self.stopped_identity() if self.all_stopped(SERVICES) else self.database_identity() == self.system_id),
             # No connector is present in this explicitly private fixture.
             "quiesce_ingress": lambda: bool(self.inventory()),
             "stop_gateways": lambda: self.all_stopped(GATEWAYS),
             "stop_origin": lambda: self.all_stopped(SERVICES[1:]),
-            "stop_database": lambda: self.all_stopped(SERVICES),
-            "verify_stopped": lambda: self.all_stopped(SERVICES),
+            "stop_database": self.stopped_identity,
+            "verify_stopped": self.stopped_identity,
             "start_database": lambda: self.all_running(("postgres",)) and self.database_identity() == self.system_id,
             "verify_database": lambda: self.database_identity() == self.system_id,
             "start_origin": self.origin_ready,
@@ -319,12 +331,11 @@ def expected_recovery_states(record):
 
 
 def resume_lifecycle(root):
-    # This hosted fixture exercises cold recovery with PG still running.
-    # If PG is stopped, an independent offline identity adapter is required.
-    fixture=Fixture(root,recovering=True)
     with locked(str(root/"controller")) as journal:
         record=journal.read()
         require(record is not None and record["phase"]=="pending","fixture_pending_missing")
+        fixture=Fixture(root,recovering=True)
+        offline=fixture.all_stopped(SERVICES)
         verify_install_lineage(fixture,journal,recovering=True)
         binding=(record["transaction_id"],fixture.deployment_id,fixture.manifest)
         journal.bound(*binding)
@@ -341,6 +352,8 @@ def resume_lifecycle(root):
         while journal.read()["phase"]!="committed":
             journal.advance(*binding,fixture.apply,fixture.observe)
         verify_install_lineage(fixture,journal)
+    if offline:
+        print("compose_lifecycle_offline_"+record["operation"]+"_resume PASS",flush=True)
     print("compose_lifecycle_cold_"+record["operation"]+"_resume PASS",flush=True)
 
 
@@ -354,7 +367,8 @@ def execute(fixture, operation, *, interrupt=False, previous_id=None):
         if interrupt:
             def apply(step, context):
                 fixture.apply(step, context)
-                if step == ("stop_origin" if operation=="stop" else "start_origin"):
+                if step == (interrupt if isinstance(interrupt,str) else
+                            ("stop_origin" if operation=="stop" else "start_origin")):
                     raise InterruptedError("fixture lost acknowledgement")
             try:
                 while journal.read()["phase"] != "committed":
@@ -401,6 +415,10 @@ def main():
             require(str(exc) == "journal_history_replay", "fixture_unexpected_history_error")
         else:
             raise Hold("fixture_history_replay_not_blocked")
+    # Repeat on the same deployment, this time losing acknowledgement with PG stopped.
+    offline_stop=execute(fixture,"stop",interrupt="stop_database",previous_id=started)
+    require(fixture.stopped_identity(),"fixture_offline_stop_identity")
+    execute(fixture,"start",interrupt="verify_identity",previous_id=offline_stop)
     print("compose_install_stop_start_single_controller PASS",flush=True)
     print("compose_transaction_single_controller_archive PASS", flush=True)
     require(fixture.all_running(SERVICES) and fixture.database_identity() == fixture.system_id,
