@@ -1,9 +1,10 @@
 package main
 
 import (
+	databaseassets "chezhi.local/licenseprototype/database"
+
 	"context"
 	"database/sql"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,32 +13,23 @@ import (
 	"time"
 )
 
-//go:embed database/postgres_catalog.sql
-var postgresCatalogSQL string
+var postgresCatalogSQL = databaseassets.PostgresCatalogSQL
 
-//go:embed database/postgres_catalog_v4.json
-var postgresCatalogV4 string
+var postgresCatalogV4 = databaseassets.PostgresCatalogV4
 
-//go:embed database/postgres_catalog_v5.json
-var postgresCatalogV5 string
+var postgresCatalogV5 = databaseassets.PostgresCatalogV5
 
-//go:embed database/postgres_catalog_v6.json
-var postgresCatalogV6 string
+var postgresCatalogV6 = databaseassets.PostgresCatalogV6
 
-//go:embed database/postgres_catalog_v7.json
-var postgresCatalogV7 string
+var postgresCatalogV7 = databaseassets.PostgresCatalogV7
 
-//go:embed database/postgres_catalog_v8.json
-var postgresCatalogV8 string
+var postgresCatalogV8 = databaseassets.PostgresCatalogV8
 
-//go:embed database/postgres_catalog_v9.json
-var postgresCatalogV9 string
+var postgresCatalogV9 = databaseassets.PostgresCatalogV9
 
-//go:embed database/postgres_catalog_v10.json
-var postgresCatalogV10 string
+var postgresCatalogV10 = databaseassets.PostgresCatalogV10
 
-//go:embed database/postgres_catalog_v11.json
-var postgresCatalogV11 string
+var postgresCatalogV11 = databaseassets.PostgresCatalogV11
 
 func verifyPostgresCatalog(ctx context.Context, tx *sql.Tx) error {
 	return verifyPostgresCatalogVersion(ctx, tx, len(postgresMigrations), false)

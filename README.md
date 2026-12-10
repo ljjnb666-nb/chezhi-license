@@ -16,7 +16,7 @@
 
 | 目录 | 内容 |
 | --- | --- |
-| [cmd/](cmd/) | 独立工具和网关入口 |
+| [cmd/](cmd/) | 授权服务（chezhi-server）、独立工具和网关入口 |
 | [internal/](internal/) | 授权、设备证明等内部模块 |
 | [web/](web/) | 管理后台及用户页面资源 |
 | [database/](database/) | 嵌入式 SQL 迁移和目录契约 |
@@ -26,7 +26,7 @@
 | [updatefeed/](updatefeed/) | 客户端更新与发布 |
 | [docs/](docs/) | 验收报告与历史版本资料 |
 
-根目录保留同一个 Go 服务包的源码、单元测试、模块与构建入口；不拆分业务包或改变公开接口。部署专项分支同步目录变更时须单独验收。
+授权服务的完整 Go 包及单元测试位于 `cmd/chezhi-server/`；根目录仅保留项目配置及兼容启动脚本。网页和 SQL 由各自目录的嵌入包提供，业务接口不变。部署专项分支同步目录变更时须单独验收。
 
 ## 本地开发（非生产部署）
 
@@ -34,7 +34,7 @@
 
 ```powershell
 New-Item -ItemType Directory -Force bin | Out-Null
-go build -trimpath -o bin/chezhi-license-win-x64.exe .
+go build -trimpath -o bin/chezhi-license-win-x64.exe ./cmd/chezhi-server
 .\start-windows.bat
 ```
 

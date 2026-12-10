@@ -1,7 +1,7 @@
 name: M10-B server catalog checks
 on:
   pull_request:
-    paths: ['updatefeed/**', 'cmd/windows-feed-sign/**', 'cmd/windows-feed-lifecycle/**', 'cmd/windows-feed-publish/**', 'client_release*', 'web/**', 'main.go', 'session.go', 'go.mod', 'go.sum', 'migration/termux/admin-gateway/**', '.github/workflows/m10b-catalog.yml']
+    paths: ['updatefeed/**', 'cmd/windows-feed-sign/**', 'cmd/windows-feed-lifecycle/**', 'cmd/windows-feed-publish/**', 'cmd/chezhi-server/client_release*', 'web/**', 'cmd/chezhi-server/main.go', 'cmd/chezhi-server/session.go', 'go.mod', 'go.sum', 'migration/termux/admin-gateway/**', '.github/workflows/m10b-catalog.yml']
   push:
     branches: [codex/m10b-client-updates]
 permissions:
