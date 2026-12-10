@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import compose_lifecycle_fixture as f
 from compose_plan import Hold
+import deployment_txn as txn
 
 
 class FixtureTests(unittest.TestCase):
@@ -69,6 +70,38 @@ class FixtureTests(unittest.TestCase):
         obj.apply("stop_gateways", ())
         self.assertEqual([call.args[0][-2:] for call in obj.run.call_args_list],
                          [["stop","admin-gateway"],["stop","license-gateway"]])
+
+
+
+    def test_install_lineage_checks_exact_container_ids_and_archive(self):
+        fixture=Mock()
+        fixture.deployment_id="a"*32
+        fixture.manifest="b"*64
+        fixture.trusted_db_digest="c"*64
+        fixture.ids={role:str(n)*64 for n,role in enumerate(f.SERVICES,1)}
+        binding=("d"*32,fixture.deployment_id,fixture.manifest)
+        controller=self.root/"controller"
+        controller.mkdir(mode=0o700)
+        with txn.locked(str(controller)) as journal:
+            journal.begin(*binding,"install_preprovisioned")
+            with self.assertRaises(Hold):
+                f.verify_install_lineage(fixture,journal)
+            while journal.read()["phase"]!="committed":
+                journal.advance(*binding,lambda *_:None,
+                                lambda step,ctx:f.digest([ctx,step,fixture.ids,fixture.trusted_db_digest]))
+            self.assertEqual(f.verify_install_lineage(fixture,journal),binding[0])
+            stopped=("e"*32,*binding[1:])
+            journal.begin_next(binding[0],*stopped,"stop")
+            while journal.read()["phase"]!="committed":
+                journal.advance(*stopped,lambda *_:None,lambda *_:"f"*64)
+            self.assertEqual(f.verify_install_lineage(fixture,journal),binding[0])
+            fixture.ids["origin"]="9"*64
+            with self.assertRaisesRegex(Hold,"fixture_installed_container_identity"):
+                f.verify_install_lineage(fixture,journal)
+        (controller/txn.archive_name(binding[0])).unlink()
+        with txn.locked(str(controller)) as journal:
+            with self.assertRaises(Hold):
+                f.verify_install_lineage(fixture,journal)
 
 
 if __name__ == "__main__":
