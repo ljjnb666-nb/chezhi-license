@@ -127,6 +127,10 @@ def require_backup_clear(directory):
     from daily_backup import read_backup
     backup = read_backup(directory)
     require(backup is None or backup["phase"] == "committed", "daily_backup_requires_reconciliation")
+    if backup is not None:
+        current = read_state(directory)
+        require(current is not None and all(current[k] == backup[k] for k in
+                ("deployment_id","manifest_sha256")), "daily_backup_controller_identity_hold")
 
 
 def archive_name(transaction_id):

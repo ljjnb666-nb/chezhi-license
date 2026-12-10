@@ -11,7 +11,7 @@ import deployment_txn as txn
 
 STATE = "daily-backup.json"
 SCHEMA = "chezhi.compose.daily-backup.v1"
-FIELDS = ("schema","transaction_id","deployment_id","manifest_sha256","day_utc","phase","evidence_sha256")
+FIELDS = ("schema","transaction_id","deployment_id","manifest_sha256","day_utc","phase","evidence_sha256","prior_evidence_sha256")
 
 
 def validate(record):
@@ -27,6 +27,9 @@ def validate(record):
     require(phase in ("pending","committed"), "daily_backup_phase")
     require(record["evidence_sha256"] is None if phase == "pending" else
             txn.match(HEX,record["evidence_sha256"]), "daily_backup_evidence")
+    prior = record["prior_evidence_sha256"]
+    require(prior is None or (txn.match(HEX,prior) and phase == "pending"),
+            "daily_backup_prior_evidence")
     return record
 
 
@@ -61,13 +64,14 @@ def context(journal,binding,day):
     current = journal.bound(*binding)
     require(current["phase"] == "committed" and current["operation"] == "start",
             "daily_backup_requires_committed_start")
-    candidate = validate(dict(zip(FIELDS,(SCHEMA,*binding,day,"pending",None))))
+    candidate = validate(dict(zip(FIELDS,(SCHEMA,*binding,day,"pending",None,None))))
     return candidate,read_backup(journal.directory)
 
 
 def acknowledge(journal,pending,evidence):
     require(txn.match(HEX,evidence),"daily_backup_unconfirmed")
-    result = dict(pending,phase="committed",evidence_sha256=evidence)
+    require(pending["prior_evidence_sha256"] in (None,evidence),"daily_backup_same_day_changed")
+    result = dict(pending,phase="committed",evidence_sha256=evidence,prior_evidence_sha256=None)
     write(journal,result)
     return result
 
@@ -84,10 +88,9 @@ def dispatch(journal,binding,day,apply,observe):
         require(old["day_utc"] <= day,"daily_backup_clock_rollback")
         if old["day_utc"] == day:
             # Same-day repeat is observation only, even after a new start.
+            candidate["prior_evidence_sha256"] = old["evidence_sha256"]
             write(journal,candidate)
-            evidence = observe(day,binding)
-            require(evidence == old["evidence_sha256"],"daily_backup_same_day_changed")
-            return acknowledge(journal,candidate,evidence)
+            return acknowledge(journal,candidate,observe(day,binding))
     write(journal,candidate)
     apply(day,binding)
     return acknowledge(journal,candidate,observe(day,binding))
@@ -95,7 +98,9 @@ def dispatch(journal,binding,day,apply,observe):
 
 def reconcile(journal,binding,day,observe):
     candidate,old = context(journal,binding,day)
-    require(old == candidate,"daily_backup_pending_binding")
+    require(old is not None and old["phase"] == "pending"
+            and all(old[k] == candidate[k] for k in FIELDS if k != "prior_evidence_sha256"),
+            "daily_backup_pending_binding")
     # No action replay; adapter must prove the worker exited and exact pair exists.
     return acknowledge(journal,old,observe(day,binding))
 

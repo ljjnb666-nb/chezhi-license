@@ -71,6 +71,19 @@ class DailyTests(unittest.TestCase):
             with self.assertRaisesRegex(Hold,"daily_backup_same_day_changed"):
                 b.dispatch(j,BIND,DAY,lambda *_:self.fail("repeat"),lambda *_:"f"*64)
             self.assertEqual(b.read_backup(j.directory)["phase"],"pending")
+        with t.locked(self.path) as j:
+            with self.assertRaisesRegex(Hold,"daily_backup_same_day_changed"):
+                b.reconcile(j,BIND,DAY,lambda *_:"f"*64)
+            b.reconcile(j,BIND,DAY,lambda *_:DIGEST)
+
+    def test_missing_controller_with_backup_history_cannot_be_reinitialized(self):
+        with t.locked(self.path) as j:
+            self.start(j)
+            b.dispatch(j,BIND,DAY,lambda *_:None,lambda *_:DIGEST)
+        (Path(self.path)/t.STATE).unlink()
+        with t.locked(self.path) as j:
+            with self.assertRaisesRegex(Hold,"daily_backup_controller_identity_hold"):
+                j.begin(*BIND,"start")
 
     def test_write_failure_before_action(self):
         with t.locked(self.path) as j:
