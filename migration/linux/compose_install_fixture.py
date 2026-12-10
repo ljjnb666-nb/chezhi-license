@@ -19,6 +19,42 @@ from compose_lifecycle_fixture import Fixture, SERVICES, fixture_scope, digest, 
 from deployment_txn import locked, PLANS
 
 
+INSTALL_OP="install_preprovisioned"
+STEP_ROLES={
+    "verify_empty_project":(),
+    "create_database":("postgres",),
+    "verify_database":("postgres",),
+    "create_origin":("postgres","origin"),
+    "verify_origin":("postgres","origin"),
+    "create_gateways":SERVICES,
+    "verify_gateways":SERVICES,
+}
+
+
+def resume_roles(record):
+    """For pending intent, demand the postcondition; never retry creation."""
+    require(record["operation"]==INSTALL_OP,"install_resume_operation")
+    steps=PLANS[INSTALL_OP]
+    count=len(record["receipts"])+(record["phase"]=="pending")
+    return STEP_ROLES[steps[count-1]] if count else ()
+
+
+def verify_receipts(record, observed, trusted_db_digest):
+    """Rebind previously acknowledged IDs to current inventory after process loss."""
+    require(set(observed)==set(resume_roles(record))
+            and all(isinstance(cid,str) and adoption.ID.fullmatch(cid) for cid in observed.values())
+            and len(set(observed.values()))==len(observed),"install_resume_inventory")
+    binding=tuple(record[k] for k in ("transaction_id","deployment_id","manifest_sha256"))
+    pinned={}
+    for receipt in record["receipts"]:
+        step=receipt["step"]
+        prefix={role:observed[role] for role in STEP_ROLES[step]}
+        require(digest([binding,step,prefix,trusted_db_digest])==receipt["evidence_sha256"],
+                "install_resume_receipt_changed")
+        pinned.update(prefix)
+    return pinned
+
+
 class Install(Fixture):
     def __init__(self, root):
         # Reuse the reviewed command runner, scope and fixed compose files,
@@ -121,6 +157,19 @@ class Install(Fixture):
                                          and fixture.gateway_status(True)=="403"),"install_gateway_health")
         return found
 
+    def revalidate(self,record):
+        roles=resume_roles(record)
+        found=self.stage(roles)
+        observed={role:item["Id"] for role,item in found.items()}
+        self.pinned_ids.update(verify_receipts(record,observed,self.trusted_db_digest))
+        if "postgres" in roles:
+            require(self.database(found),"install_resume_database_identity")
+        if "origin" in roles:
+            require(self.origin(found),"install_resume_origin_health")
+        if set(roles)==set(SERVICES):
+            self.full()
+        return observed
+
     def apply(self,step,binding):
         require(binding==self.binding,"install_binding")
         stages={"create_database":((),("postgres",)),
@@ -176,44 +225,59 @@ def main(root):
             raise Hold("install_interrupt_missing")
         original=installer.stage(("postgres",))["postgres"]["Id"]
     # An entirely new process reopens the durable state, not an in-memory retry.
-    subprocess.run([sys.executable,str(Path(__file__).resolve()),"--resume",str(root)],
-                   check=True,timeout=300,stdin=subprocess.DEVNULL)
+    for flag in ("--resume-origin-interrupt","--resume"):
+        subprocess.run([sys.executable,str(Path(__file__).resolve()),flag,str(root)],
+                       check=True,timeout=300,stdin=subprocess.DEVNULL)
     require(installer.full()["postgres"]["Id"]==original,"install_database_recreated")
     print("compose_preprovisioned_install_pending_reconciliation PASS",flush=True)
 
 
-def resume(root):
+def resume(root, interrupt_origin=False):
     installer=Install(root)
     directory=root/"controller"
     with locked(str(directory)) as journal:
         record=journal.read()
-        require(record is not None and record["operation"]=="install_preprovisioned"
-                and record["phase"]=="pending" and len(record["receipts"])==1,
+        require(record is not None and record["operation"]==INSTALL_OP,
                 "install_resume_unexpected_state")
         binding=(record["transaction_id"],*installer.binding[1:])
         installer.binding=binding
         journal.bound(*binding)
-        original=installer.stage(("postgres",))["postgres"]["Id"]
-        def reject(*_):
-            raise AssertionError("uncertain install replayed")
+        original=installer.revalidate(record).get("postgres")
+        if record["phase"]=="pending":
+            def reject(*_):
+                raise AssertionError("uncertain install replayed")
+            try:
+                journal.advance(*binding,reject,reject)
+            except Hold as exc:
+                require(str(exc)=="journal_pending_requires_reconciliation","install_replay_error")
+            else:
+                raise Hold("install_replay_not_blocked")
+            journal.reconcile(*binding,installer.observe)
+        def apply(step, context):
+            installer.apply(step,context)
+            if interrupt_origin and step=="create_origin":
+                raise InterruptedError("fixture lost origin creation acknowledgement")
         try:
-            journal.advance(*binding,reject,reject)
-        except Hold as exc:
-            require(str(exc)=="journal_pending_requires_reconciliation","install_replay_error")
-        else:
-            raise Hold("install_replay_not_blocked")
-        journal.reconcile(*binding,installer.observe)
-        while journal.read()["phase"]!="committed":
-            journal.advance(*binding,installer.apply,installer.observe)
-        require(installer.full()["postgres"]["Id"]==original,"install_database_recreated")
-        require(len(journal.read()["receipts"])==len(PLANS["install_preprovisioned"]),"install_incomplete")
+            while journal.read()["phase"]!="committed":
+                journal.advance(*binding,apply,installer.observe)
+        except InterruptedError:
+            require(interrupt_origin and journal.read()["phase"]=="pending"
+                    and PLANS[INSTALL_OP][len(journal.read()["receipts"])]=="create_origin",
+                    "install_origin_interrupt_unexpected")
+            print("compose_install_origin_interruption PASS",flush=True)
+            return
+        require(not interrupt_origin,"install_origin_interrupt_missing")
+        found=installer.revalidate(journal.read())
+        if original is not None:
+            require(found["postgres"]==original,"install_database_recreated")
+        require(len(journal.read()["receipts"])==len(PLANS[INSTALL_OP]),"install_incomplete")
     print("compose_preprovisioned_install_cold_process_resume PASS",flush=True)
 
 
 if __name__=="__main__":
     try:
-        if len(sys.argv)==3 and sys.argv[1]=="--resume":
-            resume(Path(sys.argv[2]))
+        if len(sys.argv)==3 and sys.argv[1] in ("--resume","--resume-origin-interrupt"):
+            resume(Path(sys.argv[2]),interrupt_origin=sys.argv[1]=="--resume-origin-interrupt")
         else:
             require(len(sys.argv)==2,"install_fixture_root")
             main(Path(sys.argv[1]))
