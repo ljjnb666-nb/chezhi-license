@@ -51,17 +51,17 @@ cp "$root/bootstrap/secrets/active" "$root/runtime/recovery/active"
 printf 'postgres://chezhi_migrator:%s@127.0.0.1:55439/chezhi?sslmode=disable\n' "$(cat "$root/pg-password")" > "$root/setup/migration-url"
 printf 'postgres://chezhi_runtime:%s@127.0.0.1:55439/chezhi?sslmode=disable\n' "$(cat "$root/runtime-password")" > "$root/runtime/runtime-url"
 echo 'compose_fresh_private_bootstrap_bundle_reopen PASS'
-for scope in runtime gateway; do
-    openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 \
-      -addext subjectAltName=IP:127.0.0.1 -keyout "$root/$scope/tls-key" \
-      -out "$root/$scope/tls-cert" >/dev/null 2>&1
+# The committed bootstrap bundle is the sole source of fixture TLS material.
+for entry in origin:runtime license:gateway admin:admin; do
+    scope="${entry%%:*}"
+    dest="${entry#*:}"
+    cp "$root/bootstrap/secrets/$scope-tls-cert" "$root/$dest/tls-cert"
+    cp "$root/bootstrap/secrets/$scope-tls-key" "$root/$dest/tls-key"
 done
 cp "$root/runtime/tls-cert" "$root/gateway/origin-ca"
 cp "$root/runtime/tls-cert" "$root/admin/origin-ca"
 printf '%s\n' fixture-team "$(printf '%064d' 0)" operator@example.invalid > "$root/admin/access.conf"
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=admin.fixture.invalid \
-  -addext subjectAltName=DNS:admin.fixture.invalid -keyout "$root/admin/tls-key" \
-  -out "$root/admin/tls-cert" >/dev/null 2>&1
+echo 'compose_bootstrap_tls_bundle_reopen PASS'
 cp "$root/admin/tls-cert" "$root/probe-admin-ca"
 chmod 0444 "$root/probe-admin-ca"
 sudo chown -R 65534:65534 "$root/admin"

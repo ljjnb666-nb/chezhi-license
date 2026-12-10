@@ -10,11 +10,12 @@ import subprocess
 
 from compose_plan import Hold, require, exact_keys, unique_object, IDENTITY, HEX
 from deployment_txn import locked, private_regular, save_private_json, match
+import bootstrap_tls
 
 STATE="bootstrap.json"
 STAGING=".prepared-secrets"
 FINAL="secrets"
-SCHEMA="chezhi.bootstrap.secrets.v2"
+SCHEMA="chezhi.bootstrap.secrets.v3"
 SIZES={"pg-password":64,"runtime-password":64,"owner-password":48,"csrf-key":65,"active":32,"signing-key":65}
 
 
@@ -44,27 +45,34 @@ def verify_bundle(directory,name):
     try:
         st=os.fstat(fd)
         require(st.st_uid==os.geteuid() and stat.S_IMODE(st.st_mode)==0o700,"bootstrap_bundle_permissions")
-        require(set(os.listdir(fd))==set(SIZES),"bootstrap_bundle_inventory")
+        names=set(SIZES)|set(bootstrap_tls.NAMES)
+        require(set(os.listdir(fd))==names,"bootstrap_bundle_inventory")
         h=hashlib.sha256()
-        for key,size in sorted(SIZES.items()):
+        tls={}
+        for key in sorted(names):
+            size=SIZES.get(key,bootstrap_tls.MAX_BYTES)
             child=os.open(key,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=fd)
             with os.fdopen(child,"rb") as stream:
                 before=os.fstat(stream.fileno())
-                require(private_regular(before) and before.st_size==size,"bootstrap_secret_permissions")
+                require(private_regular(before) and (before.st_size==size if key in SIZES
+                        else 0<before.st_size<=size),"bootstrap_secret_permissions")
                 raw=stream.read(size+1)
                 after=os.fstat(stream.fileno())
-                require(len(raw)==size and before.st_mtime_ns==after.st_mtime_ns
+                require(len(raw)==before.st_size==after.st_size and before.st_mtime_ns==after.st_mtime_ns
                         and before.st_ctime_ns==after.st_ctime_ns
                         and os.path.samestat(after,os.stat(key,dir_fd=fd,follow_symlinks=False)),
                         "bootstrap_secret_changed")
-            if key in ("csrf-key","signing-key"):
+            if key in bootstrap_tls.NAMES:
+                tls[key]=raw
+            elif key in ("csrf-key","signing-key"):
                 require(re.fullmatch(rb"[0-9a-f]{64}\n",raw),"bootstrap_secret_format")
             elif key!="active":
                 require(re.fullmatch(rb"[0-9a-f]+",raw),"bootstrap_secret_format")
             else:
                 require(raw!=bytes(32),"bootstrap_secret_format")
-            h.update(key.encode()+b"\0"+raw)
-        require(set(os.listdir(fd))==set(SIZES)
+            h.update(key.encode()+b"\0"+len(raw).to_bytes(4,"big")+raw)
+        bootstrap_tls.verify(tls)
+        require(set(os.listdir(fd))==names
                 and os.path.samestat(st,os.stat(name,dir_fd=directory,follow_symlinks=False)),
                 "bootstrap_bundle_changed")
         return h.hexdigest()
@@ -79,6 +87,7 @@ def create_staging(directory):
         values={"pg-password":secrets.token_hex(32).encode(),"runtime-password":secrets.token_hex(32).encode(),
                 "owner-password":secrets.token_hex(24).encode(),"csrf-key":secrets.token_hex(32).encode()+b"\n",
                 "active":secrets.token_bytes(32), "signing-key":secrets.token_hex(32).encode()+b"\n"}
+        values.update(bootstrap_tls.generate())
         for name,data in values.items():
             child=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=fd)
             with os.fdopen(child,"wb") as stream:

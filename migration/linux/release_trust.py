@@ -22,7 +22,7 @@ FILES = tuple("migration/linux/"+name for name in (
     "compose_plan.py", "compose_preflight.py", "preflight.py",
     "runtime_adoption.py", "database_identity.py", "deployment_txn.py",
     "daily_backup.py", "backup_schedule.py", "ops_status.py",
-    "upgrade_backup_gate.py", "release_trust.py", "deployment_entry.py", "fresh_inputs.py",
+    "upgrade_backup_gate.py", "release_trust.py", "deployment_entry.py", "fresh_inputs.py", "bootstrap_tls.py",
     "systemd/chezhi-cloud-ops-status.service", "systemd/chezhi-cloud-ops-status.timer",
 )) + ("migration/termux/paired-transfer.py",)
 SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
