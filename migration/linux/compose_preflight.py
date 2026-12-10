@@ -56,7 +56,7 @@ def assess(native, engine, compose, daemon, docker_free):
             "deployment_authorized": False, "production_ready": False}
 
 
-def main():
+def collect(command=command):
     # Native baseline only; do not require host-native PostgreSQL or systemd.
     try:
         memory = preflight.meminfo(Path("/proc/meminfo").read_text())
@@ -83,7 +83,11 @@ def main():
         pass
     if not isinstance(daemon, dict):
         daemon = None
-    report = assess(native, engine, compose, daemon, free)
+    return assess(native, engine, compose, daemon, free)
+
+
+def main():
+    report = collect()
     print(json.dumps(report, separators=(",", ":")))
     return 0 if report["state"] == "preflight_pass" else 1
 

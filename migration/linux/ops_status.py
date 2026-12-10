@@ -19,7 +19,7 @@ def result(state,lifecycle="unknown",daily="unknown"):
             "restore_verified":False,"deployment_authorized":False,"production_ready":False}
 
 
-def report(path,today):
+def report(path,today,*,expected_binding=None):
     try:
         with txn.open_directory(path) as directory:
             try:
@@ -40,6 +40,11 @@ def report(path,today):
                 if current is None:
                     return result("hold" if daily is not None or any(n.startswith(txn.ARCHIVE_PREFIX) for n in os.listdir(directory))
                                   else "uninitialized")
+                if expected_binding is not None:
+                    require((current["deployment_id"],current["manifest_sha256"])==expected_binding,
+                            "ops_expected_binding")
+                    require(current["phase"]=="committed" and current["operation"] in
+                            (*txn.RUNNING_OPERATIONS,"stop"),"ops_expected_lifecycle")
                 lifecycle=("start_recorded" if current["operation"]=="start" else
                            "stop_recorded" if current["operation"]=="stop" else
                            "install_recorded" if current["operation"]=="install_preprovisioned" else "upgrade_recorded") if current["phase"]=="committed" else current["phase"]
