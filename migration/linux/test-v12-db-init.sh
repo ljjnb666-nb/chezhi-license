@@ -58,6 +58,9 @@ BEGIN;
 SET password_encryption = 'scram-sha-256';
 CREATE ROLE chezhi_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'runtime_password';
 GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO chezhi_runtime;
+-- V12 validates actual runtime grants using SET LOCAL ROLE inside its migration.
+-- Grant only that direction, with neither automatic inheritance nor delegation.
+GRANT chezhi_runtime TO chezhi_migrator WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
 ALTER ROLE chezhi_cluster_admin NOLOGIN;
 COMMIT;
 SQL
@@ -65,7 +68,12 @@ SQL
     observe:create_runtime_role)
         test "$(sql -Atq -c "SELECT rolcanlogin AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls FROM pg_roles WHERE rolname='chezhi_runtime'")" = t
         test "$(sql -Atq -c "SELECT NOT rolcanlogin FROM pg_roles WHERE rolname='chezhi_cluster_admin'")" = t
-        test "$(sql -Atq -c "SELECT rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls) AND NOT EXISTS(SELECT FROM pg_auth_members WHERE member=pg_roles.oid) FROM pg_roles WHERE rolname='chezhi_migrator'")" = t
+        test "$(sql -Atq -c "SELECT rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls) FROM pg_roles WHERE rolname='chezhi_migrator'")" = t
+        # Exactly one direct membership is allowed, for explicit SET ROLE only.
+        test "$(sql -Atq -c "SELECT count(*)=1 AND COALESCE(bool_and(r.rolname='chezhi_runtime' AND NOT m.admin_option AND NOT m.inherit_option AND m.set_option),false) FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles u ON u.oid=m.member WHERE u.rolname='chezhi_migrator'")" = t
+        test "$(sql -Atq -c "SELECT NOT EXISTS(SELECT FROM pg_auth_members m JOIN pg_roles u ON u.oid=m.member WHERE u.rolname='chezhi_runtime') AND NOT pg_has_role('chezhi_migrator','chezhi_runtime','USAGE') AND pg_has_role('chezhi_migrator','chezhi_runtime','SET') AND NOT pg_has_role('chezhi_runtime','chezhi_migrator','SET')")" = t
+        test "$(sql -Atq -c 'BEGIN; SET LOCAL ROLE chezhi_runtime; SELECT current_user; ROLLBACK;')" = chezhi_runtime
+        test "$(sql -Atq -c 'SELECT current_user')" = chezhi_migrator
         test "$(sql -Atq -c "SELECT pg_get_userbyid(datdba)='chezhi_migrator' FROM pg_database WHERE datname=current_database()")" = t
         # Use the generated runtime credential over TCP, not local trust.
         docker exec "$prefix-pg" sh -ec 'export PGPASSWORD="$(cat /run/runtime-password)"; exec psql -X -w -h 127.0.0.1 -p 55439 -U chezhi_runtime -d chezhi -Atqc "SELECT current_user"' | grep -Fxq chezhi_runtime
