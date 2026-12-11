@@ -74,3 +74,9 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 
 - `4e4d667e82f5d6ef966e61d32eab279f57363412` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48769174465) 15/15 PASS；[原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48769174465/job/149928571106) L4_PRIVATE_ROTATION_STOP_AND_INVALID_PIN_FAIL_CLOSED、L4_PRIVATE_ROTATION_OLD_CERT_AND_SESSIONS_DENIED_NEW_OWNER、L4_ORIGINAL_ACCESS_GATEWAY_RESTORED 均实际 PASS。仅计划内轮换通过，紧急撤销和独立受审控制器仍 HOLD。
 - 审查前置候选 2f13f2d，补充 SSH 进程一次性回收、上下文取消后关闭本地连接与两条管道、原始 TLS 字节端到端可信/不可信测试，实际 OpenSSH -G 配置解析（无连接）。CI 三个 Go 矩阵显式运行专项，并在 Windows 编译独立候选 EXE，不发布、不安装。真实 Windows Edge、Windows 密钥 ACL、OpenSSH 强制命令服务端及真实跨主机访问未验收，不能当作生产代理。新 CI 待核验。
+
+### L4.2 客户端候选实测与 SSH 服务端低权限方向
+
+- `81532ed871e0dc2eca5d9320d4ce0cdf6ff5af7c` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48773167078) 14/15；Windows x64 编译、实际 Windows/Linux OpenSSH -G 及端到端 TLS 测试均 PASS。唯一失败为固定历史基准 b89a21b 的十万卡混合负载（发卡 40 次 503），当前优化版两轮 PERFORMANCE_500MS_TARGET/CAPACITY_GATE 均 PASS。已请求独立重跑失败 job 149942235706；保留全部既有门禁。未证明实际 Edge/远端 SSH 连通。
+- 后继候选 migration/linux/private-unix-transport 为 Linux 独立二进制，固定 /run/chezhi-private-admin/relay.sock 与 127.0.0.1:18447，无 Docker/sudo/任意命令或 TCP 监听。拟由容器内独立非特权 broker（UID65535、单独 GID）创建 socket，宿主独立 SSH 账号（唯一批准 UID、专属 primary GID）经受控 forced command 调用 connect；双端 SO_PEERCRED、受保护目录0750及 socket0660、拒绝已有节点/符号链接、4 并发、超时和半关闭。宿主目录必须由部署控制器预置、受信任祖先目录、不能由 SSH 用户写入，组和 UID 映射必须实机核对；broker 仅在正确的容器网络命名空间中运行。客户端仅接受确切 SSH_ORIGINAL_COMMAND，单次进程硬超时，仍不终止 TLS。
+- 新增真实 Unix socket 测试及实际 TCP 字节透传、错误 UID 不到达上游、权限/已有节点/链接拒绝。候选暂不安装、不修改 Compose 或签名发布清单；需要独立审核 sshd Match/ForceCommand、禁用转发/PTY/用户环境、独立用户与锁定文件权限、真实宿主/容器 UID 映射与目录挂载、浏览器完整实测。没有授权添加真实 SSH 账号或修改现有 sshd。当前 CI 重跑未完成，后继候选先保留提交对象，不更新开发分支。
