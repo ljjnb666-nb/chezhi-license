@@ -12,6 +12,7 @@ import time
 
 from compose_plan import require
 from host_probe_fixture import relay_exchange
+from private_ssh_fixture import verify_ssh_transport
 
 BROKER_UID = 65535
 PEER_UID = 26090
@@ -132,6 +133,7 @@ def verify_unix_transport(f, ca, host, identity):
         require(request("/readyz")[0] == 404 and request("/api/v2/licenses/challenge")[0] == 404,
                 "private_unix_forbidden_route")
         print("L4_PRIVATE_REAL_HOST_UID_UNIX_TO_MTLS_ORIGIN PASS", flush=True)
+        verify_ssh_transport(f, ca, host, identity, bindir, binary, PEER_UID, PEER_GID)
     finally:
         f.run(["rm", "-f", name], allow_failure=True)
         f.run(["rm", "-f", extraction], allow_failure=True)
