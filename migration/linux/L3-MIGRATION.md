@@ -27,3 +27,12 @@ TestPostgresCloudL3V11RestoreScopeBoundary 复用已审查的真实 PostgreSQL f
 4. L3 真实加密备份演练、正式 Windows 版本验证、L4 实机安装、L5 切换仍 HOLD。只读工程验证不能代替真实备份或实际发布制品验收；PR #36 保持 Draft，手机和 main 分支不修改。
 
 本次仅补记已实际核对的 CI 与设计门禁，没有改变应用、测试、部署命令或生产状态。文档提交后的 HEAD CI 应独立检查，不将上述冻结提交的 CI 自动归属新提交。
+
+## L3.1 追加实证与 L3.2 独立身份交接证据契约
+
+- 精确测试提交 `6d813fb3ae1c17d15b75f3ef23cf38ca70c8b0e3`：[核心 CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48736794068) 15/15；[PG 原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48736794068/job/149819256665) 记录 L3 测试 1.63s PASS、旧 scope 租约拒绝、新 scope 续租、历史签发账本和原数据保持。不是原 scope 保留迁移通过。
+- 客户端源码 `ff7c9e99c7498993a8182a3b335e5e0c1f4a7742`：Build-LicensedCandidate.ps1 固定公钥、scope、origin；LicenseCardStore.cs 和 OfflineLicenseStore.cs 的 DPAPI entropy 含 scope。更换 scope 的签名安装包本身不能承诺自动保留卡密、租约、拒绝下限。实际本机安装包仍待核实。故优先评估保持原签名身份的计划迁移，不放宽灾难恢复。
+- 新增独立实验验证器 migration_handoff_evidence.py：两个不同于授权签名密钥的独立 Ed25519 签名角色；源侧证据回执和目标侧审批共同绑定事务 ID、源/目标主机与数据库身份、最终备份、源侧隔离证据摘要、业务清单、目标发行物、原 scope/公钥、递增 generation，审批还绑定回执原始字节摘要。两者必须位于最多 900 秒的有效窗口，审批不能超出回执有效期；预期上下文和公钥钉扎必须来自独立可信来源。
+- 新增 OpenSSL 真实签名回归、上下文篡改、错误 pin、同签名角色、授权签名密钥复用、回执替换、时间窗、重复 JSON 字段、源目标别名及 generation 回滚拒绝。此提交的 CI 待验证。
+- **HOLD**：此验证器仅校验声明真实性，不证明声明内容或源侧实际持续隔离，不消费一次性审批、不写任何数据库、不授予目标启动许可，故明确返回 false。未加入生产 CLI 或 release_trust.FILES；不可将签名文件当作实时栅栏，不可通过重放相同证据启用任何运行时。
+- 下一阶段必须独立实现与实证：持续源侧写入/签发隔离及重启后的不可自动恢复、最终备份与栅栏的原子关系、可信外部唯一写入者与持久事务消费、目标预启动/提交重试、故障后停机与向前恢复。跨主机隔离不能由数据库本地 advisory lock 或一个签名回执独立证明。真实源端、目标、旧安装包、真实加密备份和正式切换仍 HOLD。
