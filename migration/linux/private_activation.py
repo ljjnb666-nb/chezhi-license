@@ -10,6 +10,7 @@ import deployment_txn as txn
 import private_lifecycle_adapter as lifecycle
 import private_upgrade_driver as driver
 import private_upgrade as upgrade_contract
+import private_install
 import release_trust as trust
 from compose_plan import require, exact_keys, HEX, IDENTITY
 from host_custody import valid_system_id
@@ -100,6 +101,9 @@ def verify_history(journal,record,ids,images,db_digest,host,dep,manifest,release
             record=txn.archive_record(journal.directory,prior)
             require(txn.predecessor_matches(record,old),"private_activation_old_predecessor")
             continue
+        if record["operation"]==private_install.OP:
+            private_install.verify_anchor(record,ids,images,db_digest,release)
+            break
         require(record["operation"] in lifecycle.POST,"private_operation_lineage")
         b=tuple(record[k] for k in ("transaction_id","deployment_id","manifest_sha256"))
         for item in record["receipts"]:

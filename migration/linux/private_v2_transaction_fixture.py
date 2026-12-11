@@ -20,18 +20,21 @@ class Interrupted(Exception):
     pass
 
 
-def verify_transaction(root,manifest,ids,images,run,snapshot,check_inputs,request,helper_gate):
+def verify_transaction(root,manifest,ids,images,run,snapshot,check_inputs,request,helper_gate,*,installation=None):
     base.fixture_scope(root,__import__("os").environ)
     expected_db=base.verified_db_baseline(root,base.fixture_scope(root,__import__("os").environ))
     def sql():
         return run(["exec",ids["postgres"],"psql","-X","-w","-U","chezhi_migrator","-d","chezhi",
                     "-v","ON_ERROR_STOP=1","-Atqc",db.QUERY],timeout=10)
     system_id=db.verify(sql(),expected_db)["system_identifier"]
-    directory=root/"private-v2-controller"
-    directory.mkdir(mode=0o700)
-    # Separate journal scope, bound to the exact synthetic V2 manifest,
-    # runtime IDs, immutable image IDs and independent database baseline.
-    manifest_digest=lifecycle.digest(["private-v2-fixture",manifest,ids,images,expected_db])
+    if installation is None:
+        directory=root/"private-v2-controller"
+        directory.mkdir(mode=0o700)
+        manifest_digest=lifecycle.digest(["private-v2-fixture",manifest,ids,images,expected_db])
+        release_digest=lifecycle.digest(["synthetic-v2-image-baseline",images])
+        previous=None
+    else:
+        directory,manifest_digest,release_digest,previous=installation
     def offline():
         def inventory():
             s=snapshot()["states"]
@@ -68,7 +71,6 @@ def verify_transaction(root,manifest,ids,images,run,snapshot,check_inputs,reques
             except subprocess.SubprocessError:
                 time.sleep(.25)
         return False
-    previous=None
     for operation,interrupt_at in (("stop","stop_gateways"),("start","start_database")):
         binding=(secrets.token_hex(16),manifest["deployment_id"],manifest_digest)
         def adapter(action):
@@ -123,11 +125,11 @@ def verify_transaction(root,manifest,ids,images,run,snapshot,check_inputs,reques
         print("L4_V2_REAL_DURABLE_"+operation.upper()+"_RECONCILE_NO_REPLAY PASS",flush=True)
     require(snapshot()["states"]==lifecycle.states(lifecycle.ROLES),"private_v2_txn_final_running")
     verify_signed_operations(root,directory,manifest,manifest_digest,expected_db,ids,images,
-                             snapshot,run,boundary,previous)
+                             snapshot,run,boundary,previous,release_digest)
 
 
 def verify_signed_operations(root,directory,manifest,manifest_digest,expected_db,ids,images,
-                             snapshot,run,boundary,previous):
+                             snapshot,run,boundary,previous,release_digest):
     import hashlib
     import json
     import operation_authorization as auth
@@ -151,7 +153,7 @@ def verify_signed_operations(root,directory,manifest,manifest_digest,expected_db
         (work/"permit").write_bytes(raw)
         return raw,openssl("pkeyutl","-sign","-inkey",work/"operator.key","-rawin","-in",work/"permit")
     host=host_custody.observe_host(run)
-    release=lifecycle.digest(["synthetic-v2-image-baseline",images])
+    release=release_digest
     for operation in ("stop","start"):
         expected=dict(host_sha256=host["host_sha256"],release_sha256=release,database_sha256=expected_db,
                       manifest_sha256=manifest_digest,deployment_id=manifest["deployment_id"],

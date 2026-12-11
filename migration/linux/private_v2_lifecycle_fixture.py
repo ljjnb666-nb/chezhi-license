@@ -177,7 +177,8 @@ print("private_helper_digest_verified")
         root_command("/usr/bin/chown",f"65535:{PEER_GID}",SOCKET_DIR)
         check_inputs(False)
         compose_started=True
-        run(compose+["up","-d","--pull","never"],timeout=90)
+        from private_v2_install_fixture import verify_install
+        installation=verify_install(root,manifest,image_ids,run,compose,check_inputs,request,source)
         first=snapshot()
         require(first["lifecycle"]=="running","private_v2_first_running")
         ids=first["container_ids"]
@@ -289,7 +290,7 @@ print("private_helper_digest_verified")
         from private_v2_transaction_fixture import verify_transaction
         verify_transaction(root, manifest, ids, image_ids, run,
             lambda: snapshot(allow_partial=True), check_inputs,
-            lambda: request(ids,via_helper=True), lambda: helper_gate(expected))
+            lambda: request(ids,via_helper=True), lambda: helper_gate(expected),installation=installation)
         require(snapshot()==first,"private_v2_journal_final_inventory")
         from private_v2_ssh_fixture import verify_ssh_policy_fixture
         verify_ssh_policy_fixture(root, manifest, expected, env)

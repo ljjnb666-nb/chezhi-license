@@ -172,3 +172,10 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 - `8928cd19adba46c72c4439398a69d3a2ee7b4997` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48812030813) 15/15 PASS；[日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48812030813/job/150077657682) L4_V2_REAL_FRESH_QUIESCED_PAIR_AND_PG18_REHEARSAL、L4_V2_REAL_SIGNED_DURABLE_UPGRADE_NO_SWITCH_REPLAY 实际 PASS。
 - 新增 V2 独立审查签名激活（四类不同公钥 pin、五角色 ID/image、完整升级记录、配对备份及切换 receipt、DB/host/release），复用原 journal.activate_upgrade 和 release_floor；观察式激活不执行容器命令。private_operation 历史核验支持带独立签名 proof 的跨 manifest 连接；无 proof/旧 permit 不允许接续。模块纳入 V2 签名文件清单。
 - hosted-only 真实升级后建立合成独立 review key，验证篡改签名/记录及 live check 拒绝、激活重试、旧历史保留/新 release floor、真实新版本签名 stop/start、缺 proof 和旧版本 permit 无效果拒绝。CI 待验；proof 的独立持久化保管、正式 publisher/custody/live integration、首次安装锚点及生产部署入口仍 HOLD。未开放生产自动回滚。
+
+### L4.3 激活冻结与 V2 预置卷签名安装候选
+
+- `8018d9696d1686b281d37cb56d96e373b5792e2e` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48815117078) 15/15 PASS；[日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48815117078/job/150088623820) L4_V2_REAL_SIGNED_ACTIVATION_HISTORY_AND_RELEASE_FLOOR、L4_V2_REAL_POST_ACTIVATION_SIGNED_STOP_START_AND_OLD_PERMIT_DENIAL 实际 PASS。
+- 新增 private_install V2 预置卷签名安装 adapter：复用 L2 install_preprovisioned plan，empty/PG/origin/full-five inventory、独立授权和健康观察、固定 Compose --no-deps/--no-recreate/--pull never，receipt 绑定全部 image IDs/DB/release 与已创建 IDs。pending 要求 postcondition，不重放创建；private_activation 和 private_operation 支持安装 anchor。纳入 V2 signed file inventory。
+- hosted-only 首次创建真实五角色替代直接 up：合成冷复制、预置卷只读 pg_controldata、独立 DB baseline、真实签名、创建 origin 后丢失 receipt、拒绝无 resume 重放、接续并提交，重复提交无效果；后续事务 fixture 继承安装记录并签名启停。CI 待验。
+- 不是空白主机一键安装：实际 DB 初始化/导入、SSH helper/key custody、正式 publisher/manifest/host integration、外部 fence、正式 CLI 仍 HOLD。测试未开通公网。

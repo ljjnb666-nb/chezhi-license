@@ -52,8 +52,8 @@ def execute(state_dir, raw, signature, operator_key, operator_pin, expected, *,
             adapter.validate_context(record)
         else:
             require(record["phase"]=="committed" and record["transaction_id"]==expected["previous_transaction_id"]
-                    and record["operation"] in (*lifecycle.POST,"activate_upgrade"),"private_operation_predecessor")
-            if record["operation"]=="activate_upgrade":
+                    and record["operation"] in (*lifecycle.POST,"activate_upgrade","install_preprovisioned"),"private_operation_predecessor")
+            if record["operation"] in ("activate_upgrade","install_preprovisioned"):
                 require(adapter.observed_states()==lifecycle.states(lifecycle.ROLES)
                         and observe_boundary("verify_gateways") is True,
                         "private_operation_activation_health")
