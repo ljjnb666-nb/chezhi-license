@@ -69,3 +69,8 @@ Status: approved design only; not installed or tested on the server.
 SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独立 known_hosts 和 SSH identity；禁用用户配置、agent/转发/交互密码/跳板，严格验证 host key，只执行固定命令 chezhi-admin-connect-v1。该远端命令及受限制的 SSH 账号尚未实现或部署，不能直接给普通管理员 Docker 权限或以任意 shell 代替。OpenSSH 实际 Windows 参数、文件 ACL、host key 轮换、真实远端强制命令与浏览器独立配置文件仍需实测；客户端证书仍由浏览器持有。回环本身不是用户隔离：其他本地进程可能连接代理，必须依赖 SSH 与独立 mTLS/业务登录门禁，不能把本代理当身份验证。候选程序不在现有 Campus 客户端中安装或启用。
 
 新增 Go 测试覆盖实际 CONNECT 字节（包含随首部到达的 TLS 字节）透传、目标限制、非回环/伪造请求拒绝、严格 SSH 参数与无效输入拒绝。此处只验证客户端传输组件，未声称真实 Windows 浏览器、SSH server 或正式部署已通过。当前证书轮换 CI 48769174465 正在运行；此后继候选不提前更新分支，不取消轮换验收。
+
+### L4.2 计划内轮换冻结与客户端候选审查
+
+- `4e4d667e82f5d6ef966e61d32eab279f57363412` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48769174465) 15/15 PASS；[原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48769174465/job/149928571106) L4_PRIVATE_ROTATION_STOP_AND_INVALID_PIN_FAIL_CLOSED、L4_PRIVATE_ROTATION_OLD_CERT_AND_SESSIONS_DENIED_NEW_OWNER、L4_ORIGINAL_ACCESS_GATEWAY_RESTORED 均实际 PASS。仅计划内轮换通过，紧急撤销和独立受审控制器仍 HOLD。
+- 审查前置候选 2f13f2d，补充 SSH 进程一次性回收、上下文取消后关闭本地连接与两条管道、原始 TLS 字节端到端可信/不可信测试，实际 OpenSSH -G 配置解析（无连接）。CI 三个 Go 矩阵显式运行专项，并在 Windows 编译独立候选 EXE，不发布、不安装。真实 Windows Edge、Windows 密钥 ACL、OpenSSH 强制命令服务端及真实跨主机访问未验收，不能当作生产代理。新 CI 待核验。

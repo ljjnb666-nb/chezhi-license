@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"strconv"
 	"strings"
 	"time"
@@ -104,11 +105,14 @@ func (c config) connect(ctx context.Context) (stream, error) {
 		output.Close()
 		return stream{}, err
 	}
+	var once sync.Once
 	return stream{input:input, output:output, close:func(){
-		input.Close()
-		output.Close()
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		once.Do(func(){
+			input.Close()
+			output.Close()
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		})
 	}}, nil
 }
 
@@ -157,6 +161,14 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer local.Close()
+	// A canceled request or deadline must unblock both the SSH pipes
+	// and the hijacked TCP socket; HTTP server timeouts no longer apply.
+	stop := context.AfterFunc(ctx, func(){
+		_ = local.Close()
+		_ = remote.input.Close()
+		_ = remote.output.Close()
+	})
+	defer stop()
 	if local.SetDeadline(time.Now().Add(tunnelLimit)) != nil {
 		return
 	}
@@ -166,14 +178,18 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	done := make(chan struct{})
 	go func(){
 		defer close(done)
-		_, _ = io.Copy(remote.input, buffered)
+		_, err := io.Copy(remote.input, buffered)
 		_ = remote.input.Close()
+		if err != nil {
+			cancel()
+		}
 	}()
 	_, _ = io.Copy(local, remote.output)
-	// Stop stdin copy before releasing a connection slot; never leak a
-	// goroutine or an SSH process after the client/remote has closed.
+	// Cancel first so the process and both pipes cannot outlive the tunnel.
+	cancel()
 	_ = local.Close()
 	_ = remote.input.Close()
+	_ = remote.output.Close()
 	<-done
 }
 

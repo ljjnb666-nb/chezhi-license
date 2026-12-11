@@ -3,11 +3,15 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -98,4 +102,83 @@ func TestConfigurationAndSSHBoundary(t *testing.T) {
 		bad:=c;change(&bad)
 		if bad.valid(){t.Fatal("invalid config accepted")}
 	}
+}
+
+func TestTLSIsEndToEndAndNoAlternateTarget(t *testing.T) {
+	// An actual TLS server sees the original HTTPS host. The proxy only
+	// transports bytes; the browser/client independently verifies trust.
+	origin:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		if r.TLS==nil || r.Host!=strings.TrimPrefix(originHostForTest,"https://") {
+			http.Error(w,"wrong origin",400);return
+		}
+		_,_=io.WriteString(w,"private-fixture")
+	}))
+	defer origin.Close()
+	originURL,err:=url.Parse(origin.URL)
+	if err!=nil {t.Fatal(err)}
+	// httptest certificate covers example.com (and 127.0.0.1).
+	p:=&proxy{target:"example.com:443",slots:make(chan struct{},2),
+		connect:func(ctx context.Context)(stream,error){
+			conn,err:=(&net.Dialer{}).DialContext(ctx,"tcp",originURL.Host)
+			if err!=nil{return stream{},err}
+			return stream{input:conn,output:conn,close:func(){conn.Close()}},nil
+		}}
+	edge:=httptest.NewServer(p)
+	defer edge.Close()
+	edgeURL,_:=url.Parse(edge.URL)
+	pool:=x509.NewCertPool()
+	pool.AddCert(origin.Certificate())
+	request:=func(roots *x509.CertPool, target string)(string,error){
+		tr:=&http.Transport{Proxy:http.ProxyURL(edgeURL),TLSClientConfig:&tls.Config{RootCAs:roots,MinVersion:tls.VersionTLS12}}
+		defer tr.CloseIdleConnections()
+		c:=&http.Client{Transport:tr,Timeout:5*time.Second}
+		res,err:=c.Get(target)
+		if err!=nil{return "",err}
+		defer res.Body.Close()
+		body,err:=io.ReadAll(res.Body)
+		if res.StatusCode!=200 {t.Fatalf("unexpected HTTP status %d",res.StatusCode)}
+		return string(body),err
+	}
+	if body,err:=request(pool,"https://example.com/");err!=nil||body!="private-fixture"{t.Fatalf("TLS transit failed: %v",err)}
+	if _,err:=request(x509.NewCertPool(),"https://example.com/");err==nil{t.Fatal("untrusted TLS accepted")}
+	if _,err:=request(pool,"https://foreign.invalid/");err==nil{t.Fatal("alternate destination accepted")}
+	t.Log("L4_BROWSER_CONNECT_END_TO_END_TLS PASS")
+}
+
+const originHostForTest="https://example.com"
+
+func TestActualOpenSSHConfigParsing(t *testing.T) {
+	// Run the actual local client in config-only mode, no SSH connection,
+	// no host discovery and no key creation. The CI explicitly requires it.
+	ssh,err:=exec.LookPath("ssh")
+	if err!=nil {
+		if os.Getenv("CHEZHI_REQUIRE_OPENSSH")=="1"{t.Fatal("OpenSSH unavailable")}
+		t.Skip("OpenSSH not installed")
+	}
+	ssh,err=filepath.Abs(ssh)
+	if err!=nil{t.Fatal(err)}
+	dir:=t.TempDir()
+	known,identity:=filepath.Join(dir,"known hosts"),filepath.Join(dir,"fixture key")
+	for _,path:=range []string{known,identity}{
+		if err:=os.WriteFile(path,[]byte("fixture"),0600);err!=nil{t.Fatal(err)}
+	}
+	c:=config{host:"admin.fixture.invalid",ssh:ssh,address:"192.0.2.10",user:"admin_relay",
+		knownHosts:known,identity:identity,port:22,localPort:18449}
+	args:=append([]string{"-G"},c.args()...)
+	ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second)
+	defer cancel()
+	raw,err:=exec.CommandContext(ctx,ssh,args...).Output()
+	if err!=nil{t.Fatal("OpenSSH rejected fixed arguments",err)}
+	settings:=map[string]string{}
+	for _,line:=range strings.Split(strings.ReplaceAll(string(raw),"\r\n","\n"),"\n"){
+		key,val,ok:=strings.Cut(line," ")
+		if ok{settings[key]=val}
+	}
+	for key,want:=range map[string]string{"hostname":"192.0.2.10","user":"admin_relay",
+		"stricthostkeychecking":"true","batchmode":"yes","identitiesonly":"yes",
+		"forwardagent":"no","passwordauthentication":"no","kbdinteractiveauthentication":"no",
+		"identityagent":"none","clearallforwardings":"yes"}{
+		if got:=settings[key];got!=want && !(want=="true"&&got=="yes"){t.Fatalf("unexpected effective SSH setting %s=%q",key,got)}
+	}
+	t.Log("L4_BROWSER_ACTUAL_OPENSSH_CONFIG PASS")
 }

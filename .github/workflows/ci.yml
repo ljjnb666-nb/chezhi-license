@@ -95,6 +95,10 @@ jobs:
       - run: go version
       - run: go vet ./...
       - run: go test -count=1 -v ./...
+      - name: Private browser transport and actual OpenSSH configuration
+        env:
+          CHEZHI_REQUIRE_OPENSSH: '1'
+        run: go test -count=1 -v ./migration/linux/private-browser-proxy
       - if: runner.os == 'Linux'
         run: go test -race -count=1 ./...
       - if: runner.os == 'Windows'
@@ -105,6 +109,9 @@ jobs:
           go build -trimpath -o bin/chezhi-license-win-x64.exe ./cmd/chezhi-server
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           (Get-FileHash bin/chezhi-license-win-x64.exe -Algorithm SHA256).Hash
+          go build -trimpath -o bin/chezhi-private-browser-proxy-win-x64.exe ./migration/linux/private-browser-proxy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          (Get-FileHash bin/chezhi-private-browser-proxy-win-x64.exe -Algorithm SHA256).Hash
       - if: runner.os == 'Windows'
         name: Build native SDK and exercise .NET Framework ABI
         shell: pwsh
