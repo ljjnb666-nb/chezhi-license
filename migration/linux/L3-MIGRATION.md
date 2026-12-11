@@ -71,3 +71,4 @@ TestPostgresCloudL3V11RestoreScopeBoundary 复用已审查的真实 PostgreSQL f
 - L3.6 复用 encrypted-receive.sh 及既有 PG18 CI 的真实 age 安装、原生 pg_restore 离线适配模式。在已有 V11→V12 reference client 测试内增加受明确 CI 环境变量控制的真实 age 加密传输，独立临时接收者身份、原始密文 SHA256 pin、错误身份/错误 pin/密文篡改/更新 pin 后 AEAD 拒绝、输出覆盖拒绝、失败不发布、恢复字节逐一相等。将接收后的真实 V11 dump 输入原有 native restore 和 V12 兼容性假设，而不是另造玩具表。PG18 任务显式运行，并要求三个实际日志标记；普通 Go 回归不依赖 age。
 - 手机 export 的设备限制不修改；既有 test-encrypted-backup.sh 继续独立验证 export/receive。新增工程测试使用真实 age 接收但未实际运行手机 export；同 runner 不代表异地托管。无真实备份、真实签名私钥、Windows 安装包或服务器接入。生产身份交接及部署 CLI 仍 HOLD，最新 CI 待核验。
 - 后续实际验收以独立授权的只读手机/云端基线、真实加密备份及 Windows 客户端维护窗口为门禁；未获得真实设备证据前不增加更多仅模拟生产授权的实验模块。备案期间可独立准备 L4 私有部署，不开启公网 Web。
+- 首次提交 `17380965ee6416a22af551ce80f9ecfd0c64b3fc` 的 [workflow](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48750321109) 未创建 job（YAML 写入时正则结尾触发字符串替换，造成步骤残缺）。从上轮通过的原始工作流重新插入完整步骤，逐字核对其余内容保持一致。该次失败不是测试执行失败；修复后仍须核验 CI。
