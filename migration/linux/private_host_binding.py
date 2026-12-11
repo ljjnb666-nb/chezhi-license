@@ -13,7 +13,7 @@ import private_deployment_contract as contract
 from compose_plan import require, HEX
 import release_trust as trust
 
-HELPER_PATH = Path("/opt/chezhi-private-admin/chezhi-private-unix")
+HELPER_PATH = Path("/usr/lib/chezhi-private-admin/chezhi-private-unix")
 
 
 def trusted_directory(path):
@@ -25,8 +25,9 @@ def trusted_directory(path):
 def verify_helper_digest(expected):
     require(trust.match(HEX, expected) and expected != "0"*64, "private_helper_digest_required")
     path = HELPER_PATH
-    require(path.resolve() == path and all(trusted_directory(p) for p in path.parents),
-            "private_helper_ancestor_boundary")
+    require(path.resolve() == path, "private_helper_symlink")
+    for level, parent in enumerate(path.parents):
+        require(trusted_directory(parent), "private_helper_ancestor_boundary_"+str(level))
     fd = os.open(path, os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
     with os.fdopen(fd, "rb") as stream:
         before = os.fstat(stream.fileno())

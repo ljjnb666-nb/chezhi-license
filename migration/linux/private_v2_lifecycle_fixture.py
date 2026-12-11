@@ -114,15 +114,35 @@ def main(root):
             except (ValueError,OSError,subprocess.SubprocessError):
                 time.sleep(.25)
         require(False,"private_v2_readiness")
-    def helper_gate(expected, success):
+    def helper_gate(expected, reason=None):
+        # Only a controlled error code from the verifier may enter CI logs.
+        # No arbitrary exception text, stderr, key material or host paths.
+        program = """
+import sys
+from compose_plan import Hold
+import private_host_binding as b
+try:
+    b.verify_helper_digest(sys.argv[1])
+except Hold as exc:
+    code=str(exc)
+    if code.isascii() and code.replace("_","").isalnum() and len(code)<=96:
+        print(code)
+    else:
+        print("private_helper_unspecified_hold")
+    sys.exit(1)
+except (OSError, ValueError, TypeError):
+    print("private_helper_io_or_contract")
+    sys.exit(1)
+print("private_helper_digest_verified")
+"""
         result=subprocess.run(["/usr/bin/sudo","-n","/usr/bin/env","PYTHONDONTWRITEBYTECODE=1",
-            "PYTHONPATH="+str(here),"/usr/bin/python3","-c",
-            "import sys,private_host_binding as b; b.verify_helper_digest(sys.argv[1])",expected],
+            "PYTHONPATH="+str(here),"/usr/bin/python3","-c",program,expected],
             stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
-        require((result.returncode==0)==success,"private_v2_helper_gate_rc_"+str(result.returncode))
-        if not success:
-            require(b"private_helper_digest_mismatch" in result.stderr,
-                    "private_v2_helper_negative_reason")
+        code=result.stdout.decode("ascii",errors="replace").strip()
+        safe=code if re.fullmatch(r"[a-z0-9_]{1,96}",code) else "no_controlled_code"
+        require(result.returncode==(0 if reason is None else 1)
+                and code==(reason or "private_helper_digest_verified"),
+                "private_v2_helper_gate_rc_"+str(result.returncode)+"_"+safe)
     def request(ids, *, via_helper=False):
         # Reuse real mTLS probe with the new exact admin container ID.
         class Probe:
@@ -201,8 +221,21 @@ def main(root):
         root_command("/usr/bin/mkdir","-m","0755",HELPER_PATH.parent)
         made_helper_dir=True
         root_command("/usr/bin/install","-o","0","-g","0","-m","0555",extracted,HELPER_PATH)
-        helper_gate(expected,True)
-        helper_gate("f"*64,False)
+        helper_gate(expected)
+        helper_gate("f"*64,"private_helper_digest_mismatch")
+        # Real permission changes in the isolated test directory must fail
+        # for the expected reason, not merely because execution failed.
+        root_command("/usr/bin/chmod","0775",HELPER_PATH)
+        try:
+            helper_gate(expected,"private_helper_file_boundary")
+        finally:
+            root_command("/usr/bin/chmod","0555",HELPER_PATH)
+        root_command("/usr/bin/chmod","0775",HELPER_PATH.parent)
+        try:
+            helper_gate(expected,"private_helper_ancestor_boundary_0")
+        finally:
+            root_command("/usr/bin/chmod","0755",HELPER_PATH.parent)
+        helper_gate(expected)
         request(ids,via_helper=True)
         print("L4_V2_REAL_HOST_HELPER_DIGEST_AND_MTLS PASS",flush=True)
         # Simulate abnormal broker termination, not a host or PG crash.
@@ -215,8 +248,8 @@ def main(root):
         require(run(["wait",broker])=="137","private_v2_crash_exit")
         try:
             snapshot()
-        except Hold:
-            pass
+        except Hold as exc:
+            require(str(exc)=="private_adoption_lifecycle","private_v2_unexpected_partial_hold")
         else:
             require(False,"private_v2_partial_stack_accepted")
         require(os.path.samestat(old_sock,sock.lstat()),"private_v2_crash_node_changed")

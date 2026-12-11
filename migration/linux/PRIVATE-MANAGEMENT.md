@@ -124,3 +124,8 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 - `dadd532fa630906c165c212cdb4ffd5f1983ab4f` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48797516452) 15/15 PASS；[原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48797516452/job/150026513355) L4_V2_REAL_FIVE_ROLE_COMPOSE_RUNNING、L4_V2_REAL_ORDERED_STOP_SOCKET_CLEANUP、L4_V2_REAL_SAME_ID_RESTART_AND_MTLS 实际 PASS。
 - 新增只读 private_host_binding：固定 root-owned /opt/chezhi-private-admin/chezhi-private-unix，所有祖先目录 root-owned 无组/其他写权限，0555 普通单链接 ELF amd64 文件，稳定读取和签名发行物 helper 摘要比对。模块纳入 V2 签名文件清单。实际 hosted fixture 从准确的只读中继容器提取二进制，临时安装、正确/错误摘要核验、非特权宿主 helper 到真实 mTLS 验证。合成摘要不是正式发行者签名证据，SSH 账号/公钥/host key custody 仍 HOLD。
 - 增加真实 broker SIGKILL，检查退出137、原 Socket inode 保留、部分栈拒绝、同一容器启动因残留节点失败退出1，未自动替换节点。仅 hosted fixture 在核验精确停止容器/镜像/节点权限及 ECONNREFUSED 后执行显式测试修复，再以同一 ID 启动并验证真实宿主 helper/mTLS。没有加入生产残留节点删除命令；不证明主机掉电或 PG 崩溃恢复。新 CI 待核验；生产事务、持久化恢复授权及 SSH custody 尚未实现。
+
+### L4.3 宿主 helper 首轮失败与受保护路径修正
+
+- `9f0b2573b9a561d46b74f448d004516529d16935` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48798903890) 14/15；[失败日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48798903890/job/150031310258) 正常五角色启动、停止及原 ID 重启 mTLS 均 PASS，随后正向 helper_gate 退出1；原日志未输出受控阻断码，无法确认具体根因，SIGKILL 测试未执行到。
+- 宿主候选安装位置改为 /usr/lib/chezhi-private-admin/chezhi-private-unix（专用 root-owned 目录，非 PATH 搜索），避免依赖 hosted runner /opt 的预置软件目录权限；不调整已有祖先目录或放宽校验。明确区分 symlink、具体祖先层级、文件权限/ELF/摘要与 IO 错误；仅输出受控代码，不输出任意 stderr。新增真实 helper/目录组可写负向检查及恢复后正向验证，要求异常部分栈必须因 private_adoption_lifecycle 被拒绝。新 CI 待验，不能将此路径修正视为已证实根因或生产安装授权。
