@@ -175,6 +175,9 @@ func TestPostgresCloudL3SameOriginCompatibilityHypothesis(t *testing.T) {
 		return out
 	}
 	dump := native(nil, "pg_dump", "-U", "postgres", "-d", src, "-Fc", "--no-owner", "--no-acl")
+	if os.Getenv("CHEZHI_TEST_L3_ENCRYPTED_RECEIVE") == "1" {
+		dump = l3EncryptedReceiveFixture(t, ctx, container, dump)
+	}
 	native(dump, "pg_restore", "-U", "postgres", "-d", dst, "--single-transaction", "--exit-on-error", "--no-owner", "--no-acl")
 	if snapshot(target) != frozen {
 		t.Fatal("restored snapshot differs")

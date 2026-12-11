@@ -64,3 +64,10 @@ TestPostgresCloudL3V11RestoreScopeBoundary 复用已审查的真实 PostgreSQL f
 - `854df5b177573e5bce306566c7b13a810e404c2b` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48746384241) 15/15 PASS。[PG 原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48746384241/job/149850937619) 与 [PG18 日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48746384241/job/149850937895) 实际执行角色隔离专项分别 0.91s、0.60s PASS，确认 NOLOGIN、连接终止、回滚、拒绝重连、目标独立写入与旧内存密钥边界。跨主机、实际进程退出、重启和密钥唯一托管仍 HOLD。
 - 新增 TestPostgresCloudL3SameOriginCompatibilityHypothesis：仅在随机命名的隔离测试库构造保留原 scope 的反事实条件；同一 TLS listener、同一 reference client 对象、同一 SDK 信任配置、设备私钥和授权公钥。先签发真实离线租约，模拟入口停机，检查离线租约，原生备份恢复；测试夹具内仅对未绑定 test 目标设置部署身份并清除临时状态，不修改签名策略或历史、不改变现有灾难恢复。执行 V12 注册，切换到目标后核验旧客户端不变的验证与续租、恢复后原 nonce 重放拒绝、过期/吊销/设备不匹配的签名拒绝、历史账本与源业务状态。新 CI 尚待核验。
 - **严格边界**：测试专用的 deployment binding 修改不是生产授权协议，未调用 L3.2/L3.3 作为启动许可，无独立跨主机权威或物理隔离证据，固定 TLS listener 不代表真实域名迁移，也不等同于 Windows 安装包 DPAPI/真实离线状态验证。禁止把测试 fixture 改为生产 SQL/命令或据此放行目标。保留原授权 scope 的生产路径尚未实现；需要实际源端不可重启、唯一签名权、完整备份与受控交接实证，或选择单独批准的重新激活方案。
+
+## L3.5 冻结工程实证及 L3.6 加密接收链路
+
+- `3041f97a4c1023abd3c89cc7c3b8df539d344548` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48748881528) 15/15 PASS。[PG](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48748881528/job/149859347075) 与 [PG18](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48748881528/job/149859347631) 同入口兼容性假设测试实际分别 1.06s、1.21s PASS；保留 scope 与 client/device 的假设、旧 nonce 拒绝、签名负决策、源数据不变通过；仍无生产接管授权。
+- L3.6 复用 encrypted-receive.sh 及既有 PG18 CI 的真实 age 安装、原生 pg_restore 离线适配模式。在已有 V11→V12 reference client 测试内增加受明确 CI 环境变量控制的真实 age 加密传输，独立临时接收者身份、原始密文 SHA256 pin、错误身份/错误 pin/密文篡改/更新 pin 后 AEAD 拒绝、输出覆盖拒绝、失败不发布、恢复字节逐一相等。将接收后的真实 V11 dump 输入原有 native restore 和 V12 兼容性假设，而不是另造玩具表。PG18 任务显式运行，并要求三个实际日志标记；普通 Go 回归不依赖 age。
+- 手机 export 的设备限制不修改；既有 test-encrypted-backup.sh 继续独立验证 export/receive。新增工程测试使用真实 age 接收但未实际运行手机 export；同 runner 不代表异地托管。无真实备份、真实签名私钥、Windows 安装包或服务器接入。生产身份交接及部署 CLI 仍 HOLD，最新 CI 待核验。
+- 后续实际验收以独立授权的只读手机/云端基线、真实加密备份及 Windows 客户端维护窗口为门禁；未获得真实设备证据前不增加更多仅模拟生产授权的实验模块。备案期间可独立准备 L4 私有部署，不开启公网 Web。
