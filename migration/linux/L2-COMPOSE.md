@@ -176,3 +176,7 @@ The existing disposable Docker upgrade rehearsal now invokes `cloud_upgrade_adap
 
 ## Concrete host observations (candidate)
 `host_evidence.py` verifies the six actual evidence files against independently retained pins and parses the database baseline with the existing strict identity contract. The fixed local gateway probe checks real TLS trust, an anonymous management login denial, wrong Host denial and management isolation from readiness/license routes; it uses only a pinned local image and bounded unprivileged disposable curl containers with public certificate mounts, never protected service directories. A production-shaped callback rechecks exact runtime inventory and external fence. The hosted Compose workflow exercises the shared probe against real TLS servers. Local evidence integrity does not establish remote custody, real external writer fencing or authorized private ingress; those are still independently reviewed L3/L4 gates. No mutating CLI unlocked by local probes alone.
+
+
+## 2026-12-11 L2 收官审查
+[冻结证据与剩余门禁](L2-CLOSEOUT.md)：工程候选 CONDITIONAL_PASS，生产 HOLD。真实变更 CLI、实际签名发布、独立保管/隔离、私有正向管理及目标机资源仍需验收。此记录不自动豁免原门禁或授权合并。
