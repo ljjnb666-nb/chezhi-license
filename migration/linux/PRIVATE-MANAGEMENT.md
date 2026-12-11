@@ -61,3 +61,11 @@ Status: approved design only; not installed or tested on the server.
 - `e80ae5b96b02446f73f873b0f99e5700f2a52aaa` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48764106438) 15/15 PASS；[真实 Docker 日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48764106438/job/149911302993) 实际通过 L4_PRIVATE_BROWSER_AND_API_PASSWORD_GATE、L4_REAL_PRIVATE_MTLS_OWNER_SESSION_CSRF_ISSUE_REVOKE_LOGOUT、L4_ORIGINAL_ACCESS_GATEWAY_RESTORED；后续原 M14 恢复和升级测试也通过。
 - 计划轮换采用停旧网关而非热加载。CI 预置独立初始/替代/无效策略目录（同一临时 CA 的不同叶证书、唯一 pin；无效 pin 全零），旧身份先建立两个真实应用会话并执行 logout-all，验证旧 cookie 失效；停并移除准确的旧私有容器，确认原 Access 仍停用；无效 pin 启动必须失败，禁止自动 fallback；替代网关使用新 pin，旧证书即使携带旧 cookie 也必须 TLS 拒绝，新证书配旧 cookie 必须重新登录。新身份通过原账号密码登录、观察原业务卡密状态、退出，再恢复原隔离 CI Access 网关。新增专项待 CI 验证。
 - 边界：仅计划内轮换演练，不是生产密钥管理 CLI，不证明事故发生后所有在途请求已排空、不证明 CA 私钥泄露处置或跨主机防回滚。实际紧急撤销优先关闭私有入口并停止旧网关，独立审批确认会话全部撤销、重新签发证书和可信 pin 后才恢复。若无法使用旧证书完成 logout-all，须另经批准验证管理员会话撤销手段；不得假设仅更换 pin 即销毁 PostgreSQL 会话，禁止回退泄露的旧 pin。实际 SSH/Windows 浏览器接入、签名发布、控制器集成及主机验收仍 HOLD。
+
+## L4.2 Windows 浏览器私有传输候选（待审核）
+
+避免把原后台 HTTPS 域名改成 localhost:非标准端口，从而破坏现有 Host、Origin、证书名称及 cookie 契约。新增独立 Go 管理员侧候选 migration/linux/private-browser-proxy：只监听 127.0.0.1（默认 18449），只允许 CONNECT 独立配置的云端管理域名:443，拒绝手机域名、任意目的地、非 CONNECT、非 loopback 请求及代理身份 header。不终止 TLS，不读取证书或账号密码，不修改 hosts、系统代理、证书信任或浏览器配置。默认 4 个并发传输，每条有明确时限。
+
+SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独立 known_hosts 和 SSH identity；禁用用户配置、agent/转发/交互密码/跳板，严格验证 host key，只执行固定命令 chezhi-admin-connect-v1。该远端命令及受限制的 SSH 账号尚未实现或部署，不能直接给普通管理员 Docker 权限或以任意 shell 代替。OpenSSH 实际 Windows 参数、文件 ACL、host key 轮换、真实远端强制命令与浏览器独立配置文件仍需实测；客户端证书仍由浏览器持有。回环本身不是用户隔离：其他本地进程可能连接代理，必须依赖 SSH 与独立 mTLS/业务登录门禁，不能把本代理当身份验证。候选程序不在现有 Campus 客户端中安装或启用。
+
+新增 Go 测试覆盖实际 CONNECT 字节（包含随首部到达的 TLS 字节）透传、目标限制、非回环/伪造请求拒绝、严格 SSH 参数与无效输入拒绝。此处只验证客户端传输组件，未声称真实 Windows 浏览器、SSH server 或正式部署已通过。当前证书轮换 CI 48769174465 正在运行；此后继候选不提前更新分支，不取消轮换验收。
