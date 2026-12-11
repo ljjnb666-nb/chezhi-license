@@ -135,3 +135,9 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 - `aab71a3b18a1e0cb39d78974b20b72d2e5d42429` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48800095485) 13/15；[Compose 日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48800095485/job/150035500978) 已输出 L4_V2_REAL_HOST_HELPER_DIGEST_AND_MTLS PASS（包含正确摘要、错误摘要、文件及目录组可写拒绝、真实 mTLS）。随后非特权 runner 对 /run 私有 Socket lstat 返回 PermissionError；尚未执行 SIGKILL。
 - 仅 hosted fixture 用原有 root_command 读取固定 Socket 的 stat 设备、inode、UID/GID、完整 mode，精确比较，仍拒绝异常权限和节点替换，不改变目录权限。故障修复前仍要求同一已停止容器、精确镜像及 ECONNREFUSED。
 - [PG18 日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48800095485/job/150035501024) Ubuntu 软件源正常，预装 Microsoft 源 HTTP403 导致 apt update exit100；age 与加密归档测试未执行。两个 CI age 安装入口仅选择 runner Ubuntu 官方 ubuntu.sources，仍正常启用签名校验、失败即阻断；不修改系统源文件，不跳过加密测试，不改变手机部署程序。新 CI 待验。
+
+### L4.3 异常恢复冻结与五角色持久化事务候选
+
+- `3507a788ad082c11ab22a95b82ac6146e61528d2` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48801949867) 15/15 PASS；[Compose 日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48801949867/job/150042041265) L4_V2_REAL_HOST_HELPER_DIGEST_AND_MTLS、L4_V2_REAL_BROKER_CRASH_STALE_DENIAL_EXPLICIT_FIXTURE_REPAIR 实际 PASS；[PG18 日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48801949867/job/150042041340) real age/PG18 restore、paired lifecycle、L3 encrypted migration 均 PASS。
+- 新增 private_lifecycle_adapter，复用 L2 固定 start/stop 计划、独占锁与原子日志；五角色精确 ID、顺序、独立状态/健康观察、绑定 manifest/DB/镜像/事务的 receipt；部分态只对事务核验显式启用，默认 adoption 不变；未知部分结果 HOLD，不自动重放。模块纳入 V2 发行物文件清单。hosted fixture 在已通过的五角色合成栈上，以独立 V2 测试 journal 执行停止与启动，故意在 stop_gateways/start_database 完成后、receipt 前中断并重开锁；验证未批准 resume 拒绝、只读 reconciliation 无效果重放、精确五次动作、原 ID、在线独立 DB baseline/离线 clean PG system ID、helper、socket、mTLS。不是主机断电测试或真实生产 journal 授权。
+- 旧 V1 public entry 和旧部署控制器不变；本次不集成生产操作授权、真实 SSH custody、首次安装、升级和回滚。CI 待验。

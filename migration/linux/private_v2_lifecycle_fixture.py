@@ -82,7 +82,7 @@ def main(root):
              "-f",str(here/"compose.runtime-candidate.yml"),"-f",str(here/"compose.private-admin-candidate.yml"),
              "--profile","runtime","--profile","admin"]
     made_volume=made_socket=compose_started=made_helper_dir=False
-    def snapshot():
+    def snapshot(*, allow_partial=False):
         ids=run(["ps","-aq","--no-trunc","--filter",label]).splitlines()
         containers={}
         for cid in ids:
@@ -91,7 +91,7 @@ def main(root):
             require(role not in containers, "private_v2_duplicate_role")
             containers[role]=item
         network=json.loads(run(["network","inspect","--format","{{json .}}",plan.PROJECT+"_private"]))
-        result=adoption.verify_inventory(manifest,image_ids,containers,network)
+        result=adoption.verify_inventory(manifest,image_ids,containers,network,allow_partial=allow_partial)
         require(plan.volume_users(volume,run)=={result["container_ids"]["postgres"]},
                 "private_v2_foreign_volume_user")
         require(plan.volume_users(source,run)==set(),"private_v2_source_reopened")
@@ -285,6 +285,11 @@ print("private_helper_digest_verified")
         require(snapshot()==first,"private_v2_repair_structure")
         request(ids,via_helper=True)
         print("L4_V2_REAL_BROKER_CRASH_STALE_DENIAL_EXPLICIT_FIXTURE_REPAIR PASS",flush=True)
+        from private_v2_transaction_fixture import verify_transaction
+        verify_transaction(root, manifest, ids, image_ids, run,
+            lambda: snapshot(allow_partial=True), check_inputs,
+            lambda: request(ids,via_helper=True), lambda: helper_gate(expected))
+        require(snapshot()==first,"private_v2_journal_final_inventory")
     finally:
         if made_helper_dir:
             root_command("/usr/bin/rm","-f","--",HELPER_PATH)

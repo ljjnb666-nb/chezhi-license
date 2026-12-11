@@ -9,7 +9,8 @@ from compose_plan import require
 ROLES = a.ROLES + ("private-unix",)
 
 
-def verify_inventory(manifest, image_ids, containers, network):
+def verify_inventory(manifest, image_ids, containers, network, *, allow_partial=False):
+    require(type(allow_partial) is bool, "private_adoption_partial_flag")
     m = v.validate_manifest(json.dumps(manifest))
     require(set(containers) == set(ROLES) and set(image_ids) == set(ROLES),
             "private_adoption_role_set")
@@ -22,7 +23,7 @@ def verify_inventory(manifest, image_ids, containers, network):
     base = a._verify_inventory(m["project"], m["pg_volume"], paths, m["hosts"],
                                {role: image_ids[role] for role in a.ROLES},
                                {role: containers[role] for role in a.ROLES}, network,
-                               private_admin=True)
+                               private_admin=True, allow_partial=allow_partial)
     data = containers["private-unix"]
     cfg, host, state = data["Config"], data["HostConfig"], data["State"]
     labels = cfg["Labels"]
@@ -55,14 +56,20 @@ def verify_inventory(manifest, image_ids, containers, network):
     require(mount["Type"] == "bind" and mount["Source"] == v.SOCKET_DIR
             and mount["Destination"] == v.SOCKET_DIR and mount["RW"] is True
             and mount.get("Propagation") == "rprivate", "private_adoption_socket_mount")
-    require(state["Status"] == base["lifecycle"] and state.get("Running") is (base["lifecycle"]=="running")
+    require(state["Status"] in ("running", "exited")
+            and (allow_partial or state["Status"] == base["lifecycle"])
+            and state.get("Running") is (state["Status"]=="running")
             and not any(state.get(k) for k in ("OOMKilled", "Restarting", "Dead", "Paused")),
             "private_adoption_lifecycle")
     if base["lifecycle"] == "running":
         require(set((network.get("Containers") or {}).keys()) == {ids["postgres"]},
                 "private_adoption_running_network")
-    return {"state":"structure_verified", "lifecycle":base["lifecycle"],
-            "container_ids":ids, "image_ids":dict(image_ids)}
+    result = {"state":"structure_verified", "lifecycle":base["lifecycle"],
+              "container_ids":ids, "image_ids":dict(image_ids)}
+    if allow_partial:
+        states = dict(base["states"], **{"private-unix":state["Status"]})
+        result.update(states=states, lifecycle=states["postgres"] if len(set(states.values()))==1 else "partial")
+    return result
 
 
 def collect(manifest, release, command, *, input_check=v.verify_private_inputs):
