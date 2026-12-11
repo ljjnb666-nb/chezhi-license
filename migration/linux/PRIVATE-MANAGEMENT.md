@@ -107,3 +107,8 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 - `625ea69155ec28d37a8c4aa6ad1f23861f22d5dc` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48786223424) 15/15 PASS；[原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48786223424/job/149987181619) 实际 L4_REAL_CONNECT_SSH_UNIX_MTLS_HTTPS_CHAIN、L4_PRIVATE_SSH_EXACT_RESOURCE_CLEANUP、L4_ORIGINAL_ACCESS_GATEWAY_RESTORED PASS。L4.2 工程链路 CONDITIONAL_PASS，真实 Edge、紧急撤销和实际主机验收保留 HOLD。
 - 独立 V2 compose.private-admin-candidate.yml 替代（不是叠加）原 Access overlay；五容器，独立 private-unix 镜像、固定 Socket、非特权专用 UID/GID、无公网端口、资源32MiB/32pids；admin 仅 mTLS 参数，不允许 Access fallback。V2 manifest 独立严格 schema、不可变镜像、独立证书 CA/pin 文件哈希、专用身份与目录不重叠；V2 release 独立签名验证、七镜像（含备份和演练）、新配置/验证模块及宿主 helper 二进制摘要；本地镜像必须与签名匹配。V1 解析器与旧控制器保持原样并拒绝 V2，不能用投影后的 V1 数据运行控制器。
 - 新增实际 docker compose config 解析检查和真实 Ed25519 验签、缺角色/别名/篡改/错误路径及 phone host 拒绝。仅只读契约候选；尚未绑定实际安装 helper 与镜像同源、SSH 公钥/主机身份保管、五角色 adoption、事务及冷恢复。未执行安装、迁移、修改 sshd 或签发真实发布物。新 CI 待验。
+
+### L4.3 V2 Compose 首轮修复与五角色只读核验
+
+- `01cc5832e9047bcaa560ade0458391ddc4e537b8` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48791587235) 14/15；[失败日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48791587235/job/150005782234) 唯一错误为真实 Compose JSON 渲染省略 bind.create_host_path=false，测试直接索引触发 KeyError。保留源码明确 false，并追加实际 Compose true 正对照确认字段存在；不修改挂载配置。
+- 新增 private_runtime_adoption 独立 V2 五角色只读结构核验，复用四角色固定结构检查内核但明确选择 mTLS 命令，原 V1 公开入口仍只接受 Access；核验所有镜像/容器 ID 唯一、固定网络、broker UID/GID/命令/挂载/权限/资源/状态、原 PG 卷无外部引用、真实 CA/pin 与运行态 socket 权限。collect 两次读取并复核本地签名绑定镜像；调用方必须先验证发行物签名，不授予执行权限。新增负向单测及只读收集回归；尚无真实五角色 Compose 启停及 adoption 集成证据，事务、宿主 helper 安装/身份 custody 仍 HOLD。新增模块纳入 V2 签名文件清单。新 CI 待核验。

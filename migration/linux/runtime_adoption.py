@@ -49,7 +49,15 @@ APP_ENTRYPOINT={"origin":["/chezhi-server"],"license-gateway":["/chezhi-license-
 
 
 def verify_inventory(project,volume,paths,hosts,image_ids,containers,network,*,allow_partial=False,install_prefix=None,allow_upgrade_created=False):
-    """Structural evidence only; caller obtains independently reviewed manifest and image IDs."""
+    """Legacy Access-only structural evidence; V2 has a separate entrypoint."""
+    return _verify_inventory(project,volume,paths,hosts,image_ids,containers,network,
+                             allow_partial=allow_partial,install_prefix=install_prefix,
+                             allow_upgrade_created=allow_upgrade_created,private_admin=False)
+
+
+def _verify_inventory(project,volume,paths,hosts,image_ids,containers,network,*,
+                      allow_partial=False,install_prefix=None,allow_upgrade_created=False,private_admin=False):
+    require(type(private_admin) is bool, "adoption_admin_mode")
     require(type(allow_upgrade_created) is bool and
             (not allow_upgrade_created or allow_partial and install_prefix is None),
             "adoption_upgrade_observation_scope")
@@ -102,6 +110,10 @@ def verify_inventory(project,volume,paths,hosts,image_ids,containers,network,*,a
             require(cfg["Entrypoint"]==APP_ENTRYPOINT[role],"adoption_entrypoint")
             cmd=["-edge-host",hosts["admin"],"-access-config","/admin/access.conf","-origin-ca","/admin/origin-ca",
                  "-cert","/admin/tls-cert","-key","/admin/tls-key"] if role=="admin-gateway" else []
+            if role=="admin-gateway" and private_admin:
+                cmd=["-edge-host",hosts["admin"],"-private-client-ca","/admin/client-ca",
+                     "-private-client-pin","/admin/client-pin","-origin-ca","/admin/origin-ca",
+                     "-cert","/admin/tls-cert","-key","/admin/tls-key"]
             require((cfg.get("Cmd") or [])==cmd,"adoption_service_command")
         created=(allow_upgrade_created and role!="postgres" and state["Status"]=="created"
                  and state.get("StartedAt")=="0001-01-01T00:00:00Z"

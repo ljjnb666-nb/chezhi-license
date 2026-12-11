@@ -86,7 +86,20 @@ class PrivateContractTests(unittest.TestCase):
         self.assertEqual(len(broker["volumes"]), 1)
         self.assertEqual(broker["volumes"][0]["source"], v.SOCKET_DIR)
         self.assertEqual(broker["volumes"][0]["target"], v.SOCKET_DIR)
-        self.assertFalse(broker["volumes"][0]["bind"]["create_host_path"])
+        # Compose omits the false scalar in its normalized JSON output.
+        # Require the explicit source setting AND verify a positive control
+        # so missing output is not interpreted as proof by itself.
+        self.assertIs(broker["volumes"][0]["bind"].get("create_host_path", False), False)
+        source = (here/"compose.private-admin-candidate.yml").read_text()
+        self.assertEqual(source.count("create_host_path: false"), 2)
+        with tempfile.TemporaryDirectory() as directory:
+            changed = Path(directory)/"private.yml"
+            changed.write_text(source.replace("create_host_path: false", "create_host_path: true"))
+            alternate = [str(changed) if arg == str(here/"compose.private-admin-candidate.yml") else arg
+                         for arg in cmd]
+            control = subprocess.run(alternate, env={"PATH":"/usr/local/bin:/usr/bin:/bin", **v.compose_environment(m)},
+                                     check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+            self.assertIs(json.loads(control.stdout)["services"]["private-unix"]["volumes"][0]["bind"]["create_host_path"], True)
         print("L4_PRIVATE_V2_REAL_COMPOSE_CONFIG PASS")
 
 

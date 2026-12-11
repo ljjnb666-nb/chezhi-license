@@ -23,7 +23,8 @@ SOCKET_DIR = "/run/chezhi-private-admin"
 HELPER = "bin/chezhi-private-unix-linux-amd64"
 ADMIN_FILES = {"origin-ca", "tls-cert", "tls-key", "client-ca", "client-pin"}
 EXTRA_FILES = ("migration/linux/compose.private-admin-candidate.yml",
-               "migration/linux/private_deployment_contract.py", HELPER)
+               "migration/linux/private_deployment_contract.py",
+               "migration/linux/private_runtime_adoption.py", HELPER)
 FILES = r.FILES + EXTRA_FILES
 PHONE_HOST = "admin.082515.online"
 SAFE_PATH = re.compile(r"/[A-Za-z0-9._/-]+")
@@ -90,7 +91,8 @@ def compose_environment(manifest):
     return env
 
 
-def verify_private_inputs(manifest):
+def verify_private_inputs(manifest, *, running=False):
+    require(type(running) is bool, "private_input_lifecycle")
     m = validate_manifest(json.dumps(manifest))
     for role in ("origin", "license_gateway"):
         require(p.protected_inputs(role, m["inputs"][role]), "private_input_"+role)
@@ -124,8 +126,18 @@ def verify_private_inputs(manifest):
     node = Path(SOCKET_DIR)
     info = node.lstat()
     require(node.resolve() == node and stat.S_ISDIR(info.st_mode) and info.st_uid == 65535
-            and info.st_gid == m["private_admin"]["peer_gid"] and stat.S_IMODE(info.st_mode) == 0o750
-            and not list(node.iterdir()), "private_socket_preprovisioned_empty")
+            and info.st_gid == m["private_admin"]["peer_gid"] and stat.S_IMODE(info.st_mode) == 0o750,
+            "private_socket_directory")
+    names = {item.name for item in node.iterdir()}
+    if running:
+        require(names == {"relay.sock"}, "private_socket_running_inventory")
+        sock = (node/"relay.sock").lstat()
+        require(stat.S_ISSOCK(sock.st_mode) and sock.st_uid == 65535
+                and sock.st_gid == m["private_admin"]["peer_gid"]
+                and stat.S_IMODE(sock.st_mode) == 0o660 and sock.st_nlink == 1,
+                "private_socket_running_permissions")
+    else:
+        require(not names, "private_socket_preprovisioned_empty")
     return True
 
 
