@@ -51,3 +51,10 @@ TestPostgresCloudL3V11RestoreScopeBoundary 复用已审查的真实 PostgreSQL f
 - 源码复核：deployment.go 的共享 advisory lock 与 postgres.go 的写事务检查仅约束参与该协议的应用实例；本地审批账本不能阻止持有有效数据库凭据的独立写入进程。计划迁移必须额外隔离所有源写入者及签名密钥。
 - 新增 TestPostgresCloudL3RuntimeRoleFence：两个随机命名的真实测试库、两个非特权独立 runtime LOGIN 角色，使用真实 grants；先证明源角色可写，再创建未提交的写事务。对未提交 NOLOGIN 回滚后验证仍可登录；提交 NOLOGIN 后确认原会话仍存在，逐个终止，核对事务不能提交、旧连接池和新登录均拒绝、源数据不变。最后在隔离期间 pg_dump/pg_restore，拒绝未恢复数据库的应用 attach，沿既有灾难恢复路径恢复目标，独立目标角色写入后复查源仍冻结。新增测试的 CI 待核验。
 - **HOLD 边界**：同一 CI PostgreSQL cluster 中的隔离角色/数据库，不是两台独立机器；仅测试指定源 runtime 角色，不能证明其他角色、超级用户、连接器、runit 自动启动、物理主机重启、备份回滚或旧签名私钥隔离。没有生产角色停用命令、没有 scope 保留路径、没有目标启动放行。实际源角色清单与权限、持久主机隔离、唯一密钥托管、最终加密备份及跨主机实证仍是门禁。真实手机和云端保持不变。
+
+### L3.4 CI 缺陷修复及密钥托管边界
+
+- `76f5929e21bedff967fdd2c34960a4d2daf79256` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48742435113) 13/15 成功；[PostgreSQL job](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48742435113/job/149837700348) 与 [PG18 job](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48742435113/job/149837700532) 均在新测试第 94 行失败：允许 NULL 的未配置套餐价格直接 Scan 到 int。未到达角色隔离验证，不能记为通过。只修复隔离夹具：为真实存在的 30 天套餐写入合成初始值并检查恰好一行更新；保留原隔离断言与所有生产 schema/逻辑。
+- 签名源码 configureSigner/loadSigningKey 将私钥读入 serverSigner.private；文件移除不是活进程密钥撤销。增加同一隔离测试中的真实签名加载、临时合成 seed 移动、源端重新加载拒绝、旧内存对象仍可对无业务含义的测试消息签名、目标恢复后加载同一公钥但新 scope 的验证。此证据仅针对测试对象与路径，不是安全擦除、进程终止或真实密钥迁移证明。
+- 只读检查手机维护分支 supervisor.sh、m122-boot/tunnelctl.patch、m87-r2/tunnel-watch.py、M13-V11-DEPLOYMENT.md 与 DEPLOYMENT-TRACK.md：存在 start 清除 stop-requested、Termux:Boot、runit 自动恢复及 connector watchdog 重启路径。仅 stop 或删除一个 boot 文件不够；必须在已获批准的现场窗口独立核验安装版本与全部启动入口，禁止重启链、停止并验证实际签发进程退出、隔离数据库角色和密钥、最终备份后才讨论目标接管。手机已安装制品未现场核验，分支源码不是设备证据。未修改手机分支。
+- 最新提交重新进入 CI；L3.4 仍 HOLD。保持既有灾难恢复 scope 轮换，不启用计划迁移或实际生产操作。

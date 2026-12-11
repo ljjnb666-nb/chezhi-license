@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,7 @@ func TestPostgresCloudL3RuntimeRoleFence(t *testing.T) {
 	if err := source.pg.offlineSecurity(ctx, src, "test"); err != nil {
 		t.Fatal("source mode", err)
 	}
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	pub, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,6 +57,18 @@ func TestPostgresCloudL3RuntimeRoleFence(t *testing.T) {
 	original, err := readSigningPolicy(ctx, source.pg.db)
 	if err != nil || original == nil {
 		t.Fatal("original policy", err)
+	}
+	// Actual signer loader, synthetic temporary seed only. The source
+	// and destination paths are distinct; no actual production key is used.
+	sourceKey := filepath.Join(t.TempDir(), "signing-seed")
+	targetKey := filepath.Join(t.TempDir(), "signing-seed")
+	if err := os.WriteFile(sourceKey, []byte(hex.EncodeToString(private.Seed())+"\n"), 0600); err != nil {
+		t.Fatal("fixture key file", err)
+	}
+	t.Setenv("CHEZHI_SIGNING_KEY_FILE", sourceKey)
+	cachedSigner, err := source.pg.configureSigner(ctx)
+	if err != nil || cachedSigner == nil || cachedSigner.policy.scope != original.scope {
+		t.Fatal("source signer startup", err)
 	}
 	grants, err := os.ReadFile("migration/postgres_runtime_grants.sql")
 	if err != nil {
@@ -89,9 +102,16 @@ func TestPostgresCloudL3RuntimeRoleFence(t *testing.T) {
 		t.Fatal("runtime identity mismatch", err)
 	}
 	// Confirm that this is a real writer, not a read-only test credential.
-	var days, cents int
-	if err := source.pg.db.QueryRowContext(ctx, "SELECT days,cents FROM chezhi_plans ORDER BY days LIMIT 1").Scan(&days, &cents); err != nil {
+	// Unconfigured plans legitimately have NULL prices. Seed exactly one
+	// existing plan in the isolated DB; do not change production defaults.
+	const days = 30
+	cents := 100
+	result, err := source.pg.db.ExecContext(ctx, "UPDATE chezhi_plans SET cents=$1 WHERE days=$2", cents, days)
+	if err != nil {
 		t.Fatal("plan seed", err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		t.Fatal("expected exactly one seeded plan", n, err)
 	}
 	if _, err := runtime.db.ExecContext(ctx, "UPDATE chezhi_plans SET cents=cents+1 WHERE days=$1", days); err != nil {
 		t.Fatal("runtime pre-fence write", err)
@@ -196,6 +216,21 @@ func TestPostgresCloudL3RuntimeRoleFence(t *testing.T) {
 		t.Fatal("old pool regained writes")
 	}
 
+	// Moving the fixture key disables a fresh source signer, but an already
+	// loaded key remains in memory. Never mistake filesystem absence for
+	// proof that a running process is unable to sign.
+	if err := os.Rename(sourceKey, targetKey); err != nil {
+		t.Fatal("fixture key custody move", err)
+	}
+	if signer, err := source.pg.configureSigner(ctx); err == nil || signer != nil {
+		t.Fatal("fresh source signer accepted missing key", err)
+	}
+	message := []byte("L3 fixture only: cached signer custody boundary")
+	if !ed25519.Verify(pub, message, ed25519.Sign(cachedSigner.private, message)) {
+		t.Fatal("fixture failed to expose retained in-memory signing capability")
+	}
+	t.Log("L3_MISSING_SOURCE_KEY_REFUSES_RESTART_CACHED_KEY_STILL_CAPABLE PASS")
+
 	native := func(input []byte, args ...string) []byte {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, "docker", append([]string{"exec", "-i", "-u", "postgres", container}, args...)...)
@@ -217,6 +252,12 @@ func TestPostgresCloudL3RuntimeRoleFence(t *testing.T) {
 	// Existing disaster recovery, not experimental scope-preserving rebind.
 	if err := target.pg.offlineSecurity(ctx, dst, ""); err != nil {
 		t.Fatal("target security recovery", err)
+	}
+	t.Setenv("CHEZHI_SIGNING_KEY_FILE", targetKey)
+	targetSigner, err := target.pg.configureSigner(ctx)
+	if err != nil || targetSigner == nil || targetSigner.policy.scope == original.scope ||
+		!bytes.Equal(targetSigner.policy.public, pub) {
+		t.Fatal("target signer custody and disaster recovery scope", err)
 	}
 	_, targetRuntimeDSN := createRuntime(target, dstDSN)
 	writer, err := openPostgres(ctx, targetRuntimeDSN)
