@@ -89,9 +89,9 @@ def main(root):
         require(f.run(["inspect", "--format", "{{len .HostConfig.PortBindings}}", cid]) == "0",
                 "private_admin_published_port")
 
-        def request(route, *, fields=None, cookie=None, origin=None, identity=valid, assertion=None):
+        def request(route, *, fields=None, cookie=None, origin=None, identity=valid, assertion=None, accept="text/html"):
             return relay_exchange(f, ca, host, route, container=cid, identity=identity,
-                                  fields=fields, cookie=cookie, origin=origin, assertion=assertion)
+                                  fields=fields, cookie=cookie, origin=origin, assertion=assertion, accept=accept)
 
         # Wait only for startup readiness; do not retry authenticated mutations.
         deadline = time.monotonic()+15
@@ -104,14 +104,28 @@ def main(root):
                 time.sleep(.25)
         require(status == 200, "private_admin_login_page")
         login_csrf = token(page, "login_csrf")
-        require(request("/")[0] == 303, "private_admin_password_gate")
+        # A browser's Accept header selects the redirect; non-browser
+        # requests must remain 401. Neither receives an authenticated session.
+        status, headers, _ = request("/")
+        require(status == 303 and headers.get("Location") == "/login"
+                and not headers.get_all("Set-Cookie"), "private_admin_browser_password_gate_status_"+str(status))
+        status, headers, _ = request("/", accept="application/json")
+        require(status == 401 and not headers.get_all("Set-Cookie"), "private_admin_api_password_gate_status_"+str(status))
         for identity in (None, other):
             try:
                 request("/login", identity=identity)
-            except (ssl.SSLError, ValueError, OSError):
-                pass
+            except ssl.SSLError as exc:
+                # A transport timeout, broken fixture or certificate trust
+                # failure on the client is not evidence of identity rejection.
+                require(exc.reason in ("TLSV13_ALERT_CERTIFICATE_REQUIRED",
+                                       "SSLV3_ALERT_BAD_CERTIFICATE",
+                                       "TLSV1_ALERT_UNKNOWN_CA",
+                                       "SSLV3_ALERT_HANDSHAKE_FAILURE"),
+                        "private_admin_unexpected_tls_rejection")
             else:
                 require(False, "private_admin_unapproved_identity")
+        require(request("/login")[0] == 200, "private_admin_service_after_identity_denial")
+        print("L4_PRIVATE_BROWSER_AND_API_PASSWORD_GATE PASS", flush=True)
         require(request("/login", assertion="fixture-forged")[0] == 403, "private_admin_jwt")
         require(request("/readyz")[0] == 404 and request("/api/v2/licenses/challenge")[0] == 404,
                 "private_admin_forbidden_route")

@@ -14,7 +14,7 @@ import host_evidence as h
 from compose_plan import require
 
 def relay_exchange(f, ca, host, route, *, header_host=None, assertion=None, server_name=None,
-                   container=None, identity=None, fields=None, origin=None, cookie=None):
+                   container=None, identity=None, fields=None, origin=None, cookie=None, accept="text/html"):
     """Actual TLS over a fixed docker exec stdio stream. No listener on host."""
     args = base.DOCKER + ["exec", "-i", "--user", "65535:65535",
                           container or f.ids["admin-gateway"], "/app/chezhi-admin-relay"]
@@ -57,7 +57,9 @@ def relay_exchange(f, ca, host, route, *, header_host=None, assertion=None, serv
         try:
             advance(tls.do_handshake)
             method = "GET" if fields is None else "POST"
-            request = method+" "+route+" HTTP/1.1\r\nHost: "+(header_host or host)+"\r\nConnection: close\r\n"
+            require(accept in ("text/html", "application/json"), "private_relay_accept")
+            request = (method+" "+route+" HTTP/1.1\r\nHost: "+(header_host or host)+
+                       "\r\nAccept: "+accept+"\r\nConnection: close\r\n")
             if assertion is not None:
                 request += "Cf-Access-Jwt-Assertion: "+assertion+"\r\n"
             if cookie is not None:

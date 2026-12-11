@@ -49,3 +49,9 @@ Status: approved design only; not installed or tested on the server.
 - `37972923b42a895352ca10fed0ad340d8ed2088c` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48759706206) 15/15，[Docker 原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48759706206/job/149896150372) 确认真实 TLS 握手与唯一叶证书 pin、认证模式隔离、原固定中继专项 PASS。手机默认构建回归通过。
 - 新增 hosted-only private_admin_fixture.py：在已验证合成 V12 PostgreSQL 项目内暂时停止原 Access 网关，以独立临时 CA/客户端证书/pin 启动同镜像私有网关；真实 TLS 通过固定 stdio 中继到真实 origin，客户端私钥只在 runner，容器只获得公开 CA/pin。测试双层登录、错误密码/CSRF/Origin、匿名与同 CA 未批准证书、受限路由、Secure/HttpOnly/SameSite=Strict host-only cookie、真实合成卡密签发及吊销、退出/旧会话拒绝。证书与网关均为 disposable fixture，不允许正式部署或真实卡密。结束恢复原 Access 容器的准确 ID，并核验运行栈结构与负向认证。
 - 新增 CI 待核验。未修改部署清单、生产网关启动参数、手机部署分支、真实阿里云或客户端。尚未支持浏览器接入、正式签名及证书轮换/撤销、正式部署控制器集成。任何测试夹具不得转为生产命令。
+
+### L4.2 真实后台专项失败修复
+
+- `38b55a227d4c0609ec8e0563cca7f6aa488fe533` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48763009913) 14/15；[失败日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48763009913/job/149907493081) 已实际通过固定 TLS 中继与私有证书到真实 /login 页面，随后在 private_admin_fixture.py:107 的 private_admin_password_gate 断言停止。未执行后续登录及卡密操作，不能记为 PASS。
+- 根因核对 cmd/chezhi-server/session.go:350–354：只有 GET / 且 Accept 含 text/html 才向 /login 返回 303，否则为 401。上一轮固定中继请求未带 Accept。修复 hosted fixture 的浏览器请求明确发送 Accept: text/html，并新增 application/json 非浏览器必须 401 的独立断言；两者均不得发放登录 cookie。不改变 gateway/origin 认证及生产逻辑。
+- 收紧错误身份断言，必须实际收到 TLS 证书/握手拒绝 alert，不能把通用 ValueError（含测试断言）、连接失败、超时误记为证书拒绝；负向检查后合法证书仍应到达登录页。最新 CI 待核验。本轮先闭合失败专项，不提前叠加证书轮换变更。
