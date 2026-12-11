@@ -112,3 +112,9 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 
 - `01cc5832e9047bcaa560ade0458391ddc4e537b8` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48791587235) 14/15；[失败日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48791587235/job/150005782234) 唯一错误为真实 Compose JSON 渲染省略 bind.create_host_path=false，测试直接索引触发 KeyError。保留源码明确 false，并追加实际 Compose true 正对照确认字段存在；不修改挂载配置。
 - 新增 private_runtime_adoption 独立 V2 五角色只读结构核验，复用四角色固定结构检查内核但明确选择 mTLS 命令，原 V1 公开入口仍只接受 Access；核验所有镜像/容器 ID 唯一、固定网络、broker UID/GID/命令/挂载/权限/资源/状态、原 PG 卷无外部引用、真实 CA/pin 与运行态 socket 权限。collect 两次读取并复核本地签名绑定镜像；调用方必须先验证发行物签名，不授予执行权限。新增负向单测及只读收集回归；尚无真实五角色 Compose 启停及 adoption 集成证据，事务、宿主 helper 安装/身份 custody 仍 HOLD。新增模块纳入 V2 签名文件清单。新 CI 待核验。
+
+### L4.3 五角色契约冻结与真实 Compose 生命周期候选
+
+- `deed9f7c3e824bb28febbe2d800113a675835b73` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48794336063) 15/15 PASS；[契约日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48794336063/job/150015395247) 251 tests OK，L4_PRIVATE_V2_REAL_COMPOSE_CONFIG PASS。
+- broker 收到 SIGTERM/INT 时关闭自身 Unix listener 并退出，正常停止清理自身 Socket；强制 SIGKILL 遗留节点仍 HOLD，不添加自动删除逻辑。新增 hosted-only V2 真实五角色 Compose fixture：旧合成项目 down 后，以只读源卷冷复制到独立、正确标签的新临时 PG18 卷，源不重新挂接服务；只使用现有合成输入/证书，独立启动实际 V2 Compose，核验真实五角色结构、挂载、运行态输入、mTLS /login；按逆序停止，检查 broker exit0 和空 Socket 目录，再用原 IDs 顺序启动，检查原结构和 mTLS 恢复。最后精确移除临时项目/卷，不清理遗留 Socket 来掩盖失败。
+- 本次 CI fixture 的本地构建镜像使用实际 image ID 建立结构测试专用合成 manifest，不声称 registry digest 或正式发行物签名已验收。冷复制仅合成数据生命周期演练，不是跨主机迁移、真实部署、生产回滚或备份恢复授权。控制器事务、真实宿主 helper 与 SSH custody 仍 HOLD。新 CI 待核验。

@@ -382,6 +382,10 @@ PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/upgrade_switch_fixture.py --fi
 "${admin_compose[@]}" rm -f admin-gateway
 "${compose[@]}" down
 docker volume inspect "$prefix-data" >/dev/null
+# V2 uses a NEW, separately labeled synthetic clone of the now-stopped
+# fixture database. The source volume is mounted read-only, never reattached
+# to another serving container. No migration or publisher trust claim.
+PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/private_v2_lifecycle_fixture.py "$root"
 # A missing PG_VERSION must fail rather than silently initialize a new cluster.
 docker volume create "$prefix-empty" >/dev/null
 export CHEZHI_PG_VOLUME="$prefix-empty"

@@ -5,11 +5,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/signal"
+	"syscall"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -122,11 +125,19 @@ func broker(peer string) error {
 	listener,err:=listenPrivate(socketPath,brokerUID,os.Getegid())
 	if err!=nil{return err}
 	defer listener.Close()
-	return serve(listener,uint32(uid),func()(*net.TCPConn,error){
+	// Docker stops the broker first. Close our own listener before exiting
+	// so a normal stop cannot leave a stale socket. SIGKILL remains HOLD.
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func(){ _ = listener.Close() })
+	defer stop()
+	err = serve(listener,uint32(uid),func()(*net.TCPConn,error){
 		conn,err:=net.DialTimeout("tcp4",adminEndpoint,3*time.Second)
 		if err!=nil{return nil,err}
 		return conn.(*net.TCPConn),nil
 	})
+	if ctx.Err()!=nil && errors.Is(err,net.ErrClosed){return nil}
+	return err
 }
 
 func connect(path string,expectedUID int,original string,in io.Reader,out io.Writer) error {
