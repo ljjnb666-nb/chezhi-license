@@ -4,6 +4,8 @@ Called inside the already isolated real V12/mTLS/Unix fixture. No changes to
 the system SSH service, its configuration, authorized keys or public ports.
 """
 import grp
+import http.client
+import ssl
 import os
 from pathlib import Path
 import pwd
@@ -170,6 +172,7 @@ def verify_ssh_transport(f, ca, host, identity, bindir, binary, uid, gid):
                 "private_ssh_forwarding_denial")
         require(request("/login")[0] == 200, "private_ssh_after_denial")
         print("L4_REAL_SSH_FORCED_COMMAND_KEY_FORWARDING_AND_MTLS PASS", flush=True)
+        verify_browser_proxy(f, ca, host, identity, work, known, port)
     finally:
         if proc is not None:
             # Terminate only our exact child daemon, never system sshd.
@@ -184,10 +187,94 @@ def verify_ssh_transport(f, ca, host, identity, bindir, binary, uid, gid):
         if user_created:
             root("/usr/sbin/userdel", USER)
         if group_created:
-            root("/usr/sbin/groupdel", GROUP)
+            # userdel may remove the same-name primary group automatically
+            # (USERGROUPS_ENAB). Inspect the exact identity before deletion.
+            if not absent(grp.getgrnam, GROUP):
+                require(grp.getgrnam(GROUP).gr_gid == gid, "private_ssh_cleanup_group_changed")
+                root("/usr/sbin/groupdel", GROUP)
+            require(absent(grp.getgrgid, gid), "private_ssh_cleanup_gid_remains")
         if keys_created:
             root("/usr/bin/rm", "-f", "--", keys)
         if run_dir_created:
             root("/usr/bin/rmdir", privsep)
-        require(absent(pwd.getpwnam, USER) and absent(grp.getgrnam, GROUP),
-                "private_ssh_identity_cleanup")
+        require(absent(pwd.getpwnam, USER) and absent(pwd.getpwuid, uid)
+                and absent(grp.getgrnam, GROUP) and absent(grp.getgrgid, gid)
+                and not os.path.lexists(keys), "private_ssh_identity_cleanup")
+        print("L4_PRIVATE_SSH_EXACT_RESOURCE_CLEANUP PASS", flush=True)
+
+
+def verify_browser_proxy(f, ca, host, identity, work, known, ssh_port):
+    # Exact executable built from this checkout in the hosted CI step.
+    binary = Path(os.environ.get("RUNNER_TEMP", ""))/"chezhi-private-browser-proxy"
+    require(binary.is_absolute() and binary.is_file() and not binary.is_symlink()
+            and binary.stat().st_uid == os.geteuid() and os.access(binary, os.X_OK),
+            "private_browser_fixture_binary")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reserve:
+        reserve.bind(("127.0.0.1", 0))
+        local_port = reserve.getsockname()[1]
+    proc = subprocess.Popen([str(binary), "-admin-host", host, "-ssh-client", SSH,
+        "-ssh-address", "127.0.0.1", "-ssh-user", USER, "-known-hosts", str(known),
+        "-identity", str(work/"client"), "-ssh-port", str(ssh_port), "-local-port", str(local_port)],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic()+8
+        while True:
+            require(proc.poll() is None and time.monotonic()<deadline, "private_browser_proxy_startup")
+            try:
+                with socket.create_connection(("127.0.0.1", local_port), timeout=.25):
+                    break
+            except OSError:
+                time.sleep(.1)
+        def request(route, *, target=host, certificate=True, trusted=True):
+            # Actual HTTPS over HTTP CONNECT; client verifies original DNS
+            # name and TLS CA, never trusts the local proxy as a TLS endpoint.
+            ctx = ssl.create_default_context(cafile=ca) if trusted else ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            if certificate:
+                ctx.load_cert_chain(*identity)
+            conn = http.client.HTTPSConnection("127.0.0.1", local_port, context=ctx, timeout=10)
+            conn.set_tunnel(target, 443, headers={"Host": target+":443"})
+            try:
+                conn.request("GET", route, headers={"Host": target, "Accept": "text/html", "Connection":"close"})
+                response = conn.getresponse()
+                body = response.read((2<<20)+1)
+                require(len(body)<=2<<20, "private_browser_proxy_response_limit")
+                return response.status, response.headers, body
+            finally:
+                conn.close()
+
+        status, _, body = request("/login")
+        require(status == 200 and b'name="login_csrf"' in body, "private_browser_proxy_real_login")
+        status, headers, _ = request("/")
+        require(status == 303 and headers.get("Location") == "/login", "private_browser_proxy_password_gate")
+        require(request("/readyz")[0] == 404 and request("/api/v2/licenses/challenge")[0] == 404,
+                "private_browser_proxy_route_boundary")
+        try:
+            request("/login", trusted=False)
+        except ssl.SSLCertVerificationError:
+            pass
+        else:
+            require(False, "private_browser_proxy_untrusted_tls_accepted")
+        try:
+            request("/login", certificate=False)
+        except ssl.SSLError as exc:
+            require(exc.reason in ("TLSV13_ALERT_CERTIFICATE_REQUIRED", "SSLV3_ALERT_BAD_CERTIFICATE",
+                                  "SSLV3_ALERT_HANDSHAKE_FAILURE"), "private_browser_proxy_unexpected_tls_error")
+        else:
+            require(False, "private_browser_proxy_no_client_cert")
+        try:
+            request("/login", target="foreign.fixture.invalid")
+        except OSError as exc:
+            require("403" in str(exc), "private_browser_proxy_wrong_target_response")
+        else:
+            require(False, "private_browser_proxy_wrong_target")
+        require(request("/login")[0] == 200, "private_browser_proxy_after_denial")
+        print("L4_REAL_CONNECT_SSH_UNIX_MTLS_HTTPS_CHAIN PASS", flush=True)
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+        require(proc.poll() is not None, "private_browser_proxy_cleanup")

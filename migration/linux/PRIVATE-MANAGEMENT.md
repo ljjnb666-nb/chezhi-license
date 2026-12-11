@@ -96,3 +96,8 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 - `da327e572fc9f7d7788c2ead5fa729713ad206c7` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48780532886) 15/15 PASS；[Docker 原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48780532886/job/149967472571) 实际 L4_PRIVATE_UNIX_ACTUAL_HELPER_COMMAND_DENIAL、L4_PRIVATE_REAL_HOST_UID_UNIX_TO_MTLS_ORIGIN、L4_ORIGINAL_ACCESS_GATEWAY_RESTORED PASS。
 - 新增 hosted-only private_ssh_fixture，在已验证的 Unix/mTLS 临时环境中运行独立回环 sshd（临时端口、独立 host key、严格 known_hosts、独立合成客户端 key）。一次性非特权账号与 primary GID，root-owned home/key/helper，禁止密码登录、转发/TTY/用户环境，固定 ForceCommand；拒绝已有账号/组。校验真实 sshd -t/-T 有效策略，正向 TLS 到真实登录页面及密码门禁，负向任意/空/额外命令、错误 SSH key、direct-tcpip 转发，拒绝后合法访问恢复。清理仅限本 fixture 的进程、账号、组、文件。新 CI 待核验；不改变系统 sshd 配置或服务，不授权真正生产 SSH 账号，不向公网监听。
 - 仍需实际浏览器端到端、宿主防火墙和 SSH 账户生命周期、签名清单和部署 controller 及真实阿里云主机验证。当前临时账号测试不是部署安装脚本。
+
+### L4.2 真实 SSH 功能通过、清理修复及完整 HTTPS 传输候选
+
+- `2ada8da0204e44250735139593d45956844e5bac` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48783679839) 14/15；[日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48783679839/job/149978366322) 已实际输出 L4_REAL_SSH_FORCED_COMMAND_KEY_FORWARDING_AND_MTLS PASS，随后 groupdel 退出6（group absent），导致剩余 authorized_keys 未删除、外层目录清理失败。userdel 可自动删除同名组；仅当精确组仍存在且 GID 一致才删除，并核验名称/数字 UID/GID 与文件均消失。原安全断言不变。
+- 增加 hosted CI 同源码构建的真实 private-browser-proxy，实际 HTTPS CONNECT 客户端经独立 SSH 服务、Unix Socket 与 mTLS 网关到真实 origin；校验原 HTTPS 域名与信任、登录页/匿名重定向、禁止路由、不可信 CA、无客户端证书、非法 CONNECT 目标 403，负向后合法请求仍成功。仅合成环境，不使用真实私钥或生产地址，不安装浏览器或系统代理。此项是完整传输链路候选，不是实际 Edge 图形界面验收。新 CI 待核验，仍需部署清单/控制器及实际主机验收。
