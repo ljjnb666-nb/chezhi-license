@@ -129,3 +129,9 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 
 - `9f0b2573b9a561d46b74f448d004516529d16935` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48798903890) 14/15；[失败日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48798903890/job/150031310258) 正常五角色启动、停止及原 ID 重启 mTLS 均 PASS，随后正向 helper_gate 退出1；原日志未输出受控阻断码，无法确认具体根因，SIGKILL 测试未执行到。
 - 宿主候选安装位置改为 /usr/lib/chezhi-private-admin/chezhi-private-unix（专用 root-owned 目录，非 PATH 搜索），避免依赖 hosted runner /opt 的预置软件目录权限；不调整已有祖先目录或放宽校验。明确区分 symlink、具体祖先层级、文件权限/ELF/摘要与 IO 错误；仅输出受控代码，不输出任意 stderr。新增真实 helper/目录组可写负向检查及恢复后正向验证，要求异常部分栈必须因 private_adoption_lifecycle 被拒绝。新 CI 待验，不能将此路径修正视为已证实根因或生产安装授权。
+
+### L4.3 宿主 helper 实测通过与故障注入权限修复
+
+- `aab71a3b18a1e0cb39d78974b20b72d2e5d42429` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48800095485) 13/15；[Compose 日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48800095485/job/150035500978) 已输出 L4_V2_REAL_HOST_HELPER_DIGEST_AND_MTLS PASS（包含正确摘要、错误摘要、文件及目录组可写拒绝、真实 mTLS）。随后非特权 runner 对 /run 私有 Socket lstat 返回 PermissionError；尚未执行 SIGKILL。
+- 仅 hosted fixture 用原有 root_command 读取固定 Socket 的 stat 设备、inode、UID/GID、完整 mode，精确比较，仍拒绝异常权限和节点替换，不改变目录权限。故障修复前仍要求同一已停止容器、精确镜像及 ECONNREFUSED。
+- [PG18 日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48800095485/job/150035501024) Ubuntu 软件源正常，预装 Microsoft 源 HTTP403 导致 apt update exit100；age 与加密归档测试未执行。两个 CI age 安装入口仅选择 runner Ubuntu 官方 ubuntu.sources，仍正常启用签名校验、失败即阻断；不修改系统源文件，不跳过加密测试，不改变手机部署程序。新 CI 待验。

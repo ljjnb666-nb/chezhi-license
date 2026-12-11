@@ -241,8 +241,17 @@ print("private_helper_digest_verified")
         # Simulate abnormal broker termination, not a host or PG crash.
         # No production recovery policy may automatically unlink a node.
         sock=SOCKET_DIR/"relay.sock"
-        old_sock=sock.lstat()
-        require(stat.S_ISSOCK(old_sock.st_mode),"private_v2_crash_socket")
+        def socket_metadata():
+            # The CI runner is intentionally not a member of the relay group.
+            # Read only fixed inode metadata through the existing privileged
+            # fixture helper; never chmod/chown the protected socket directory.
+            raw=root_command("/usr/bin/stat","--format=%d %i %u %g %f","--",sock).decode().strip()
+            fields=raw.split()
+            require(len(fields)==5 and all(x.isdecimal() for x in fields[:4])
+                    and re.fullmatch(r"[0-9a-f]+",fields[4]),"private_v2_socket_metadata")
+            return tuple(map(int,fields[:4]))+(int(fields[4],16),)
+        old_sock=socket_metadata()
+        require(stat.S_ISSOCK(old_sock[4]),"private_v2_crash_socket")
         broker=ids["private-unix"]
         run(["kill","--signal","KILL",broker])
         require(run(["wait",broker])=="137","private_v2_crash_exit")
@@ -252,18 +261,18 @@ print("private_helper_digest_verified")
             require(str(exc)=="private_adoption_lifecycle","private_v2_unexpected_partial_hold")
         else:
             require(False,"private_v2_partial_stack_accepted")
-        require(os.path.samestat(old_sock,sock.lstat()),"private_v2_crash_node_changed")
+        require(old_sock==socket_metadata(),"private_v2_crash_node_changed")
         run(["start",broker])
         require(run(["wait",broker],timeout=10)=="1","private_v2_stale_socket_not_denied")
-        require(os.path.samestat(old_sock,sock.lstat()),"private_v2_stale_node_replaced")
+        require(old_sock==socket_metadata(),"private_v2_stale_node_replaced")
         # Only the hosted fixture owns this node. Exact stopped ID,
         # original inode and absence of any listener are prerequisites for
         # this explicit test-only repair; never exported as controller logic.
         require(run(["inspect","--format","{{.State.Status}}",broker])=="exited"
                 and run(["inspect","--format","{{.Image}}",broker])==image_ids["private-unix"],
                 "private_v2_repair_container")
-        require(os.path.samestat(old_sock,sock.lstat()) and old_sock.st_uid==65535
-                and old_sock.st_gid==PEER_GID and stat.S_IMODE(old_sock.st_mode)==0o660,
+        require(old_sock==socket_metadata() and old_sock[2]==65535
+                and old_sock[3]==PEER_GID and stat.S_IMODE(old_sock[4])==0o660,
                 "private_v2_repair_node")
         probe=subprocess.run(["/usr/bin/sudo","-n","/usr/bin/python3","-c",
             "import socket,sys,errno; s=socket.socket(socket.AF_UNIX); s.settimeout(2); "

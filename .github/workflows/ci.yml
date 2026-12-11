@@ -504,8 +504,12 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v age >/dev/null || ! command -v age-keygen >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends age
+            # The Ubuntu archive supplies age. Do not let unrelated
+            # preinstalled third-party repositories block this CI gate.
+            test -f /etc/apt/sources.list.d/ubuntu.sources
+            apt_source=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_source[@]}" update
+            sudo apt-get "${apt_source[@]}" install -y --no-install-recommends age
           fi
           age --version
       - name: Two-process TLS, proxy, shared state and native container smoke
@@ -731,8 +735,12 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v age >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends age
+            # The Ubuntu archive supplies age. Do not let unrelated
+            # preinstalled third-party repositories block this CI gate.
+            test -f /etc/apt/sources.list.d/ubuntu.sources
+            apt_source=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_source[@]}" update
+            sudo apt-get "${apt_source[@]}" install -y --no-install-recommends age
           fi
           age --version
           for script in migration/termux/encrypted-{export,receive}.sh migration/termux/test-encrypted-backup.sh; do bash -n "$script"; done
