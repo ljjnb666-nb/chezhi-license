@@ -212,6 +212,9 @@ test "$(admin_probe -H 'Host: foreign.fixture.invalid' https://admin.fixture.inv
 test "$(admin_probe -H 'Host: admin.fixture.invalid' https://admin.fixture.invalid:18447/readyz)" = 404
 test "$(admin_probe -H 'Host: admin.fixture.invalid' https://admin.fixture.invalid:18447/api/v2/licenses/challenge)" = 404
 echo 'compose_admin_tls_default_deny_and_mount_isolation PASS'
+# Exercise the concrete shared host probe with real TLS and negative routes
+# before lifecycle interruption. Only the disposable project scope differs.
+PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/host_probe_fixture.py "$root"
 PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/compose_lifecycle_fixture.py "$root"
 # M14: synthetic one-shot backup in the already verified private namespace.
 # The separate worker receives only its own privileged database credentials
