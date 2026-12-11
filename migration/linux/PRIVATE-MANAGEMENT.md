@@ -55,3 +55,9 @@ Status: approved design only; not installed or tested on the server.
 - `38b55a227d4c0609ec8e0563cca7f6aa488fe533` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48763009913) 14/15；[失败日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48763009913/job/149907493081) 已实际通过固定 TLS 中继与私有证书到真实 /login 页面，随后在 private_admin_fixture.py:107 的 private_admin_password_gate 断言停止。未执行后续登录及卡密操作，不能记为 PASS。
 - 根因核对 cmd/chezhi-server/session.go:350–354：只有 GET / 且 Accept 含 text/html 才向 /login 返回 303，否则为 401。上一轮固定中继请求未带 Accept。修复 hosted fixture 的浏览器请求明确发送 Accept: text/html，并新增 application/json 非浏览器必须 401 的独立断言；两者均不得发放登录 cookie。不改变 gateway/origin 认证及生产逻辑。
 - 收紧错误身份断言，必须实际收到 TLS 证书/握手拒绝 alert，不能把通用 ValueError（含测试断言）、连接失败、超时误记为证书拒绝；负向检查后合法证书仍应到达登录页。最新 CI 待核验。本轮先闭合失败专项，不提前叠加证书轮换变更。
+
+## L4.2 真实业务闭环冻结及计划证书轮换候选
+
+- `e80ae5b96b02446f73f873b0f99e5700f2a52aaa` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48764106438) 15/15 PASS；[真实 Docker 日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48764106438/job/149911302993) 实际通过 L4_PRIVATE_BROWSER_AND_API_PASSWORD_GATE、L4_REAL_PRIVATE_MTLS_OWNER_SESSION_CSRF_ISSUE_REVOKE_LOGOUT、L4_ORIGINAL_ACCESS_GATEWAY_RESTORED；后续原 M14 恢复和升级测试也通过。
+- 计划轮换采用停旧网关而非热加载。CI 预置独立初始/替代/无效策略目录（同一临时 CA 的不同叶证书、唯一 pin；无效 pin 全零），旧身份先建立两个真实应用会话并执行 logout-all，验证旧 cookie 失效；停并移除准确的旧私有容器，确认原 Access 仍停用；无效 pin 启动必须失败，禁止自动 fallback；替代网关使用新 pin，旧证书即使携带旧 cookie 也必须 TLS 拒绝，新证书配旧 cookie 必须重新登录。新身份通过原账号密码登录、观察原业务卡密状态、退出，再恢复原隔离 CI Access 网关。新增专项待 CI 验证。
+- 边界：仅计划内轮换演练，不是生产密钥管理 CLI，不证明事故发生后所有在途请求已排空、不证明 CA 私钥泄露处置或跨主机防回滚。实际紧急撤销优先关闭私有入口并停止旧网关，独立审批确认会话全部撤销、重新签发证书和可信 pin 后才恢复。若无法使用旧证书完成 logout-all，须另经批准验证管理员会话撤销手段；不得假设仅更换 pin 即销毁 PostgreSQL 会话，禁止回退泄露的旧 pin。实际 SSH/Windows 浏览器接入、签名发布、控制器集成及主机验收仍 HOLD。
