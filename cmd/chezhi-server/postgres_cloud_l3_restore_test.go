@@ -21,6 +21,7 @@ import (
 	"chezhi.local/licenseprototype/internal/license"
 	"chezhi.local/licenseprototype/internal/licenseclient"
 	"chezhi.local/licenseprototype/internal/proof"
+	"chezhi.local/licenseprototype/internal/sdk"
 	"github.com/lib/pq"
 )
 
@@ -91,7 +92,7 @@ func TestPostgresCloudL3V11RestoreScopeBoundary(t *testing.T) {
 	}
 	start := func(s *Store, p *signingPolicy) *httptest.Server {
 		config := &serverConfig{secure: true, demo: true, signer: &serverSigner{policy: *p, private: private},
-			licenseRate: 60, publicRate: 240}
+			automaticLease: "development", signedDecision: "development", licenseRate: 60, publicRate: 240}
 		return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			settings := serverRequest{config: config, source: digestSecret("l3-fixture"), id: "l3-fixture", secure: r.TLS != nil}
 			Web{s: s}.licenseV2(w, r.WithContext(context.WithValue(r.Context(), serverRequestKey{}, settings)))
@@ -110,8 +111,19 @@ func TestPostgresCloudL3V11RestoreScopeBoundary(t *testing.T) {
 	}
 	beforeServer := start(source, original)
 	t.Cleanup(beforeServer.Close)
-	if _, err := client(beforeServer, original.scope).Authorize(ctx, proof.Activate, secure[0], device); err != nil {
-		t.Fatal("source activation", err)
+	oldClient := client(beforeServer, original.scope)
+	request, nonce, err := sdk.CreateOfflineRequest(original.scope, device, time.Now().UTC())
+	if err != nil {
+		t.Fatal("source lease request", err)
+	}
+	claims, oldWire, err := oldClient.AuthorizeWithLease(ctx, proof.Activate, secure[0], device, request)
+	if err != nil || len(oldWire) != sdk.LeaseGrantSize || claims.Revision == 0 {
+		t.Fatal("source activation and lease", err)
+	}
+	oldTrust := sdk.Config{Deployment: original.scope.Deployment, TrustedKey: pub}
+	oldGrant, err := sdk.CheckOfflineGrant(oldTrust, oldWire, claims.License, nonce, claims.Revision, device, time.Now().UTC())
+	if err != nil || oldGrant.LicenseExpiresAt != claims.LicenseExpiresAt {
+		t.Fatal("source offline lease verification", err)
 	}
 	beforeServer.Close()
 
@@ -125,7 +137,8 @@ func TestPostgresCloudL3V11RestoreScopeBoundary(t *testing.T) {
 			'orders',(SELECT json_agg(o ORDER BY o.ref) FROM chezhi_orders o),
 			'bindings',(SELECT json_agg(b ORDER BY b.card_id) FROM chezhi_secure_bindings b),
 			'plans',(SELECT json_agg(p ORDER BY p.days) FROM chezhi_plans p),
-			'owner',(SELECT row_to_json(o) FROM chezhi_owner o WHERE singleton))::text`).Scan(&raw)
+			'owner',(SELECT row_to_json(o) FROM chezhi_owner o WHERE singleton),
+			'lease_issuance',(SELECT json_agg(i ORDER BY i.deployment,i.nonce) FROM chezhi_offline_activation.issuance i))::text`).Scan(&raw)
 		if err != nil || raw == "" {
 			t.Fatal("business snapshot failed", err)
 		}
@@ -149,6 +162,10 @@ func TestPostgresCloudL3V11RestoreScopeBoundary(t *testing.T) {
 	}
 	if v, err := schemaVersion(ctx, target.pg.db); err != nil || v != 11 {
 		t.Fatal("restored source is not V11", v, err)
+	}
+	if release, err := target.pg.attachDeployment(ctx, "test"); err == nil {
+		release()
+		t.Fatal("unrebound restored database accepted runtime")
 	}
 	if err := target.pg.offlineSecurity(ctx, dst, ""); err != nil {
 		t.Fatal("existing disaster recovery failed", err)
@@ -214,9 +231,42 @@ func TestPostgresCloudL3V11RestoreScopeBoundary(t *testing.T) {
 	if _, err := client(afterServer, original.scope).Authorize(ctx, proof.Validate, secure[0], device); err == nil {
 		t.Fatal("old scope unexpectedly accepted after disaster recovery")
 	}
-	if _, err := client(afterServer, recovered.scope).Authorize(ctx, proof.Validate, secure[0], device); err != nil {
-		t.Fatal("recovered scope cannot validate existing binding", err)
+	newClient := client(afterServer, recovered.scope)
+	validated, err := newClient.Authorize(ctx, proof.Validate, secure[0], device)
+	if err != nil || validated.Revision != claims.Revision || validated.LicenseExpiresAt != claims.LicenseExpiresAt {
+		t.Fatal("recovered scope cannot validate unchanged binding/expiry", err)
 	}
+	newTrust := sdk.Config{Deployment: recovered.scope.Deployment, TrustedKey: pub}
+	if _, err := sdk.CheckOfflineGrant(newTrust, oldWire, claims.License, nonce, claims.Revision, device, time.Now().UTC()); err == nil {
+		t.Fatal("old offline grant accepted under new scope")
+	}
+	if grant, err := sdk.CheckOfflineGrant(oldTrust, oldWire, claims.License, nonce, claims.Revision, device, time.Now().UTC()); err != nil || grant != oldGrant {
+		t.Fatal("old locally held grant unexpectedly changed", err)
+	}
+	// Even a client provisioned with the new scope cannot reuse a request
+	// signed for the old scope. The failed exchange must not add an issuance.
+	if got, wire, err := newClient.AuthorizeWithLease(ctx, proof.Renew, secure[0], device, request); err == nil || len(wire) != 0 || got.Revision != 0 {
+		t.Fatal("old scope lease request replay accepted", err)
+	}
+	if snapshot(target) != frozen {
+		t.Fatal("failed lease exchange changed migrated business data or ledger")
+	}
+	fresh, freshNonce, err := sdk.CreateOfflineRequest(recovered.scope, device, time.Now().UTC())
+	if err != nil {
+		t.Fatal("new scope lease request", err)
+	}
+	renewed, wire, err := newClient.AuthorizeWithLease(ctx, proof.Renew, secure[0], device, fresh)
+	if err != nil || len(wire) != sdk.LeaseGrantSize || renewed.Revision != claims.Revision || renewed.LicenseExpiresAt != claims.LicenseExpiresAt {
+		t.Fatal("new scope renewal did not preserve license", err)
+	}
+	if _, err := sdk.CheckOfflineGrant(newTrust, wire, renewed.License, freshNonce, renewed.Revision, device, time.Now().UTC()); err != nil {
+		t.Fatal("new scope lease verification", err)
+	}
+	var ledgerCount int
+	if err := target.pg.db.QueryRowContext(ctx, "SELECT count(*) FROM chezhi_offline_activation.issuance").Scan(&ledgerCount); err != nil || ledgerCount != 2 {
+		t.Fatal("historical and new issuance ledger count", ledgerCount, err)
+	}
+	t.Log("L3_OFFLINE_LEASE_SCOPE_BOUNDARY_AND_RENEWAL PASS")
 	if snapshot(source) != frozen || policy(source).scope != original.scope {
 		t.Fatal("source changed during isolated target verification")
 	}
