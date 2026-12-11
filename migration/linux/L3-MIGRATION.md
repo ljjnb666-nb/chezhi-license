@@ -72,3 +72,7 @@ TestPostgresCloudL3V11RestoreScopeBoundary 复用已审查的真实 PostgreSQL f
 - 手机 export 的设备限制不修改；既有 test-encrypted-backup.sh 继续独立验证 export/receive。新增工程测试使用真实 age 接收但未实际运行手机 export；同 runner 不代表异地托管。无真实备份、真实签名私钥、Windows 安装包或服务器接入。生产身份交接及部署 CLI 仍 HOLD，最新 CI 待核验。
 - 后续实际验收以独立授权的只读手机/云端基线、真实加密备份及 Windows 客户端维护窗口为门禁；未获得真实设备证据前不增加更多仅模拟生产授权的实验模块。备案期间可独立准备 L4 私有部署，不开启公网 Web。
 - 首次提交 `17380965ee6416a22af551ce80f9ecfd0c64b3fc` 的 [workflow](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48750321109) 未创建 job（YAML 写入时正则结尾触发字符串替换，造成步骤残缺）。从上轮通过的原始工作流重新插入完整步骤，逐字核对其余内容保持一致。该次失败不是测试执行失败；修复后仍须核验 CI。
+
+## L3 工程收尾（CONDITIONAL_PASS）
+
+冻结 `e47ab0cdf155ef520d7386ab35f19b92074a234b`：[核心 CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48750406194) 15/15，[PG18 原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48750406194/job/149864446225) 实际执行 L3_REAL_AGE_V11_RECEIVE_EXACT_BYTES_AND_NEGATIVE_CASES、L3_SAME_ORIGIN_SCOPE_DEVICE_CLIENT_LEASE_HYPOTHESIS、L3_RESTORED_NONCE_REPLAY_AND_SIGNED_DENIAL_HYPOTHESIS，均 PASS；现有 PAIRED_TRANSFER_TO_RESTORE、PAIRED_REHEARSAL、PAIRED_LIFECYCLE 同时 PASS。L3.1–L3.6 隔离工程证据已具备收尾条件；不宣称完整生产迁移通过。真实手机加密备份、Windows 安装包与 DPAPI、跨主机持续隔离、正式身份接管与签名发布仍 HOLD。L4 私有 fresh install 可以独立准备，不使用生产数据；保留所有 L2/L3 原门禁，未批准不合并或执行生产变更。

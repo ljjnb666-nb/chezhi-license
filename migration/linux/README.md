@@ -13,7 +13,7 @@ L3: disposable V11 database restore with exact existing signing/lease scope, V12
 L4: preflight actual Aliyun machine and domain/ICP/traffic billing/ingress requirements; authorize deployment of isolated candidate only. No existing DNS change.
 L5: approve cutover, quiesce all old writers, verify final source backup, restore/migrate target, validate identity and preserve client signing trust (no improvised key replacement), verify complete independent recovery, switch existing approved ingress exactly once. Never run old and new writable origins against divergent copies. Fail forward after committed V12; retain V11 frozen rollback material without overwriting newer writes.
 
-Keep the Windows client protocol and approved V5 layout unchanged. Do not start unrelated work or duplicate phone V12 migration. No automatic failover, purge or signing. See migration/card-reveal/PRODUCTION-HANDOFF.md and M14-PAIRED-BACKUP.md for invariant requirements.
+Keep the Windows client protocol and approved cloud V5 layout unchanged. The cloud and mobile management frontends are separately maintained and released; do not share or overwrite their page resources. Do not start unrelated work or duplicate phone V12 migration. No automatic failover, purge or signing. See migration/card-reveal/PRODUCTION-HANDOFF.md and M14-PAIRED-BACKUP.md for invariant requirements.
 
 ## L2 云端统一命令行（候选，只读开放）
 
@@ -32,3 +32,7 @@ status 只读事务历史，不证明当前服务健康；preflight 核验签名
 
 ## 2026-12-11 L2 收官审查
 [冻结证据与剩余门禁](L2-CLOSEOUT.md)：工程候选 CONDITIONAL_PASS，生产 HOLD。真实变更 CLI、实际签名发布、独立保管/隔离、私有正向管理及目标机资源仍需验收。此记录不自动豁免原门禁或授权合并。
+
+## L4 阿里云只读主机预检
+
+见 [L4-HOST-PREFLIGHT.md](L4-HOST-PREFLIGHT.md)。新购 Ubuntu 24.04 可以在安装 Docker 前运行预检，不需要数据库、域名、管理员口令或生产密钥；已有 Docker 则复用现有 Compose 预检。仅作本机条件观察，不代表安全组、部署授权或公网合规已经核验。
