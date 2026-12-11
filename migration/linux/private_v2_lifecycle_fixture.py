@@ -290,6 +290,8 @@ print("private_helper_digest_verified")
             lambda: snapshot(allow_partial=True), check_inputs,
             lambda: request(ids,via_helper=True), lambda: helper_gate(expected))
         require(snapshot()==first,"private_v2_journal_final_inventory")
+        from private_v2_ssh_fixture import verify_ssh_policy_fixture
+        verify_ssh_policy_fixture(root, manifest, expected, env)
     finally:
         if made_helper_dir:
             root_command("/usr/bin/rm","-f","--",HELPER_PATH)
