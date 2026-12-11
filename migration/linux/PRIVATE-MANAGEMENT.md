@@ -118,3 +118,9 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 - `deed9f7c3e824bb28febbe2d800113a675835b73` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48794336063) 15/15 PASS；[契约日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48794336063/job/150015395247) 251 tests OK，L4_PRIVATE_V2_REAL_COMPOSE_CONFIG PASS。
 - broker 收到 SIGTERM/INT 时关闭自身 Unix listener 并退出，正常停止清理自身 Socket；强制 SIGKILL 遗留节点仍 HOLD，不添加自动删除逻辑。新增 hosted-only V2 真实五角色 Compose fixture：旧合成项目 down 后，以只读源卷冷复制到独立、正确标签的新临时 PG18 卷，源不重新挂接服务；只使用现有合成输入/证书，独立启动实际 V2 Compose，核验真实五角色结构、挂载、运行态输入、mTLS /login；按逆序停止，检查 broker exit0 和空 Socket 目录，再用原 IDs 顺序启动，检查原结构和 mTLS 恢复。最后精确移除临时项目/卷，不清理遗留 Socket 来掩盖失败。
 - 本次 CI fixture 的本地构建镜像使用实际 image ID 建立结构测试专用合成 manifest，不声称 registry digest 或正式发行物签名已验收。冷复制仅合成数据生命周期演练，不是跨主机迁移、真实部署、生产回滚或备份恢复授权。控制器事务、真实宿主 helper 与 SSH custody 仍 HOLD。新 CI 待核验。
+
+### L4.3 五角色正常生命周期冻结与宿主程序/异常停止候选
+
+- `dadd532fa630906c165c212cdb4ffd5f1983ab4f` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48797516452) 15/15 PASS；[原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48797516452/job/150026513355) L4_V2_REAL_FIVE_ROLE_COMPOSE_RUNNING、L4_V2_REAL_ORDERED_STOP_SOCKET_CLEANUP、L4_V2_REAL_SAME_ID_RESTART_AND_MTLS 实际 PASS。
+- 新增只读 private_host_binding：固定 root-owned /opt/chezhi-private-admin/chezhi-private-unix，所有祖先目录 root-owned 无组/其他写权限，0555 普通单链接 ELF amd64 文件，稳定读取和签名发行物 helper 摘要比对。模块纳入 V2 签名文件清单。实际 hosted fixture 从准确的只读中继容器提取二进制，临时安装、正确/错误摘要核验、非特权宿主 helper 到真实 mTLS 验证。合成摘要不是正式发行者签名证据，SSH 账号/公钥/host key custody 仍 HOLD。
+- 增加真实 broker SIGKILL，检查退出137、原 Socket inode 保留、部分栈拒绝、同一容器启动因残留节点失败退出1，未自动替换节点。仅 hosted fixture 在核验精确停止容器/镜像/节点权限及 ECONNREFUSED 后执行显式测试修复，再以同一 ID 启动并验证真实宿主 helper/mTLS。没有加入生产残留节点删除命令；不证明主机掉电或 PG 崩溃恢复。新 CI 待核验；生产事务、持久化恢复授权及 SSH custody 尚未实现。

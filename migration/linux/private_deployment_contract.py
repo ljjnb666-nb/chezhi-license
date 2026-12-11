@@ -24,7 +24,8 @@ HELPER = "bin/chezhi-private-unix-linux-amd64"
 ADMIN_FILES = {"origin-ca", "tls-cert", "tls-key", "client-ca", "client-pin"}
 EXTRA_FILES = ("migration/linux/compose.private-admin-candidate.yml",
                "migration/linux/private_deployment_contract.py",
-               "migration/linux/private_runtime_adoption.py", HELPER)
+               "migration/linux/private_runtime_adoption.py",
+               "migration/linux/private_host_binding.py", HELPER)
 FILES = r.FILES + EXTRA_FILES
 PHONE_HOST = "admin.082515.online"
 SAFE_PATH = re.compile(r"/[A-Za-z0-9._/-]+")

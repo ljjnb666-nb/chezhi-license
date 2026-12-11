@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import ssl
+import stat
 import subprocess
 import sys
 import time
@@ -17,7 +18,8 @@ import compose_lifecycle_fixture as base
 import private_deployment_contract as contract
 import private_runtime_adoption as adoption
 import compose_plan as plan
-from compose_plan import require
+from compose_plan import require, Hold
+from private_host_binding import HELPER_PATH
 from host_probe_fixture import relay_exchange
 from private_unix_fixture import root_command, PEER_UID, PEER_GID, SOCKET_DIR
 
@@ -41,7 +43,8 @@ def main(root):
     require(run(["ps","-aq","--filter",label])=="" and
             run(["network","ls","-q","--filter","name=^"+plan.PROJECT+"_private$"])==""
             and run(["volume","ls","-q","--filter","name=^"+volume+"$"])==""
-            and not os.path.lexists(SOCKET_DIR), "private_v2_existing_resources")
+            and not os.path.lexists(SOCKET_DIR) and not os.path.lexists(HELPER_PATH.parent),
+            "private_v2_existing_resources")
     actual = {role:os.environ[key] for role,key in {
         "postgres":"CHEZHI_PG_IMAGE","origin":"CHEZHI_ORIGIN_IMAGE",
         "license_gateway":"CHEZHI_LICENSE_GATEWAY_IMAGE","admin_gateway":"CHEZHI_ADMIN_GATEWAY_IMAGE"}.items()}
@@ -78,7 +81,7 @@ def main(root):
     compose=["compose","-p",plan.PROJECT,"--env-file","/dev/null",
              "-f",str(here/"compose.runtime-candidate.yml"),"-f",str(here/"compose.private-admin-candidate.yml"),
              "--profile","runtime","--profile","admin"]
-    made_volume=made_socket=compose_started=False
+    made_volume=made_socket=compose_started=made_helper_dir=False
     def snapshot():
         ids=run(["ps","-aq","--no-trunc","--filter",label]).splitlines()
         containers={}
@@ -111,15 +114,30 @@ def main(root):
             except (ValueError,OSError,subprocess.SubprocessError):
                 time.sleep(.25)
         require(False,"private_v2_readiness")
-    def request(ids):
+    def helper_gate(expected, success):
+        result=subprocess.run(["/usr/bin/sudo","-n","/usr/bin/env","PYTHONDONTWRITEBYTECODE=1",
+            "PYTHONPATH="+str(here),"/usr/bin/python3","-c",
+            "import sys,private_host_binding as b; b.verify_helper_digest(sys.argv[1])",expected],
+            stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+        require((result.returncode==0)==success,"private_v2_helper_gate_rc_"+str(result.returncode))
+        if not success:
+            require(b"private_helper_digest_mismatch" in result.stderr,
+                    "private_v2_helper_negative_reason")
+    def request(ids, *, via_helper=False):
         # Reuse real mTLS probe with the new exact admin container ID.
         class Probe:
             pass
         f=Probe()
         f.env=env
+        argv=None
+        if via_helper:
+            argv=["/usr/bin/sudo","-n","/usr/bin/setpriv","--reuid",str(PEER_UID),"--regid",str(PEER_GID),
+                  "--clear-groups","--no-new-privs","--inh-caps=-all","--ambient-caps=-all","--bounding-set=-all",
+                  "/usr/bin/env","-i","SSH_ORIGINAL_COMMAND=chezhi-admin-connect-v1",str(HELPER_PATH),"connect"]
         status,_,body=relay_exchange(f,str(root/"probe-admin-ca"),manifest["hosts"]["admin"],"/login",
             container=ids["admin-gateway"],identity=(str(root/"private-client-fixture/fixture-other.pem"),
-                                                     str(root/"private-client-fixture/fixture-other.key")))
+                                                     str(root/"private-client-fixture/fixture-other.key")),
+            fixture_command=argv)
         require(status==200 and 'name="login_csrf"' in body,"private_v2_mtls_login")
     try:
         run(["volume","create","--label","com.chezhi.deployment-id="+identity,
@@ -175,7 +193,60 @@ def main(root):
         require(snapshot()==first,"private_v2_restart_structure")
         request(ids)
         print("L4_V2_REAL_SAME_ID_RESTART_AND_MTLS PASS",flush=True)
+        # Extract from the exact already-reviewed read-only container.
+        # No claimed registry/publisher provenance for this synthetic digest.
+        extracted=root/"v2-private-helper"
+        run(["cp",ids["private-unix"]+":/chezhi-private-unix",str(extracted)])
+        expected=hashlib.sha256(extracted.read_bytes()).hexdigest()
+        root_command("/usr/bin/mkdir","-m","0755",HELPER_PATH.parent)
+        made_helper_dir=True
+        root_command("/usr/bin/install","-o","0","-g","0","-m","0555",extracted,HELPER_PATH)
+        helper_gate(expected,True)
+        helper_gate("f"*64,False)
+        request(ids,via_helper=True)
+        print("L4_V2_REAL_HOST_HELPER_DIGEST_AND_MTLS PASS",flush=True)
+        # Simulate abnormal broker termination, not a host or PG crash.
+        # No production recovery policy may automatically unlink a node.
+        sock=SOCKET_DIR/"relay.sock"
+        old_sock=sock.lstat()
+        require(stat.S_ISSOCK(old_sock.st_mode),"private_v2_crash_socket")
+        broker=ids["private-unix"]
+        run(["kill","--signal","KILL",broker])
+        require(run(["wait",broker])=="137","private_v2_crash_exit")
+        try:
+            snapshot()
+        except Hold:
+            pass
+        else:
+            require(False,"private_v2_partial_stack_accepted")
+        require(os.path.samestat(old_sock,sock.lstat()),"private_v2_crash_node_changed")
+        run(["start",broker])
+        require(run(["wait",broker],timeout=10)=="1","private_v2_stale_socket_not_denied")
+        require(os.path.samestat(old_sock,sock.lstat()),"private_v2_stale_node_replaced")
+        # Only the hosted fixture owns this node. Exact stopped ID,
+        # original inode and absence of any listener are prerequisites for
+        # this explicit test-only repair; never exported as controller logic.
+        require(run(["inspect","--format","{{.State.Status}}",broker])=="exited"
+                and run(["inspect","--format","{{.Image}}",broker])==image_ids["private-unix"],
+                "private_v2_repair_container")
+        require(os.path.samestat(old_sock,sock.lstat()) and old_sock.st_uid==65535
+                and old_sock.st_gid==PEER_GID and stat.S_IMODE(old_sock.st_mode)==0o660,
+                "private_v2_repair_node")
+        probe=subprocess.run(["/usr/bin/sudo","-n","/usr/bin/python3","-c",
+            "import socket,sys,errno; s=socket.socket(socket.AF_UNIX); s.settimeout(2); "
+            "rc=s.connect_ex(sys.argv[1]); sys.exit(0 if rc==errno.ECONNREFUSED else 1)",str(sock)],
+            stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=5)
+        require(probe.returncode==0,"private_v2_stale_listener_not_proven")
+        root_command("/usr/bin/rm","--",sock)
+        run(["start",broker])
+        ready(ids)
+        require(snapshot()==first,"private_v2_repair_structure")
+        request(ids,via_helper=True)
+        print("L4_V2_REAL_BROKER_CRASH_STALE_DENIAL_EXPLICIT_FIXTURE_REPAIR PASS",flush=True)
     finally:
+        if made_helper_dir:
+            root_command("/usr/bin/rm","-f","--",HELPER_PATH)
+            root_command("/usr/bin/rmdir",HELPER_PATH.parent)
         if compose_started:
             run(compose+["down"],timeout=90)
         if made_socket:
