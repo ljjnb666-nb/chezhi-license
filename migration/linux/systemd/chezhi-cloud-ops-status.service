@@ -1,0 +1,25 @@
+[Unit]
+Description=CheZhi cloud controller read-only operational status
+# Candidate only. Requires reviewed root-owned installed code and controller.
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/chezhi/controller/ops_status.py --state-dir /var/lib/chezhi/controller
+TimeoutStartSec=20s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+InaccessiblePaths=-/run/docker.sock
+StandardOutput=journal
+StandardError=journal

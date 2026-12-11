@@ -43,15 +43,18 @@ var filterNames = map[string]bool{
 }
 
 type gate struct {
+	host string // Empty preserves the existing phone deployment hostname.
 	verify func(context.Context, string) bool
 	proxy  http.Handler
 	budget chan struct{}
 }
 
 func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	host := g.host
+	if host == "" { host = edgeHost }
 	w.Header().Set("Cache-Control", "private, no-store, max-age=0")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if r.TLS == nil || r.Host != edgeHost || !allowedRoute(r) {
+	if r.TLS == nil || r.Host != host || !allowedRoute(r) {
 		http.NotFound(w, r)
 		return
 	}
@@ -76,7 +79,7 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		origins := r.Header.Values("Origin")
 		sites := r.Header.Values("Sec-Fetch-Site")
-		if len(origins) != 1 || origins[0] != "https://"+edgeHost ||
+		if len(origins) != 1 || origins[0] != "https://"+host ||
 			(len(sites) > 0 && (len(sites) != 1 || sites[0] != "same-origin")) {
 			http.Error(w, "invalid origin", http.StatusForbidden)
 			return
@@ -320,8 +323,49 @@ func sourceProxy(roots *x509.CertPool) *httputil.ReverseProxy {
 	}
 }
 
+// Exact DNS host only; no wildcard, port, URL, IP literal or case folding.
+func validManagementHost(host string) bool {
+	if len(host) > 253 || !strings.Contains(host, ".") || net.ParseIP(host) != nil {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if !teamName.MatchString(label) { return false }
+	}
+	return true
+}
+
+// This file-based alternative avoids putting Access identity configuration
+// in container arguments/environment. Legacy phone arguments remain supported.
+func readAccessConfig(path string) (string, string, string, error) {
+	invalid := errors.New("invalid private Access configuration")
+	if !filepath.IsAbs(path) { return "", "", "", invalid }
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 1024 {
+		return "", "", "", invalid
+	}
+	f, err := os.Open(path)
+	if err != nil { return "", "", "", invalid }
+	defer f.Close()
+	actual, err := f.Stat()
+	if err != nil || !os.SameFile(info, actual) || !actual.Mode().IsRegular() || actual.Mode().Perm() != 0600 {
+		return "", "", "", invalid
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 1025))
+	if err != nil || len(data) > 1024 { return "", "", "", invalid }
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(lines) != 3 { return "", "", "", invalid }
+	for _, line := range lines {
+		if line == "" || strings.TrimSpace(line) != line || strings.ContainsAny(line, "\r\x00") {
+			return "", "", "", invalid
+		}
+	}
+	return lines[0], lines[1], lines[2], nil
+}
+
 func main() {
-	var team, audience, email, ca, cert, key string
+	var team, audience, email, ca, cert, key, config, host string
+	flag.StringVar(&config, "access-config", "", "private three-line Access configuration file")
+	flag.StringVar(&host, "edge-host", edgeHost, "exact management DNS hostname")
 	flag.StringVar(&team, "team", "", "Cloudflare Access team name")
 	flag.StringVar(&audience, "audience", "", "Cloudflare Access application audience")
 	flag.StringVar(&email, "allow-email", "", "single approved Access email")
@@ -329,6 +373,24 @@ func main() {
 	flag.StringVar(&cert, "cert", "", "management gateway leaf certificate")
 	flag.StringVar(&key, "key", "", "management gateway private key")
 	flag.Parse()
+	if !validManagementHost(host) { log.Fatal("invalid management hostname") }
+	if config != "" {
+		mixed := false
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "team" || f.Name == "audience" || f.Name == "allow-email" { mixed = true }
+		})
+		if mixed { log.Fatal("mixed Access configuration sources") }
+		var err error
+		team, audience, email, err = readAccessConfig(config)
+		if err != nil { log.Fatal("invalid private Access configuration") }
+	}
+	if host != edgeHost || config != "" {
+		pair, err := tls.LoadX509KeyPair(cert, key)
+		if err != nil || pair.Leaf == nil || pair.Leaf.VerifyHostname(host) != nil ||
+			time.Now().Before(pair.Leaf.NotBefore) || time.Now().After(pair.Leaf.NotAfter) {
+			log.Fatal("management certificate does not cover the configured hostname")
+		}
+	}
 	check, err := accessVerifier(team, audience, email)
 	if err != nil {
 		log.Fatal("invalid Access configuration")
@@ -338,7 +400,7 @@ func main() {
 	if err != nil || !roots.AppendCertsFromPEM(pem) {
 		log.Fatal("invalid management upstream trust file")
 	}
-	server := &http.Server{Addr: "127.0.0.1:18447", Handler: &gate{verify: check, proxy: sourceProxy(roots), budget: make(chan struct{}, 4)},
+	server := &http.Server{Addr: "127.0.0.1:18447", Handler: &gate{host: host, verify: check, proxy: sourceProxy(roots), budget: make(chan struct{}, 4)},
 		ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 		ErrorLog: log.New(io.Discard, "", 0)}
