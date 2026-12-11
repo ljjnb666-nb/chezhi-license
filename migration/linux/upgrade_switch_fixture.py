@@ -11,6 +11,9 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
+
+import cloud_upgrade_adapter as driver
 
 import compose_lifecycle_fixture as base
 from compose_install_fixture import Install
@@ -36,23 +39,7 @@ def candidate_tag():
 
 
 def state_at(count):
-    # State after count acknowledged operations.
-    states=dict.fromkeys(ROLES,"running")
-    if count>STEPS.index("stop_gateways"):
-        states.update({"license-gateway":"exited","admin-gateway":"exited"})
-    if count>STEPS.index("stop_origin"):
-        states["origin"]="exited"
-    if count>STEPS.index("stop_database"):
-        states["postgres"]="exited"
-    if count>SWITCH:
-        states["origin"]="created"
-    if count>STEPS.index("start_database"):
-        states["postgres"]="running"
-    if count>STEPS.index("start_origin"):
-        states["origin"]="running"
-    if count>STEPS.index("start_gateways"):
-        states.update({"license-gateway":"running","admin-gateway":"running"})
-    return states
+    return driver.states_at(count,("origin",))
 
 
 class Upgrade:
@@ -85,7 +72,7 @@ class Upgrade:
         require(self.f.run(["image","inspect","--format","{{.Id}}",candidate_tag()])==self.meta["candidate_id"],
                 "upgrade_fixture_candidate_changed")
 
-    def inspect(self,count):
+    def inspect(self,count,override=None):
         f=self.f
         images=self.new_images if count>SWITCH else self.old_images
         ids=f.run(["ps","-aq","--no-trunc","--filter","label=com.docker.compose.project="+f.project]).splitlines()
@@ -110,7 +97,7 @@ class Upgrade:
             images,containers,net,allow_partial=True,allow_upgrade_created=True)
         result["image_ids"]=images
         found=result["container_ids"]
-        require(result["states"]==state_at(count),"upgrade_fixture_state")
+        require(result["states"]==(state_at(count) if override is None else override),"upgrade_fixture_state")
         require(set(f.run(["ps","-aq","--no-trunc","--filter","volume="+f.env["CHEZHI_PG_VOLUME"]]).splitlines())
                 =={self.old_ids["postgres"]},"upgrade_fixture_volume_users")
         if count<=SWITCH:
@@ -118,7 +105,7 @@ class Upgrade:
         else:
             require(all(found[r]==self.old_ids[r] for r in ROLES if r!="origin") and
                     found["origin"] not in self.old_ids.values(),"upgrade_fixture_replaced_ids")
-            if count==SWITCH+1:
+            if count==SWITCH+1 and override is None:
                 switch.verify_replacement(self.old_ids,result,("origin",),images)
             require(self.pinned_new_ids is None or found==self.pinned_new_ids,
                     "upgrade_fixture_candidate_replaced")
@@ -173,76 +160,146 @@ class Upgrade:
                 "upgrade_fixture_pair_hold")
         return result["evidence_sha256"]
 
-    def receipt(self,step,ids):
-        if step=="verify_paired_backup":
-            return self.pair_receipt()
-        return base.digest([self.binding,step,self.meta,ids])
 
-    def revalidate(self,record):
-        require(record["operation"]=="upgrade" and
-                tuple(record[k] for k in ("transaction_id","deployment_id","manifest_sha256"))==self.binding,
-                "upgrade_fixture_binding")
-        count=len(record["receipts"])+(record["phase"]=="pending")
-        ids=self.inspect(count)
-        for i,item in enumerate(record["receipts"]):
-            expected=self.old_ids if i<SWITCH else ids
-            require(item["evidence_sha256"]==self.receipt(item["step"],expected),
-                    "upgrade_fixture_receipt_changed")
-        if state_at(count)["postgres"]=="running":
-            self.database()
-            if state_at(count)["origin"]=="exited":
-                self.no_writers()
-        else:
-            self.offline(count)
-        return ids
+class AwaitPair(InterruptedError):
+    pass
 
-    def apply(self,step,binding):
-        require(binding==self.binding,"upgrade_fixture_binding")
-        self.verify_candidate()
-        i=STEPS.index(step)
-        ids=self.inspect(i)
+
+class LostSwitch(InterruptedError):
+    pass
+
+
+def expected(meta):
+    tid,dep,manifest=meta["binding"]
+    return dict(host_sha256=base.digest(["hosted-only",dep]),database_sha256=meta["db_digest"],
+                system_identifier=meta["system_id"],deployment_id=dep,transaction_id=tid,
+                previous_transaction_id=meta["predecessor"]["transaction_id"],
+                old_manifest_sha256=manifest,old_ids=meta["old_ids"],transition=transition(meta))
+
+
+class HostedAdapter(driver.CloudUpgrade):
+    """Use the real driver, receipt/revalidation and lifecycle effects.
+
+    Only the hosted scope-specific Docker inventory/Compose replacement,
+    external pair verification and test trust hooks differ from production.
+    Never instantiate this class outside the disposable GitHub runner.
+    """
+    def __init__(self,helper,*,interrupt_switch=False):
+        self.helper=helper
+        self.expected=expected(helper.meta)
+        self.binding=helper.binding
+        self.transition=self.expected["transition"]
+        self.old_ids=dict(helper.old_ids)
+        self.changed=("origin",)
+        self.interrupt_switch=interrupt_switch
+        self.effects=[]
+        self.clock=lambda:int(time.time())
+        self.fence_check=lambda:base.fixture_scope(helper.root,os.environ)==helper.f.project
+        self.gateway_check=lambda ids:helper.f.eventually(lambda:
+            helper.f.gateway_status(False)=="404" and helper.f.gateway_status(True)=="403")
+
+    def trusted(self):
+        self.helper.verify_candidate()
+        require(self.fence_check() is True,"upgrade_fixture_scope")
+        for role,tag in self.helper.f.images.items():
+            require(self.helper.f.run(["image","inspect","--format","{{.Id}}",tag])==
+                    self.helper.old_images[role],"upgrade_fixture_source_image_changed")
+
+    def prior_check(self,journal,prior):
+        require(journal.live and prior==self.helper.meta["predecessor"],"upgrade_fixture_prior")
+        f=self.helper.f
+        f.ids=dict(self.old_ids)
+        f.deployment_id=self.binding[1]
+        f.manifest=self.binding[2]
+        # The exact predecessor is either live or archived under this lock;
+        # the existing fixture verifier walks its entire historical chain.
+        require(journal.read()==prior or
+                txn.archive_record(journal.directory,prior["transaction_id"])==prior,
+                "upgrade_fixture_prior_archive")
+        base.verify_install_lineage(f,SimpleNamespace(read=lambda:prior,directory=journal.directory))
+        return True
+
+    def inventory(self,count,override=None):
+        return self.helper.inspect(count,override)
+
+    def offline(self,count):
+        self.helper.offline(count)
+
+    def command(self,args):
+        f=self.helper.f
+        if args[0]=="exec" and len(args)>3 and args[2]=="/chezhi-server":
+            result=[]
+            def probe():
+                value=f.run(args,timeout=30,allow_failure=True)
+                if value is None:
+                    return False
+                result[:]=[value]
+                return True
+            return result[0] if f.eventually(probe) else None
+        return f.run(args,timeout=55 if args[0] in ("start","stop") else 45,allow_failure=True)
+
+    def pair(self):
+        # The shell has already captured and independently restored the exact
+        # fresh pair while the shared controller remains in pending intent.
+        return {},self.helper.pair_receipt()
+
+    def pair_capture(self,binding):
+        require(binding==self.binding,"upgrade_fixture_pair_binding")
+        raise AwaitPair("hosted external capture boundary")
+
+    def apply(self,journal,step,binding,authorized):
         self.effects.append(step)
-        actions={"stop_gateways":("stop",tuple(reversed(ROLES[2:]))),
-                 "stop_origin":("stop",("origin",)),"stop_database":("stop",("postgres",)),
-                 "start_database":("start",("postgres",)),"start_origin":("start",("origin",)),
-                 "start_gateways":("start",ROLES[2:])}
-        if step=="switch_runtime":
-            self.offline(i)
-            self.pair_receipt()
-            self.f.env["CHEZHI_ORIGIN_IMAGE"]=candidate_tag()
-            self.f.run(self.f.compose+switch.switch_args(("origin",)),timeout=120)
-        elif step in actions:
-            if step=="stop_database":
-                self.no_writers()
-                self.pair_receipt()
-            if step=="start_database":
-                self.offline(i)
-            verb,roles=actions[step]
-            for role in roles:
-                self.f.run(container_action(verb,role,ids[role]),timeout=55)
+        if step!="switch_runtime":
+            return super().apply(journal,step,binding,authorized)
+        self.trusted()
+        require(authorized() and binding==self.binding,"upgrade_fixture_switch_authorized")
+        self.offline(SWITCH)
+        require(journal.read()["receipts"][PAIR]["evidence_sha256"]==self.pair()[1],
+                "upgrade_fixture_switch_pair")
+        self.helper.f.env["CHEZHI_ORIGIN_IMAGE"]=candidate_tag()
+        self.helper.f.run(self.helper.f.compose+switch.switch_args(self.changed),timeout=120)
+        self.offline(SWITCH+1)
+        if self.interrupt_switch:
+            raise LostSwitch("hosted lost switch acknowledgement")
 
-    def observe(self,step,binding):
-        require(binding==self.binding,"upgrade_fixture_binding")
-        count=STEPS.index(step)+1
-        ids=self.inspect(count)
-        if step in ("verify_identity","verify_database","start_database"):
-            self.database()
-        if step in ("verify_writers_quiesced","verify_paired_backup"):
-            self.database()
-            self.no_writers()
-        if step in ("stop_database","verify_stopped","switch_runtime"):
-            self.offline(count)
-        if step in ("start_origin","verify_origin"):
-            require(self.f.eventually(lambda:self.f.run(["exec",ids["origin"],"/chezhi-server","health-probe"],
-                    allow_failure=True) is not None),"upgrade_fixture_origin_health")
-            require(self.f.run(["exec",ids["origin"],"/chezhi-server","db-check","--runtime"]) is not None,
-                    "upgrade_fixture_origin_db")
-        if step in ("start_gateways","verify_gateways"):
-            require(self.f.eventually(lambda:self.f.gateway_status(False)=="404" and
-                    self.f.gateway_status(True)=="403"),"upgrade_fixture_gateway_health")
-            self.database()
-        return self.receipt(step,ids)
+    def observe(self,journal,step,binding,authorized):
+        if step!="switch_runtime":
+            return super().observe(journal,step,binding,authorized)
+        self.trusted()
+        require(authorized() and binding==self.binding,"upgrade_fixture_switch_observe")
+        self.offline(SWITCH+1)
+        return self.receipt(step,self.inventory(SWITCH+1),journal.read())
 
+
+def run_driver(root,adapter,resume):
+    keydir=root/"upgrade-permit"
+    raw=trust.read_regular(keydir/"permit",8192,private=True)
+    sig=trust.read_regular(keydir/"signature",64,private=True)
+    pub=trust.read_regular(keydir/"public.der",44,private=True)
+    # Public pin is created only in this isolated runner, not a production pin.
+    pin=trust.read_regular(keydir/"pin",64,private=True).decode("ascii")
+    return driver.execute(str(root/"controller"),raw,sig,pub,pin,adapter.expected,adapter,resume=resume)
+
+
+def create_permit(root,context):
+    directory=root/"upgrade-permit"
+    directory.mkdir(mode=0o700)
+    key=directory/"key"
+    pub=directory/"public.der"
+    raw=directory/"permit"
+    sig=directory/"signature"
+    def ssl(*args):
+        subprocess.run(["/usr/bin/openssl",*args],check=True,stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL,timeout=10)
+    ssl("genpkey","-algorithm","ED25519","-out",str(key))
+    ssl("pkey","-in",str(key),"-pubout","-outform","DER","-out",str(pub))
+    now=int(time.time())
+    raw.write_text(json.dumps(dict(schema=driver.SCHEMA,**context,issued_at=now-1,expires_at=now+899)))
+    ssl("pkeyutl","-sign","-inkey",str(key),"-rawin","-in",str(raw),"-out",str(sig))
+    (directory/"pin").write_text(trust.sha(pub.read_bytes()))
+    for path in (raw,pub,sig,directory/"pin"):
+        path.chmod(0o600)
+    key.unlink()
 
 def prepare(root,tid):
     f=base.Fixture(root)
@@ -258,13 +315,18 @@ def prepare(root,tid):
         meta=dict(binding=[tid,f.deployment_id,f.manifest],old_ids=f.ids,old_images=f.image_ids,
                   candidate_id=f.run(["image","inspect","--format","{{.Id}}",candidate_tag()]),
                   db_digest=f.trusted_db_digest,system_id=f.system_id,predecessor=predecessor)
-        a=Upgrade(root,meta)
+        a=HostedAdapter(Upgrade(root,meta))
         txn.save_private_json(original.directory,meta,META)
-        original.begin_upgrade(predecessor["transaction_id"],*a.binding,transition(meta))
-        for _ in range(PAIR):
-            original.advance(*a.binding,a.apply,a.observe)
-        require(original.read()["phase"]=="ready" and len(original.read()["receipts"])==PAIR,
-                "upgrade_fixture_pair_boundary")
+        create_permit(root,a.expected)
+    try:
+        run_driver(root,a,False)
+    except AwaitPair:
+        with txn.locked(str(root/"controller")) as journal:
+            record=journal.read()
+            require(record["phase"]=="pending" and len(record["receipts"])==PAIR,
+                    "upgrade_fixture_pair_boundary")
+    else:
+        raise Hold("upgrade_fixture_pair_pause_missing")
     print("compose_upgrade_journal_quiesced_before_pair PASS",flush=True)
 
 
@@ -282,61 +344,44 @@ def transition(meta):
 def finish(root,pair,resume):
     path=root/"controller"
     meta=json.loads(trust.read_regular(path/META,16384,private=True))
-    a=Upgrade(root,meta,pair)
+    a=HostedAdapter(Upgrade(root,meta,pair),interrupt_switch=not resume)
     with txn.locked(str(path)) as journal:
-        require(txn.archive_record(journal.directory,meta["predecessor"]["transaction_id"])==meta["predecessor"],
-                "upgrade_fixture_predecessor_changed")
         record=journal.read()
-        require(record.get("upgrade_transition")==transition(meta) and
-                record.get("previous_transaction_id")==meta["predecessor"]["transaction_id"],
-                "upgrade_fixture_transition_changed")
-        ids=a.revalidate(record)
+        require(record["phase"]=="pending" and len(record["receipts"])==(SWITCH if resume else PAIR),
+                "upgrade_fixture_resume_boundary")
         if resume:
-            require(record["phase"]=="pending" and len(record["receipts"])==SWITCH,
-                    "upgrade_fixture_resume_boundary")
-            def reject(*_):
-                raise AssertionError("pending upgrade replayed")
-            try:
-                journal.advance(*a.binding,reject,reject)
-            except Hold as exc:
-                require(str(exc)=="journal_pending_requires_reconciliation","upgrade_fixture_replay_hold")
-            else:
-                raise Hold("upgrade_fixture_replay_accepted")
-            journal.reconcile(*a.binding,a.observe)
-            require(not a.effects and a.inspect(SWITCH+1)==ids,"upgrade_fixture_switch_replayed")
-            print("compose_upgrade_switch_observe_without_replay PASS",flush=True)
-        else:
-            require(record["phase"]=="ready" and len(record["receipts"])==PAIR,
-                    "upgrade_fixture_finish_boundary")
-            def lost_ack(step,binding):
-                a.apply(step,binding)
-                if step=="switch_runtime":
-                    raise InterruptedError("hosted lost switch acknowledgement")
-            try:
-                while journal.read()["phase"]=="ready":
-                    journal.advance(*a.binding,lost_ack,a.observe)
-            except InterruptedError:
-                pending=journal.read()
-                require(pending["phase"]=="pending" and len(pending["receipts"])==SWITCH,
+            ids=a.inventory(SWITCH+1)
+    if not resume:
+        try:
+            run_driver(root,a,True)
+        except LostSwitch:
+            with txn.locked(str(path)) as journal:
+                record=journal.read()
+                require(record["phase"]=="pending" and len(record["receipts"])==SWITCH,
                         "upgrade_fixture_pending_switch")
-                a.offline(SWITCH+1)
-                print("compose_upgrade_offline_application_switch PASS",flush=True)
-            else:
-                raise Hold("upgrade_fixture_interruption_missing")
+            print("compose_upgrade_offline_application_switch PASS",flush=True)
             return
-        while journal.read()["phase"]=="ready":
-            journal.advance(*a.binding,a.apply,a.observe)
-        committed=journal.read()
-        require(committed["phase"]=="committed" and a.revalidate(committed)==ids
-                and contract.rollback_policy(committed)["state"]=="forward_recovery_only",
-                "upgrade_fixture_final_identity")
-        require(a.effects==list(STEPS[SWITCH+1:]),"upgrade_fixture_unexpected_effects")
-        print("compose_upgrade_restart_same_postgres_and_gateway_health PASS",flush=True)
-        require(committed["upgrade_transition"]["new_sequence"]==2 and
+        raise Hold("upgrade_fixture_interruption_missing")
+    try:
+        run_driver(root,a,False)
+    except Hold as exc:
+        require(str(exc)=="cloud_upgrade_resume_required","upgrade_fixture_replay_hold")
+    else:
+        raise Hold("upgrade_fixture_replay_accepted")
+    require(not a.effects,"upgrade_fixture_replay_effect")
+    committed=run_driver(root,a,True)
+    require(committed["phase"]=="committed" and a.inventory(len(STEPS))==ids
+            and contract.rollback_policy(committed)["state"]=="forward_recovery_only"
+            and a.effects==list(STEPS[SWITCH+1:]),"upgrade_fixture_final_identity")
+    with txn.locked(str(path)) as journal:
+        require(committed==journal.read() and
                 txn.archive_record(journal.directory,meta["predecessor"]["transaction_id"])==meta["predecessor"],
                 "upgrade_fixture_archived_transition")
-        print("compose_upgrade_full_journal_cold_resume PASS",flush=True)
-        print("compose_upgrade_canonical_controller_rotation PASS",flush=True)
+    print("compose_upgrade_switch_observe_without_replay PASS",flush=True)
+    print("compose_upgrade_restart_same_postgres_and_gateway_health PASS",flush=True)
+    print("compose_upgrade_full_journal_cold_resume PASS",flush=True)
+    print("compose_upgrade_canonical_controller_rotation PASS",flush=True)
+    print("compose_upgrade_signed_driver_real_lifecycle PASS",flush=True)
 
 
 if __name__=="__main__":

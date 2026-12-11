@@ -277,7 +277,8 @@ read -r deployment_id manifest_digest < <(python3 - "$root/controller/transactio
 import json,sys
 with open(sys.argv[1]) as f:
     data=json.load(f)
-assert data["phase"] == "ready" and data["operation"] == "upgrade" and data["upgrade_transition"]["new_sequence"] == 2
+assert data["phase"] == "pending" and data["operation"] == "upgrade" and data["upgrade_transition"]["new_sequence"] == 2
+assert len(data["receipts"]) == 6
 print(data["deployment_id"],data["manifest_sha256"])
 PY
 )
