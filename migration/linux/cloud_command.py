@@ -38,14 +38,23 @@ def local_command(args):
 
 def verify_lineage(journal,record,ids,db_digest,system_id,binding,*,
                    activation_proofs=None,review_key=None,review_key_pin=None,
-                   host_sha256=None,release_pin=None):
+                   host_sha256=None,release_pin=None,upgrade_predecessor=False):
     """Walk the actual locked controller archive to the initial install.
 
     Verify every recorded receipt, not just the most recent one. This is local
     journal integrity under trusted custody, not a signature over history.
     """
-    require(journal.live and journal.read()==record and record is not None,
+    require(journal.live and record is not None and type(upgrade_predecessor) is bool,
             "cloud_command_lineage_record")
+    current=journal.read()
+    # Only the exact committed, archived predecessor of the current upgrade
+    # can be checked instead of the live record. Never accept arbitrary history.
+    if current!=record:
+        require(upgrade_predecessor and current is not None and current["operation"]=="upgrade"
+                and current.get("previous_transaction_id")==record["transaction_id"]
+                and record["phase"]=="committed" and txn.predecessor_matches(record,current)
+                and txn.archive_record(journal.directory,record["transaction_id"])==record,
+                "cloud_command_lineage_record")
     seen=set()
     manifest=binding[2]
     ids=dict(ids)

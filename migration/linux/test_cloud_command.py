@@ -47,6 +47,28 @@ class LineageTests(unittest.TestCase):
             with self.assertRaisesRegex(Hold,"cloud_command_install_receipt"):
                 c.verify_lineage(journal,record,IDS,DB,SYSTEM,stopped)
 
+    def test_only_current_upgrade_predecessor_can_anchor_history(self):
+        with txn.locked(self.path) as journal:
+            stopped=self.seed(journal)
+            running=("8"*32,*B[1:])
+            journal.begin_next(stopped[0],*running,"start")
+            while journal.read()["phase"]=="ready":
+                journal.advance(*running,lambda *_:None,
+                                lambda s,ctx:c.lifecycle.digest([ctx,s,IDS,DB,SYSTEM]))
+            previous=journal.read()
+            transition=dict(old_release_sha256="1"*64,new_release_sha256="2"*64,
+                            new_manifest_sha256="3"*64,old_sequence=1,new_sequence=2,
+                            compatibility_sha256="4"*64)
+            upgrade=("9"*32,*B[1:])
+            journal.begin_upgrade(running[0],*upgrade,transition)
+            with self.assertRaises(Hold):
+                c.verify_lineage(journal,previous,IDS,DB,SYSTEM,running)
+            self.assertEqual(c.verify_lineage(journal,previous,IDS,DB,SYSTEM,running,
+                             upgrade_predecessor=True),B[0])
+            with self.assertRaises(Hold):
+                c.verify_lineage(journal,txn.archive_record(journal.directory,stopped[0]),
+                                 IDS,DB,SYSTEM,stopped,upgrade_predecessor=True)
+
     def test_missing_archive_holds(self):
         with txn.locked(self.path) as journal:
             stopped=self.seed(journal)

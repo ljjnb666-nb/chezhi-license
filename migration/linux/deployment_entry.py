@@ -72,7 +72,7 @@ def prepare(release,manifest,manifest_sha256,database_sha256,state_dir,command,*
         require(lifecycle in ("running","exited"),"deployment_lifecycle_unknown")
         if controller["state"]!="uninitialized":
             require((lifecycle=="running" and controller["state"]=="recorded" and
-                     controller["lifecycle"] in ("install_recorded","start_recorded")) or
+                     controller["lifecycle"] in ("install_recorded","start_recorded","activation_recorded")) or
                     (lifecycle=="exited" and controller["state"]=="maintenance" and
                      controller["lifecycle"]=="stop_recorded"),"deployment_controller_inventory_mismatch")
     verified=False

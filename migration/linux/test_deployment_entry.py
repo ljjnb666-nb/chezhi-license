@@ -88,6 +88,13 @@ class PrepareTests(unittest.TestCase):
         self.assertNotIn(self.db["system_identifier"],json.dumps(report))
         self.assertIn(e.database.QUERY,[c.args[0][-1] for c in self.command.call_args_list])
 
+    def test_activated_candidate_can_plan_stop(self):
+        self.controller.return_value={"state":"recorded","lifecycle":"activation_recorded"}
+        report=self.check()
+        self.assertEqual(report["state"],"preflight_verified")
+        self.assertEqual(e.operation_plan(report,"stop")["steps"],list(e.txn.PLANS["stop"]))
+        self.assertFalse(report["deployment_authorized"])
+
     def test_preprovisioned_and_stopped_remain_partial(self):
         self.controller.return_value={"state":"uninitialized"}
         self.command.side_effect=None
