@@ -36,3 +36,9 @@
 - 实际基线原 `web/index.html`、`web/server-ops.html`、`web/admin-ui.js`、登录及用户预览；原 ops handler 默认读取手机 `.chezhi-m9/snapshot.json`。云端独立资产目录 `web/cloud/`，由 `cloud_admin_ui` 构建标签固定选择，Linux Dockerfile.services 编译选用；默认 build 继续嵌入原资产。独立中文标题/标识，保留已批准布局、业务表单、路由、角色与 CSP。手机页面源码不改，手机分支不改，不通过查询参数切换。
 - 云端服务器管理页在 U2 可信采集器接入前明确“未接入/未核验”，不读取旧手机快照，不展示虚构指标，不配置面板地址，不新增控制 API。原 owner-only 路由与 GET 边界保留。
 - CI 保留原浏览器矩阵，新增 cloud tag 编译、云端独立模板及隔离测试、真实 Chromium 矩阵与单独截图 artifact。新 CI 待验；尚未完成 U1 全量动态业务文案审查或 U2/U3 实时采集和真实主机验收。
+
+### U1 隔离基础验收冻结 / U2 宿主资源采集候选
+
+- `0675275f7f0143f6dc3446c30fe3c3ddfad2e36d` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48827688285) 15/15 PASS；[Chromium](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48827688285/job/150133297516) 两套页面矩阵合计 334 条 PASS UI / PASS secondary tab，云端独立截图 artifact 16546660863。真实五容器安装/升级/激活回归 PASS。U1 隔离基础工程通过，动态业务文案仍待审查。
+- 新增 `cloud_host_resources.py`，在 Linux 宿主非 root 运行，不执行子进程、不访问 Docker/DB/网络，不读取 machine-id/hostname、密钥、环境或业务日志。只输出固定 `chezhi.cloud.host-resources.v1` JSON：独立预置非零 32hex 节点标识、UTC Unix 采样时间、CPU busy basis points（250ms 两次 /proc/stat，guest 不重复计数）、MemAvailable/total、根文件系统可用/总字节、uptime、非回环接口合计收发字节每秒（接口变化、单接口计数回退或窗口异常返回 null）。非回环合计包括虚拟接口，不等同公网流量或账单；根盘不代表独立数据卷；节点 ID 不证明宿主真实性。异常/缺失以 null 区别真实 0。
+- 仅 stdout，尚无定时任务、原子发布/只读 mount、Go 严格消费及新鲜度核验、Docker 服务状态或真实备份状态接续。当前 UI 继续显示未接入，未将 runner 采样当作生产指标。新 CI 真实非 root Linux 采样与异常输入回归待验；未配置生产主机。

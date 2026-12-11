@@ -36,6 +36,12 @@ jobs:
         env:
           CHEZHI_REQUIRE_PRIVATE_COMPOSE: '1'
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/linux -v
+      - name: Actual unprivileged cloud host resource sampling
+        run: |
+          test "$(id -u)" != 0
+          CHEZHI_REQUIRE_REAL_HOST_METRICS=1 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/linux -p test_cloud_host_resources.py -v
+          PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/cloud_host_resources.py --node-id bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb > "$RUNNER_TEMP/cloud-host-sample.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schema"]=="chezhi.cloud.host-resources.v1" and d["node_id"]=="b"*32' "$RUNNER_TEMP/cloud-host-sample.json"
       - name: Read-only operational monitoring unit contract
         run: |
           set -euo pipefail
