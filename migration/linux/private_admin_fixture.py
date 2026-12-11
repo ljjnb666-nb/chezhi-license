@@ -17,6 +17,7 @@ import time
 import compose_lifecycle_fixture as base
 from compose_plan import require
 from host_probe_fixture import relay_exchange
+from private_unix_fixture import verify_unix_transport
 
 
 def openssl(*args):
@@ -268,6 +269,7 @@ def main(root):
         require(status == 303 and headers.get("Location") == "/login", "private_admin_replacement_logout")
         reject_identity(valid)
         print("L4_PRIVATE_ROTATION_OLD_CERT_AND_SESSIONS_DENIED_NEW_OWNER_PASS", flush=True)
+        verify_unix_transport(f, ca, host, other)
     finally:
         # Only the unique disposable container is removed. Original exact ID
         # is restored, even when a negative assertion fails.

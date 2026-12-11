@@ -115,7 +115,7 @@ func serve(listener *net.UnixListener, approved uint32, dial dialer) error {
 func broker(peer string) error {
 	uid,err:=strconv.ParseUint(peer,10,32)
 	if err!=nil || strconv.FormatUint(uid,10)!=peer || uid<1000 || uid>=65534 ||
-		os.Geteuid()!=brokerUID || os.Getegid()==0 || os.Getegid()==65534 || os.Getegid()==65535 {
+		os.Geteuid()!=brokerUID || os.Getegid()==0 || os.Getegid()>=65534 {
 		return errDenied
 	}
 	unix.Umask(0077)
@@ -130,7 +130,8 @@ func broker(peer string) error {
 }
 
 func connect(path string,expectedUID int,original string,in io.Reader,out io.Writer) error {
-	if original!=command || os.Geteuid()==0 || os.Geteuid()==expectedUID{return errDenied}
+	if original!=command || os.Geteuid()<1000 || os.Geteuid()>=65534 ||
+		os.Geteuid()==expectedUID || os.Getegid()==0 || os.Getegid()>=65534{return errDenied}
 	if !safeNode(filepath.Dir(path),0750,expectedUID,os.Getegid(),true) ||
 		!safeNode(path,0660,expectedUID,os.Getegid(),false){return errDenied}
 	raw,err:=net.DialTimeout("unix",path,3*time.Second)
