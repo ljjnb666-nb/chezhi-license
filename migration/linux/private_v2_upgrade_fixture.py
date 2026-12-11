@@ -99,10 +99,9 @@ def verify_upgrade(root,manifest,ids,images,run,snapshot,compose,env,check_input
         require(restored_ids["postgres"]==ids["postgres"] and restored_ids["private-unix"]==ids["private-unix"],
                 "private_upgrade_fixture_fixed_ids")
         print("L4_V2_REAL_OFFLINE_SWITCH_AND_PRESTART_SWITCHBACK PASS",flush=True)
-        # A second explicit forward switch in the isolated fixture.
-        current=switch(new_manifest,new_images,restored_ids,candidate)
-        require(policy_at("start_database","pending")=="forward_recovery_only",
-                "private_upgrade_fixture_pending_start_policy")
+        # Return the reviewed OLD image to a healthy running state before
+        # starting the separate durable upgrade rehearsal.
+        current=restored_ids
         for role in adoption.ROLES:
             run(["start",current[role]],timeout=45)
             if role=="postgres":
@@ -120,11 +119,12 @@ def verify_upgrade(root,manifest,ids,images,run,snapshot,compose,env,check_input
                         require(time.monotonic()<deadline,"private_upgrade_fixture_origin_ready")
                         time.sleep(.25)
         check_inputs(True)
-        require(online(current)==system_id and inspect(new_manifest,new_images)["container_ids"]==current,
-                "private_upgrade_fixture_final_identity")
+        require(online(current)==system_id and inspect(manifest,images)["container_ids"]==current,
+                "private_upgrade_fixture_switchback_identity")
         request(current)
-        print("L4_V2_REAL_FORWARD_SWITCH_SAME_DB_AND_MTLS PASS",flush=True)
-        print("L4_V2_PENDING_START_FORWARD_ONLY_POLICY PASS",flush=True)
+        from private_v2_upgrade_journal_fixture import verify_durable_upgrade
+        verify_durable_upgrade(root,manifest,new_manifest,old_release,new_release,current,images,new_images,
+            run,inspect,offline,online,compose,env,check_inputs,request,candidate,db_pin,system_id)
     finally:
         # Outer fixture owns Compose teardown. Keep candidate image present
         # until the container is removed by that teardown.

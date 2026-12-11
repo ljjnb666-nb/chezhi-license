@@ -159,3 +159,10 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 - `d23881f47a16e21f3da15cca90be3843e0658535` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48807808890) 15/15 PASS；[日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48807808890/job/150062830353) L4_V2_REAL_SIGNED_STOP_NEGATIVE_AND_NO_REPLAY、L4_V2_REAL_SIGNED_START_NEGATIVE_AND_NO_REPLAY、L4_V2_REAL_SSH_PINNED_ACCOUNT_CONFIG_KEY_AND_MTLS 实际 PASS。
 - 新增 private_upgrade V2 同 schema app-only 契约：仅 origin/license/admin 镜像可变，PG18/backup/rehearsal/private-unix/helper/Compose/策略/存储保持不变；严格前向序列、镜像 ID 与 reference 一致变化、精确 stopped-only replacement；显式启用 created 检查且默认 adoption 不变。复用旧 rollback_policy，pending start_database 即 forward recovery only。模块加入 V2 signed file inventory。
 - hosted-only 合成冷克隆真实 Compose 演练：metadata-only origin 候选，停止五角色、离线 PG identity、仅替换 origin 且未启动、显式切回旧镜像、再前向替换并启动、检查原 PG ID/完整 DB baseline/mTLS；没有更换数据库或真实数据覆盖。该 fixture 不声称生产签名/新业务版本/新鲜备份 custody/持久化升级事务已验收，未实现生产自动回滚或首次安装。新 CI 待验。
+
+### L4.3 离线替换冻结与真实备份/签名持久化升级候选
+
+- `4f537208367f9b4588e9550975015cdb37ea2bb8` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48809964421) 15/15 PASS；[日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48809964421/job/150070401300) L4_V2_REAL_OFFLINE_SWITCH_AND_PRESTART_SWITCHBACK、L4_V2_REAL_FORWARD_SWITCH_SAME_DB_AND_MTLS、L4_V2_PENDING_START_FORWARD_ONLY_POLICY 实际 PASS。
+- 新增 V2 五角色签名升级 driver，复用 L2 journal upgrade plan/独占锁/历史归档/rollback policy；固定五角色身份、短期 permit、独立 authority pins、配对备份 receipt、离线切换后只读观察、禁止不确定动作重放；trust/健康/备份/实际 switch callbacks 仍须由 reviewed host integration 实现。模块纳入 V2 release inventory。
+- Hosted-only 实际 prestart switchback 后重新启动旧镜像，因 origin ID 已变，另建合成测试 journal 并通过实际 stop/start 建立新 anchor，不偷偷重绑原 journal。冻结全部业务 writer 后创建新鲜真实配对备份，在 network-none PG18 容器做原生恢复及 vault 验证，读取独立 report 和现有 pair gate；签名升级在实际 Compose 替换成功、receipt 前注入中断，重开锁后拒绝无 resume 的操作并只读核验替换，随后原 DB/固定组件启动。新 CI 待验。
+- 仅 CI metadata-only 候选，合成 publisher/custody/compatibility pins 及本机恢复报告不是生产独立签名或异地密钥/备份保管；未实现生产首次安装、真实部署入口、升级激活后的新 lineage 或生产自动回滚。原先 V1 入口和手机部署不变。
