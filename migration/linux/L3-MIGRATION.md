@@ -44,3 +44,10 @@ TestPostgresCloudL3V11RestoreScopeBoundary 复用已审查的真实 PostgreSQL f
 - 新增 7 组测试：真实签名消费、不同事务重放、无效签名及时间漂移、缺失/损坏账本、权限及权威绑定、两个真实进程竞争、提交后进程退出及存储失败。以实际 CI 为准，未将新代码记为 PASS。
 - **边界**：这是单一受信本地权威的持久意图，不是跨主机运行时写入锁。目录复制/快照回滚、独立权威分叉、恶意特权操作者或旧服务绕开控制器并未解决。所有报告保持 source_fenced/target_writer_granted/activation_authorized/production_ready=false。不得接入生产 CLI 或修改 release inventory。
 - L3.4 需评估实际源服务持久停用、数据库与签名密钥托管隔离、独立权威防分叉及防回滚、最终备份的完整一致性、目标接管和未知提交结果恢复。必须有真实隔离实证才允许讨论授予写入权；不能凭消费成功启动目标。真实手机、云主机及生产迁移仍 HOLD。
+
+## L3.3 冻结实证与 L3.4 数据库角色隔离候选
+
+- `b5d2c85929423a492a5cab124e42139c01d2911a` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48740481741) 15/15，[原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48740481741/job/149831232327) 7 组持久消费专项实际成功、Python 219 项通过。
+- 源码复核：deployment.go 的共享 advisory lock 与 postgres.go 的写事务检查仅约束参与该协议的应用实例；本地审批账本不能阻止持有有效数据库凭据的独立写入进程。计划迁移必须额外隔离所有源写入者及签名密钥。
+- 新增 TestPostgresCloudL3RuntimeRoleFence：两个随机命名的真实测试库、两个非特权独立 runtime LOGIN 角色，使用真实 grants；先证明源角色可写，再创建未提交的写事务。对未提交 NOLOGIN 回滚后验证仍可登录；提交 NOLOGIN 后确认原会话仍存在，逐个终止，核对事务不能提交、旧连接池和新登录均拒绝、源数据不变。最后在隔离期间 pg_dump/pg_restore，拒绝未恢复数据库的应用 attach，沿既有灾难恢复路径恢复目标，独立目标角色写入后复查源仍冻结。新增测试的 CI 待核验。
+- **HOLD 边界**：同一 CI PostgreSQL cluster 中的隔离角色/数据库，不是两台独立机器；仅测试指定源 runtime 角色，不能证明其他角色、超级用户、连接器、runit 自动启动、物理主机重启、备份回滚或旧签名私钥隔离。没有生产角色停用命令、没有 scope 保留路径、没有目标启动放行。实际源角色清单与权限、持久主机隔离、唯一密钥托管、最终加密备份及跨主机实证仍是门禁。真实手机和云端保持不变。
