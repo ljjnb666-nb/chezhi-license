@@ -31,3 +31,7 @@ python3 migration/linux/l4_host_inventory.py
 5. 生产切换、真实备份及授权身份交接须另行批准；旧主机冻结后不得并行写入。
 
 此文档及预检程序不授予部署权限，任何结果均保持 deployment_authorized=false、production_ready=false、public_exposure_verified_absent=false。CI runner 实际运行只证明工具行为，不证明已检查阿里云。
+
+## L4.1 冻结工具证据（非实际阿里云）
+
+`99a830793a4e69482acb29a3b42264656d9b1b50` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48754749301) 15/15 PASS；[原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48754749301/job/149879206150) 七组 L4 预检测试实际成功，Python 226 项 PASS。L4.1 工具验收完成，主机仍未现场运行。L4.2 固定私有 TLS 传输候选见 PRIVATE-MANAGEMENT.md。

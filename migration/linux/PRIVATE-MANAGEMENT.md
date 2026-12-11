@@ -30,3 +30,9 @@ Use a dedicated non-root observation account without sudo, wheel, docker group, 
 Acceptance: verify login and resource/allowed log views, denial of privileged terminal/service/container actions and secret reads, no public socket on either IP family, valid TLS, unauthorized peer/login denial, reboot and socket activation, clean opt-out without business disruption, and peak memory/CPU on the 2 GiB target alongside actual business workloads. No claim of measured capacity or production readiness until evidence exists. Cockpit failure must not block the core deployment or authorization service.
 
 Status: approved design only; not installed or tested on the server.
+
+## L4.2 云端固定 stdio TLS 传输候选
+
+首个无公网传输候选选择经批准的主机 SSH 运维会话及固定容器内 stdio 中继，不增加宿主机 HTTP(S) 监听、不发布 Docker 端口、不安装额外面板，不更改手机侧网关。云端 admin 镜像新增 /app/chezhi-admin-relay（非 root 执行、无参数、只连接 127.0.0.1:18447、单连接最长 60s、字节透传）；不接收任意目的地址，不解析 HTTP，不读取证书私钥、不生成或注入 Access JWT，不终止 TLS。当前仅供 hosted fixture 演练，未开放远程命令或浏览器入口。Docker exec 本身属于高权限主机操作，禁止把 Docker socket、docker group 或任意 exec 权限授予后台账号；实际 SSH 限制命令及客户端浏览器适配需独立审核，不可直接照搬 fixture。
+
+真实 Docker 验证扩展 host_probe_fixture：通过非特权 UID 65535 的固定中继实际进行证书验证和 TLS 请求；核对参数拒绝、不可读 admin 密钥/Access 配置、匿名/伪造 JWT 拒绝、错误 Host/禁止路由拒绝、错误 TLS 名拒绝及容器状态不变。当前新增 CI 待核验。现有 Access 验证原样保留，内部网络没有已批准的 JWKS 出口；因此仅证明传输和负向认证边界，不证明合法管理员登录。下一阶段选择并独立评审云端私有身份方案及正向登录、真实浏览器、CSRF 与应用会话。正式签名发行物、真实主机接入和变更 CLI 仍 HOLD。
