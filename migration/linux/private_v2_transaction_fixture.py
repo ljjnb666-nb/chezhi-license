@@ -122,3 +122,78 @@ def verify_transaction(root,manifest,ids,images,run,snapshot,check_inputs,reques
         require(len(actions)==5 and len(set(actions))==5,"private_v2_txn_effect_count")
         print("L4_V2_REAL_DURABLE_"+operation.upper()+"_RECONCILE_NO_REPLAY PASS",flush=True)
     require(snapshot()["states"]==lifecycle.states(lifecycle.ROLES),"private_v2_txn_final_running")
+    verify_signed_operations(root,directory,manifest,manifest_digest,expected_db,ids,images,
+                             snapshot,run,boundary,previous)
+
+
+def verify_signed_operations(root,directory,manifest,manifest_digest,expected_db,ids,images,
+                             snapshot,run,boundary,previous):
+    import hashlib
+    import json
+    import operation_authorization as auth
+    import private_operation
+    import host_custody
+    import release_trust as trust
+    work=root/"private-v2-operation-keys"
+    work.mkdir(mode=0o700)
+    def openssl(*args):
+        return subprocess.run(["/usr/bin/openssl",*map(str,args)],check=True,
+            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10).stdout
+    pins={}
+    for name in ("operator","publisher","custody"):
+        openssl("genpkey","-algorithm","ED25519","-out",work/(name+".key"))
+        public=openssl("pkey","-in",work/(name+".key"),"-pubout","-outform","DER")
+        pins[name]=trust.sha(public)
+        if name=="operator":
+            operator=public
+    def sign(data):
+        raw=json.dumps(data,sort_keys=True,separators=(",",":")).encode()
+        (work/"permit").write_bytes(raw)
+        return raw,openssl("pkeyutl","-sign","-inkey",work/"operator.key","-rawin","-in",work/"permit")
+    host=host_custody.observe_host(run)
+    release=lifecycle.digest(["synthetic-v2-image-baseline",images])
+    for operation in ("stop","start"):
+        expected=dict(host_sha256=host["host_sha256"],release_sha256=release,database_sha256=expected_db,
+                      manifest_sha256=manifest_digest,deployment_id=manifest["deployment_id"],
+                      transaction_id=secrets.token_hex(16),previous_transaction_id=previous,operation=operation)
+        now=int(time.time())
+        permit=dict(expected,schema=auth.SCHEMA,issued_at=now-1,expires_at=now+300)
+        raw,sig=sign(permit)
+        actions=[]
+        def action(args):
+            actions.append(tuple(args))
+            run(args,timeout=55)
+        def live(ctx):
+            # Synthetic CI evidence only: the independently observed host
+            # and frozen runtime IDs remain unchanged. No external ingress.
+            observed=snapshot()
+            return (ctx==expected and host_custody.observe_host(run)==host
+                    and observed["container_ids"]==ids and observed["image_ids"]==images)
+        def execute(raw,sig,*,resume=False,check=live,publisher=None):
+            return private_operation.execute(str(directory),raw,sig,operator,pins["operator"],expected,
+                publisher_pin=publisher or pins["publisher"],custody_pin=pins["custody"],
+                ids=ids,images=images,snapshot=snapshot,action=action,observe_boundary=boundary,
+                verify_trust=check,resume=resume)
+        before=txn.status(str(directory))
+        for bad_raw,bad_sig,reason,check,publisher in (
+            (raw,bytes([sig[0]^1])+sig[1:],"release_signature_invalid",live,None),
+            (*sign(dict(permit,expires_at=now-1,issued_at=now-20)),
+             "operation_authorization_expired_or_future",live,None),
+            (*sign(dict(permit,host_sha256="0"*64)),"operation_authorization_context",live,None),
+            (raw,sig,"private_operation_live_trust",lambda _:False,None),
+            (raw,sig,"private_operation_separate_authorities",live,pins["operator"]),
+        ):
+            try:
+                execute(bad_raw,bad_sig,check=check,publisher=publisher)
+            except Hold as exc:
+                require(str(exc)==reason,"private_v2_signed_unexpected_hold_"+str(exc))
+            else:
+                require(False,"private_v2_signed_negative_accepted")
+            require(not actions and txn.status(str(directory))==before,"private_v2_signed_negative_effect")
+        result=execute(raw,sig)
+        require(result["phase"]=="committed" and len(actions)==5 and len(set(actions))==5,
+                "private_v2_signed_effects")
+        prior=list(actions)
+        require(execute(raw,sig)==result and actions==prior,"private_v2_signed_replay")
+        previous=expected["transaction_id"]
+        print("L4_V2_REAL_SIGNED_"+operation.upper()+"_NEGATIVE_AND_NO_REPLAY PASS",flush=True)

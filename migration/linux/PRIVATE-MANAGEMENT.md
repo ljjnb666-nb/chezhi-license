@@ -147,3 +147,9 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 - `0748dd1e5dcea417349b3cd3accb2af75c8e5267` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48803796744) 15/15 PASS；[原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48803796744/job/150048555980) L4_V2_REAL_DURABLE_STOP_RECONCILE_NO_REPLAY、L4_V2_REAL_DURABLE_START_RECONCILE_NO_REPLAY 实际 PASS。
 - 新增独立 operator-pinned SSH policy（绑定 V2 manifest 摘要、deployment ID、UID/GID、单一私有 IPv4/端口、Ed25519 client/host key blob 摘要）；固定 root-owned helper/config/authorized_keys/host.key，独立 sshd exact 配置，不使用系统 sshd 的 Include/Match 或 Access fallback。只读核验本地账号、专用组、文件权限、实际 host 私钥导出 public blob、sshd -t/-T 生效配置；模块纳入 V2 release 文件清单。策略 pin 必须来自独立可信来源，不能由观察结果自动接受。
 - hosted-only V2 真实 fixture 建立独立临时 root-owned 配置/账号，正确及错误 client key、host key、可写权限、TTY 配置篡改检查，实际回环 sshd 通过固定 host key/公钥与 V2 broker 访问 mTLS 登录页并拒绝 foreign key。清理精确资源；新 CI 待验。私有 IP 实际绑定、防火墙、运行 daemon 关联、sudo 策略、真实 key custody、生产操作授权、升级/回滚仍 HOLD；未修改系统 SSH 配置或任何真实主机。
+
+### L4.3 SSH 接口修复与签名启停候选
+
+- `fb7c800b99b9ce0ce791114cc3ea9178e28d6966` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48806510997) 14/15；[日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48806510997/job/150058228659) 五角色持久化启停全部 PASS，SSH 本地策略正负向检查已执行，随后 relay_exchange 在使用 fixture_command 前提前读取 Probe.ids，触发 AttributeError。修正分支顺序，不改变真实 SSH 命令或安全约束。
+- 新增 private_operation 只支持 V2 start/stop：复用真实 Ed25519 短期 permit、独占锁、前序事务、完整 V2 receipt lineage、独立 operator/publisher/custody 公钥 pin 隔离、每个实际容器动作前重新核验时间和 live trust callback。模块纳入 V2 签名文件清单。hosted fixture 延续已提交 V2 journal，用合成独立签名密钥、实际宿主观察、冻结镜像和 DB baseline，真实签名启停、错误签名/过期/错误主机/拒绝 live trust/重复 authority pin 拒绝且无效果、已提交 permit 重试不重复操作。
+- 这是签名操作桥及真实 CI 候选，不是生产入口；合成 publisher/custody pin 并未代表真实发行物或真实 custody 签名核验，live trust 必须由正式适配器独立实现。未授权首次安装、真实 SSH daemon/fence、升级回滚或实际主机操作。新 CI 待验。

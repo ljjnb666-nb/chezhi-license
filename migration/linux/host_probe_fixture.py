@@ -17,11 +17,12 @@ def relay_exchange(f, ca, host, route, *, header_host=None, assertion=None, serv
                    container=None, identity=None, fields=None, origin=None, cookie=None, accept="text/html",
                    fixture_command=None):
     """Actual TLS over a fixed docker exec stdio stream. No listener on host."""
-    args = base.DOCKER + ["exec", "-i", "--user", "65535:65535",
-                          container or f.ids["admin-gateway"], "/app/chezhi-admin-relay"]
     if fixture_command is not None:
         # Only trusted hosted test code supplies a subprocess argv here.
         args = fixture_command
+    else:
+        args = base.DOCKER + ["exec", "-i", "--user", "65535:65535",
+                              container or f.ids["admin-gateway"], "/app/chezhi-admin-relay"]
     ctx = ssl.create_default_context(cafile=ca)
     if identity is not None:
         ctx.load_cert_chain(*identity)
