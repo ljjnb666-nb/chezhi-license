@@ -1,5 +1,8 @@
 """Hosted-only real TLS integration for the fixed local probe."""
 import os
+import http.client
+import io
+import urllib.parse
 import select
 import ssl
 import subprocess
@@ -10,11 +13,14 @@ import compose_lifecycle_fixture as base
 import host_evidence as h
 from compose_plan import require
 
-def relay_status(f, ca, host, route, *, header_host=None, assertion=None, server_name=None):
+def relay_exchange(f, ca, host, route, *, header_host=None, assertion=None, server_name=None,
+                   container=None, identity=None, fields=None, origin=None, cookie=None):
     """Actual TLS over a fixed docker exec stdio stream. No listener on host."""
     args = base.DOCKER + ["exec", "-i", "--user", "65535:65535",
-                          f.ids["admin-gateway"], "/app/chezhi-admin-relay"]
+                          container or f.ids["admin-gateway"], "/app/chezhi-admin-relay"]
     ctx = ssl.create_default_context(cafile=ca)
+    if identity is not None:
+        ctx.load_cert_chain(*identity)
     incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
     tls = ctx.wrap_bio(incoming, outgoing, server_side=False, server_hostname=server_name or host)
     deadline = time.monotonic()+10
@@ -50,18 +56,46 @@ def relay_status(f, ca, host, route, *, header_host=None, assertion=None, server
 
         try:
             advance(tls.do_handshake)
-            request = "GET "+route+" HTTP/1.1\r\nHost: "+(header_host or host)+"\r\nConnection: close\r\n"
+            method = "GET" if fields is None else "POST"
+            request = method+" "+route+" HTTP/1.1\r\nHost: "+(header_host or host)+"\r\nConnection: close\r\n"
             if assertion is not None:
                 request += "Cf-Access-Jwt-Assertion: "+assertion+"\r\n"
-            request = (request+"\r\n").encode("ascii")
+            if cookie is not None:
+                request += "Cookie: "+cookie+"\r\n"
+            body = b""
+            if fields is not None:
+                body = urllib.parse.urlencode(fields).encode("ascii")
+                request += ("Origin: "+(origin or "https://"+host)+"\r\n"
+                            "Content-Type: application/x-www-form-urlencoded\r\n"
+                            "Content-Length: "+str(len(body))+"\r\n")
+            request = (request+"\r\n").encode("ascii")+body
             require(advance(lambda: tls.write(request)) == len(request), "private_relay_request")
-            raw = b""
-            while b"\r\n\r\n" not in raw:
-                raw += advance(lambda: tls.read(4096))
-                require(len(raw) < 16384 and bool(raw), "private_relay_response")
-            result = raw.split(b"\r\n", 1)[0].split()
-            require(len(result) >= 2 and result[0] == b"HTTP/1.1", "private_relay_http")
-            return result[1].decode("ascii")
+
+            class TLSReader(io.RawIOBase):
+                def readable(self):
+                    return True
+
+                def readinto(self, buf):
+                    try:
+                        data = advance(lambda: tls.read(len(buf)))
+                    except ssl.SSLZeroReturnError:
+                        return 0
+                    buf[:len(data)] = data
+                    return len(data)
+
+            class ResponseSocket:
+                def makefile(self, *args, **kwargs):
+                    return io.BufferedReader(TLSReader())
+
+            response = http.client.HTTPResponse(ResponseSocket(), method=method)
+            try:
+                response.begin()
+                require(response.version == 11, "private_relay_http")
+                data = response.read((2 << 20)+1)
+                require(len(data) <= (2 << 20) and response.read(1) == b"", "private_relay_response_limit")
+                return response.status, response.headers, data.decode("utf-8")
+            finally:
+                response.close()
         finally:
             proc.stdin.close()
             try:
@@ -69,6 +103,10 @@ def relay_status(f, ca, host, route, *, header_host=None, assertion=None, server
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=5)
+
+
+def relay_status(f, ca, host, route, **kwargs):
+    return str(relay_exchange(f, ca, host, route, **kwargs)[0])
 
 
 def verify_private_relay(f, ca, host):

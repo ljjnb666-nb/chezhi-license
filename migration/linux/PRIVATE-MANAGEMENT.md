@@ -43,3 +43,9 @@ Status: approved design only; not installed or tested on the server.
 - 增加仅由云端 Docker build tag cloud_private_admin 编译的双向 TLS 身份候选。手机默认构建不注册两个私有模式参数，原 Access 机制保持；云端默认仍为 Access，显式 private-client-ca 和 private-client-pin 才选择独立模式，且拒绝混用 Access 参数、原手机域名、缺失/错误私有配置。CA 为独立单一 CA，pin 为唯一客户端叶证书 DER SHA256；TLS 1.3、RequireAndVerifyClientCert、显式 clientAuth EKU、数字签名用途、链与当前有效期、禁止会话票据、每请求复核证书并拒绝混入 Access JWT。证书持有者仍须经过原业务后台账号/密码和 CSRF；不能依靠源 IP 或伪造 header。
 - 新增真实 TLS 握手及 gateway handler 测试：正确证书可达登录路由、无证书/错误 CA/同 CA 未获授权证书/过期/无显式 EKU 拒绝，跨站 POST、混入 JWT、诊断/授权 API 拒绝，文件权限、混合模式及多 CA 拒绝。测试 handler 是合成上游，尚未验收真实后台会话。云端 Docker build 执行默认和 tagged 两套测试，实际 CI 待验。
 - 当前未变更 compose manifest、adoption、release file inventory、现有 Access 容器参数、真实 SSH 命令或手机维护分支。不能通过直接 docker exec/任意命令代替受审控制器。mTLS 实际配置、证书签发/私钥保管、撤销及轮换须经审批停旧网关并确认连接终止，重新加载独立批准的 pin；没有动态吊销机制。浏览器证书安装与真实后台正向登录、生产签名发行物、主机隔离仍 HOLD。
+
+## L4.2 mTLS 冻结证据及真实业务闭环候选
+
+- `37972923b42a895352ca10fed0ad340d8ed2088c` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48759706206) 15/15，[Docker 原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48759706206/job/149896150372) 确认真实 TLS 握手与唯一叶证书 pin、认证模式隔离、原固定中继专项 PASS。手机默认构建回归通过。
+- 新增 hosted-only private_admin_fixture.py：在已验证合成 V12 PostgreSQL 项目内暂时停止原 Access 网关，以独立临时 CA/客户端证书/pin 启动同镜像私有网关；真实 TLS 通过固定 stdio 中继到真实 origin，客户端私钥只在 runner，容器只获得公开 CA/pin。测试双层登录、错误密码/CSRF/Origin、匿名与同 CA 未批准证书、受限路由、Secure/HttpOnly/SameSite=Strict host-only cookie、真实合成卡密签发及吊销、退出/旧会话拒绝。证书与网关均为 disposable fixture，不允许正式部署或真实卡密。结束恢复原 Access 容器的准确 ID，并核验运行栈结构与负向认证。
+- 新增 CI 待核验。未修改部署清单、生产网关启动参数、手机部署分支、真实阿里云或客户端。尚未支持浏览器接入、正式签名及证书轮换/撤销、正式部署控制器集成。任何测试夹具不得转为生产命令。

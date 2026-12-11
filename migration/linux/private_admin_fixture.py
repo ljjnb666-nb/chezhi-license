@@ -1,0 +1,177 @@
+"""Hosted-only real mTLS gateway, fixed relay and V12 PostgreSQL admin session.
+
+Uses only the existing disposable CI project and synthetic owner/card data.
+The old Access container is stopped temporarily, not reconfigured. No port
+publication, no production credential/DB input, no persistent private mode.
+"""
+import hashlib
+from http.cookies import SimpleCookie
+import os
+from pathlib import Path
+import re
+import ssl
+import subprocess
+import sys
+import time
+
+import compose_lifecycle_fixture as base
+from compose_plan import require
+from host_probe_fixture import relay_exchange
+
+
+def openssl(*args):
+    return subprocess.run(["/usr/bin/openssl", *map(str, args)], check=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10).stdout
+
+
+def fixture_identity(root):
+    client = root/"private-client-fixture"
+    policy = root/"private-policy-fixture"
+    client.mkdir(mode=0o700)
+    policy.mkdir(mode=0o700)
+    ca_key, ca_cert = client/"ca.key", client/"ca.pem"
+    openssl("req", "-new", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+            "-nodes", "-days", "2", "-subj", "/CN=isolated-admin-fixture-ca",
+            "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign",
+            "-keyout", ca_key, "-out", ca_cert)
+    ext = client/"extensions"
+    ext.write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n")
+    def issue(name, serial):
+        key, csr, cert = (client/(name+suffix) for suffix in (".key", ".csr", ".pem"))
+        openssl("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                "-nodes", "-subj", "/CN="+name, "-keyout", key, "-out", csr)
+        openssl("x509", "-req", "-in", csr, "-CA", ca_cert, "-CAkey", ca_key,
+                "-set_serial", serial, "-days", "1", "-extfile", ext, "-out", cert)
+        key.chmod(0o600)
+        return str(cert), str(key)
+    valid, other = issue("fixture-owner", "101"), issue("fixture-other", "102")
+    (policy/"client-ca").write_bytes(ca_cert.read_bytes())
+    (policy/"client-pin").write_text(hashlib.sha256(openssl("x509", "-in", valid[0], "-outform", "DER")).hexdigest()+"\n")
+    for path in policy.iterdir():
+        path.chmod(0o600)
+    subprocess.run(["sudo", "chown", "-R", "65534:65534", str(policy)], check=True, timeout=10)
+    return policy, valid, other
+
+
+def token(body, name):
+    match = re.search(r'name="'+re.escape(name)+r'" value="([^"]+)"', body)
+    require(match is not None, "private_admin_form_token_missing")
+    return match[1]
+
+
+def main(root):
+    os.umask(0o077)
+    f = base.Fixture(root)
+    before = f.inventory()
+    host = f.env["CHEZHI_ADMIN_HOST"]
+    ca = str(root/"probe-admin-ca")
+    password = (root/"bootstrap/secrets/owner-password").read_text().strip()
+    require(bool(password), "private_admin_fixture_password")
+    policy, valid, other = fixture_identity(root)
+    name = f.project+"-private-admin-probe"
+    require(f.run(["ps", "-aq", "--filter", "name=^/"+name+"$"]) == "", "private_admin_fixture_name")
+    original = f.ids["admin-gateway"]
+    stopped = False
+    try:
+        f.run(["stop", original])
+        stopped = True
+        require(f.inventory()["admin-gateway"] == "exited", "private_admin_old_gateway_not_stopped")
+        cid = f.run(["run", "-d", "--name", name, "--pull", "never",
+                     "--network", "container:"+f.ids["postgres"], "--read-only",
+                     "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+                     "--user", "65534:65534", "--memory", "128m", "--pids-limit", "64",
+                     "--mount", "type=bind,src="+str(root/"admin")+",dst=/admin,readonly",
+                     "--mount", "type=bind,src="+str(policy)+",dst=/private,readonly",
+                     f.image_ids["admin-gateway"], "-edge-host", host,
+                     "-private-client-ca", "/private/client-ca", "-private-client-pin", "/private/client-pin",
+                     "-origin-ca", "/admin/origin-ca", "-cert", "/admin/tls-cert", "-key", "/admin/tls-key"])
+        require(base.HEX_ID.fullmatch(cid), "private_admin_fixture_container")
+        require(f.run(["inspect", "--format", "{{len .HostConfig.PortBindings}}", cid]) == "0",
+                "private_admin_published_port")
+
+        def request(route, *, fields=None, cookie=None, origin=None, identity=valid, assertion=None):
+            return relay_exchange(f, ca, host, route, container=cid, identity=identity,
+                                  fields=fields, cookie=cookie, origin=origin, assertion=assertion)
+
+        # Wait only for startup readiness; do not retry authenticated mutations.
+        deadline = time.monotonic()+15
+        while True:
+            try:
+                status, _, page = request("/login")
+                break
+            except (ValueError, OSError, ssl.SSLError):
+                require(time.monotonic() < deadline, "private_admin_fixture_startup")
+                time.sleep(.25)
+        require(status == 200, "private_admin_login_page")
+        login_csrf = token(page, "login_csrf")
+        require(request("/")[0] == 303, "private_admin_password_gate")
+        for identity in (None, other):
+            try:
+                request("/login", identity=identity)
+            except (ssl.SSLError, ValueError, OSError):
+                pass
+            else:
+                require(False, "private_admin_unapproved_identity")
+        require(request("/login", assertion="fixture-forged")[0] == 403, "private_admin_jwt")
+        require(request("/readyz")[0] == 404 and request("/api/v2/licenses/challenge")[0] == 404,
+                "private_admin_forbidden_route")
+        fields = dict(username="admin", password=password, login_csrf=login_csrf)
+        require(request("/login", fields=fields, origin="https://foreign.invalid")[0] == 403,
+                "private_admin_cross_origin")
+        require(request("/login", fields=dict(fields, login_csrf="invalid"))[0] == 403,
+                "private_admin_login_csrf")
+        require(request("/login", fields=dict(fields, password="incorrect-fixture"))[0] == 401,
+                "private_admin_bad_password")
+        status, headers, _ = request("/login", fields=fields)
+        require(status == 303 and headers.get("Location") == "/", "private_admin_login_redirect")
+        cookies = headers.get_all("Set-Cookie") or []
+        require(len(cookies) == 1, "private_admin_cookie_count")
+        parsed = SimpleCookie()
+        parsed.load(cookies[0])
+        require(set(parsed) == {"__Host-chezhi_admin"}, "private_admin_cookie_name")
+        session = parsed["__Host-chezhi_admin"]
+        require(bool(session["secure"]) and bool(session["httponly"]) and not session["domain"]
+                and session["path"] == "/" and session["samesite"].lower() == "strict"
+                and re.fullmatch(r"[0-9a-f]{64}", session.value), "private_admin_cookie_security")
+        cookie = session.key+"="+session.value
+        status, _, body = request("/?view=issue", cookie=cookie)
+        require(status == 200 and "人工发卡" in body, "private_admin_issue_workspace")
+        csrf = token(body, "csrf")
+        issue = dict(csrf=csrf, action="issue", days="30", quantity="1", amount_yuan="0.00",
+                     sale_ref="l4-private-admin-fixture", channel="test", confirmed="yes")
+        require(request("/?view=issue", fields=dict(issue, csrf="invalid"), cookie=cookie)[0] == 403,
+                "private_admin_issue_csrf")
+        require(request("/?view=issue", fields=issue, cookie=cookie, origin="https://foreign.invalid")[0] == 403,
+                "private_admin_issue_cross_origin")
+        status, _, body = request("/?view=cards&q=l4-private-admin-fixture", cookie=cookie)
+        require(status == 200 and "无匹配记录" in body, "private_admin_rejected_issue_changed_data")
+        status, _, body = request("/?view=issue", fields=issue, cookie=cookie)
+        require(status == 200 and "已生成" in body, "private_admin_issue_failed")
+        status, _, body = request("/?view=cards&q=l4-private-admin-fixture", cookie=cookie)
+        require(status == 200 and "匹配 1 条" in body, "private_admin_card_search")
+        card = token(body, "id")
+        status, _, body = request("/?view=cards", fields=dict(csrf=csrf, action="revoke", id=card), cookie=cookie)
+        require(status == 200 and "操作完成" in body, "private_admin_revoke")
+        status, _, body = request("/?view=cards&q=l4-private-admin-fixture", cookie=cookie)
+        require(status == 200 and "已吊销" in body, "private_admin_revoked_projection")
+        require(request("/logout", fields={"logout_csrf":"invalid"}, cookie=cookie)[0] == 403,
+                "private_admin_logout_csrf")
+        status, headers, _ = request("/logout", fields={"logout_csrf":csrf}, cookie=cookie)
+        require(status == 303 and headers.get("Location") == "/login", "private_admin_logout")
+        status, headers, _ = request("/?view=cards", cookie=cookie)
+        require(status == 303 and headers.get("Location") == "/login", "private_admin_session_replay")
+        print("L4_REAL_PRIVATE_MTLS_OWNER_SESSION_CSRF_ISSUE_REVOKE_LOGOUT PASS", flush=True)
+    finally:
+        # Only the unique disposable container is removed. Original exact ID
+        # is restored, even when a negative assertion fails.
+        f.run(["rm", "-f", name], allow_failure=True)
+        if stopped:
+            f.run(["start", original])
+            require(f.eventually(lambda: f.gateway_status(True) == "403"), "private_admin_access_restore")
+        require(f.inventory() == before, "private_admin_fixture_runtime_changed")
+    print("L4_ORIGINAL_ACCESS_GATEWAY_RESTORED PASS", flush=True)
+
+
+if __name__ == "__main__":
+    require(len(sys.argv) == 2, "private_admin_fixture_args")
+    main(Path(sys.argv[1]))
