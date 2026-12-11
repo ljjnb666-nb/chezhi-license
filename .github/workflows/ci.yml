@@ -408,6 +408,20 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ui-fixtures" "$RUNNER_TEMP/ui-evidence"
           CHEZHI_UI_FIXTURE_DIR="$RUNNER_TEMP/ui-fixtures" go test -run '^TestAdminUIAcceptanceFixtures$' -count=1 ./cmd/chezhi-server
           timeout 300s .ci-venv/bin/python tests/http/admin_ui_acceptance.py ./bin/chezhi-license-linux-amd64 "$RUNNER_TEMP/ui-fixtures" "$RUNNER_TEMP/ui-evidence"
+      - name: Cloud edition UI isolation and browser acceptance
+        run: |
+          mkdir -p "$RUNNER_TEMP/cloud-ui-fixtures" "$RUNNER_TEMP/cloud-ui-evidence"
+          CGO_ENABLED=0 go build -tags cloud_admin_ui -trimpath -o bin/chezhi-cloud-ui-linux-amd64 ./cmd/chezhi-server
+          CHEZHI_UI_FIXTURE_DIR="$RUNNER_TEMP/cloud-ui-fixtures" go test -tags cloud_admin_ui -run '^(TestAdminUIAcceptanceFixtures|TestCloudAdminUIEdition|TestOpsOwnerSessionBoundary|TestAdminSectionsAndIssuedKeyIsolation|TestOperationalUIMode)$' -count=1 ./cmd/chezhi-server
+          timeout 300s .ci-venv/bin/python tests/http/admin_ui_acceptance.py ./bin/chezhi-cloud-ui-linux-amd64 "$RUNNER_TEMP/cloud-ui-fixtures" "$RUNNER_TEMP/cloud-ui-evidence" --cloud
+      - name: Upload cloud synthetic UI screenshot evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cloud-admin-ui-acceptance-${{ github.sha }}
+          path: ${{ runner.temp }}/cloud-ui-evidence
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload synthetic UI screenshot evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

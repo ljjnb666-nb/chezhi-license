@@ -185,3 +185,9 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 - `061f30253b7e27a2ae37b8426e54771fc46cbcce` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48822763634) 14/15；[真实 Compose 日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48822763634/job/150115804025) L4_V2_REAL_SIGNED_PREPROVISIONED_INSTALL_RESUME_NO_REPLAY、L4_V2_REAL_SIGNED_STOP_NEGATIVE_AND_NO_REPLAY、L4_V2_REAL_SIGNED_START_NEGATIVE_AND_NO_REPLAY、L4_V2_REAL_SIGNED_DURABLE_UPGRADE_NO_SWITCH_REPLAY、L4_V2_REAL_POST_ACTIVATION_SIGNED_STOP_START_AND_OLD_PERMIT_DENIAL 全部实际 PASS。
 - [PG18 失败日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48822763634/job/150115804239) TestPostgresSigningPolicyV2 第174行在 lease() 后执行离线轮换时返回 stop all services and confirm connected database name。已确认失败位置；推测为关闭客户端连接与 PostgreSQL 后端释放 session advisory lock 的时序差，未取得当时的 pg_locks 快照，故不能声称根因已证实。
 - 仅修改测试：先确认实际 shared deployment/exclusive local locks，要求在线轮换精确拒绝；释放后用固定 SQL、5s deadline 只读观察当前 DB 两个 advisory locks 清空，错误数据库名仍精确拒绝，再单次执行合法轮换，已退役密钥必须因 signing history 精确拒绝。不重试轮换、不强制解锁、不更改生产签名策略、连接关闭或授权逻辑。新 CI 待验；L4.3 暂不冻结。空白主机预置、正式 release/custody/CLI 和真实主机集成仍 HOLD。
+
+### L4.3 工程冻结（CONDITIONAL_PASS）
+
+冻结提交 `b6399e7a38bd75f72d727238221028032f6b1a54`，树 `dc42f40c6bcaa53b99cd0f8b71eecc3e4b12e53a`。[CI 48824793757](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48824793757) 15/15；[PG18](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48824793757/job/150122963132) TestPostgresSigningPolicyV2 PASS；[真实五容器](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48824793757/job/150122963391) 首次安装、正常/异常启停、签名事务、SSH/mTLS、配对恢复、升级/启动前回退、激活和后续生命周期全部 PASS。冻结的是工程候选，不是正式发行物或生产安装许可。此前失败时没有 pg_locks 快照，时序假设未被独立证明。真实宿主初始化/导入、独立 publisher/custody 与 proof 保管、真实主机 fence/SSH、防火墙、完整生产入口和备案切换仍 HOLD。
+
+U1 转入云端独立界面。后续不因 UI 变更重新开启已冻结隔离专项；仍执行全量 CI 回归。

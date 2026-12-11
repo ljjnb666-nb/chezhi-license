@@ -9,6 +9,8 @@ from playwright.sync_api import sync_playwright
 
 binary, fixtures, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2]), Path(sys.argv[3])
 output.mkdir(parents=True, exist_ok=True)
+cloud = sys.argv[4:] == ["--cloud"]
+assert not sys.argv[4:] or cloud
 views = {
     'overview':'概览','issue':'人工发卡','cards':'卡密管理','orders':'订单管理',
     'devices':'设备管理','audit':'操作日志','plans':'套餐管理','members':'成员管理',
@@ -26,6 +28,9 @@ expected_tabs = {
     'backup': ('#backup-snapshot','#backup-export'),
     'account': ('#account-info','#account-password','#account-all'),
 }
+if cloud:
+    # The U1 cloud page deliberately does not render mobile metric tabs.
+    expected_tabs.pop('server')
 results = []
 with tempfile.TemporaryDirectory() as tmp:
     env = {**os.environ, 'CHEZHI_MODE':'local', 'CHEZHI_STORAGE':'json', 'CHEZHI_LISTEN':'127.0.0.1:0'}
@@ -55,6 +60,14 @@ with tempfile.TemporaryDirectory() as tmp:
                 if page.locator('.brand-logo').count():
                     assert page.locator('.brand-logo').evaluate('(el) => el.complete && el.naturalWidth===128 && el.naturalHeight===73'), (mode,name,width)
                     assert 'img-src data:' in response.headers.get('content-security-policy',''), (mode,name,width)
+                if cloud and page.locator('#admin-navigation').count():
+                    assert page.locator('body').get_attribute('data-workspace')=='cloud', (mode,name,width)
+                    if name=='server':
+                        assert page.locator('#cloud-ops-unavailable').is_visible()
+                        assert page.locator('progress').count()==0
+                        assert '未接入' in page.locator('body').inner_text()
+                if not cloud:
+                    assert page.locator('body[data-workspace="cloud"]').count()==0
                 if mode=='production-template':
                     assert page.locator('.environment').count()==0
                     assert '测试环境 · 请勿用于正式客户交易' not in page.locator('body').inner_text()

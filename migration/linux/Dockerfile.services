@@ -5,7 +5,7 @@ ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY . .
-RUN go build -trimpath -ldflags="-s -w" -o /out/chezhi-server ./cmd/chezhi-server \
+RUN go build -tags cloud_admin_ui -trimpath -ldflags="-s -w" -o /out/chezhi-server ./cmd/chezhi-server \
  && go build -trimpath -ldflags="-s -w" -o /out/chezhi-license-gateway ./cmd/license-gateway \
  && go build -trimpath -ldflags="-s -w" -o /out/chezhi-admin-relay ./migration/linux/private-admin-relay \
  && go build -trimpath -ldflags="-s -w" -o /out/chezhi-private-unix ./migration/linux/private-unix-transport \
