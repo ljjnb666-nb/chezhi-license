@@ -21,7 +21,7 @@ SOCKET_DIR = Path("/run/chezhi-private-admin")
 
 
 def root_command(*args):
-    return subprocess.run(["/usr/bin/sudo", *map(str, args)], check=True,
+    return subprocess.run(["/usr/bin/sudo", "-n", *map(str, args)], check=True,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15).stdout
 
 
@@ -32,7 +32,10 @@ def verify_unix_transport(f, ca, host, identity):
     require(re.fullmatch(r"sha256:[0-9a-f]{64}", image), "private_unix_image")
     name = f.project+"-private-unix-probe"
     extraction = f.project+"-private-unix-extract"
-    bindir = Path("/run")/(f.project+"-transport")
+    # /run is appropriate for sockets, not executables: hardened Linux
+    # systems may mount it noexec. Keep the helper in a distinct root-owned
+    # disposable directory on the host executable filesystem.
+    bindir = Path("/opt")/(f.project+"-transport")
     # Paths are fixed or derived exclusively from the hosted fixture scope.
     require(not os.path.lexists(SOCKET_DIR) and not os.path.lexists(bindir), "private_unix_existing_path")
     require(f.run(["ps", "-aq", "--filter", "name=^/"+name+"$"]) == ""
@@ -73,11 +76,34 @@ def verify_unix_transport(f, ca, host, identity):
         require(root_command("/usr/bin/stat", "-c", "%u:%g:%a", str(socket)).decode().strip()
                 == f"{BROKER_UID}:{PEER_GID}:660", "private_unix_socket_mode")
 
-        def command(uid, original="chezhi-admin-connect-v1"):
-            return ["/usr/bin/sudo", "/usr/bin/setpriv", "--reuid", str(uid), "--regid", str(PEER_GID),
+        def unprivileged(uid):
+            return ["/usr/bin/sudo", "-n", "/usr/bin/setpriv", "--reuid", str(uid), "--regid", str(PEER_GID),
                     "--clear-groups", "--no-new-privs", "--inh-caps=-all", "--ambient-caps=-all",
-                    "--bounding-set=-all", "/usr/bin/env", "-i", "SSH_ORIGINAL_COMMAND="+original,
-                    str(binary), "connect"]
+                    "--bounding-set=-all", "/usr/bin/env", "-i"]
+
+        def command(uid, original="chezhi-admin-connect-v1"):
+            return unprivileged(uid)+["SSH_ORIGINAL_COMMAND="+original, str(binary), "connect"]
+
+        # Prove that the runner can execute the exact helper with the intended
+        # credentials, rather than treating an exec failure as a security PASS.
+        for uid in (PEER_UID, OTHER_UID):
+            for option, expected in (("-u", str(uid)), ("-g", str(PEER_GID)), ("-G", str(PEER_GID))):
+                probe = subprocess.run(unprivileged(uid)+["/usr/bin/id", option],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
+                require(probe.returncode == 0 and probe.stdout.decode().strip() == expected,
+                        "private_unix_effective_identity_rc_"+str(probe.returncode))
+        require(root_command("/usr/bin/stat", "-c", "%u:%g:%a", str(binary)).decode().strip() == "0:0:555",
+                "private_unix_helper_mode")
+        # This error is emitted only by the helper itself, never by sudo or
+        # setpriv. Do not print arbitrary stderr (potential sensitive data).
+        expected_error = b"private admin transport unavailable"
+        wrong = subprocess.run(command(PEER_UID, "invalid-command"), input=b"",
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
+        require(wrong.returncode == 1 and not wrong.stdout
+                and expected_error in wrong.stderr.splitlines(),
+                "private_unix_wrong_command_rc_"+str(wrong.returncode)
+                +"_helper_marker_"+str(expected_error in wrong.stderr.splitlines()).lower())
+        print("L4_PRIVATE_UNIX_ACTUAL_HELPER_COMMAND_DENIAL PASS", flush=True)
 
         # Use actual TLS ClientHello bytes to prove the same-group wrong UID
         # cannot receive a server handshake. A correct UID must succeed below.
@@ -90,17 +116,17 @@ def verify_unix_transport(f, ca, host, identity):
             pass
         hello = outgoing.read()
         require(bool(hello), "private_unix_client_hello")
-        denied = subprocess.run(command(OTHER_UID), input=hello, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, timeout=8)
-        require(not denied.stdout, "private_unix_wrong_uid_reached_tls")
-        wrong = subprocess.run(command(PEER_UID, "invalid-command"), input=hello,
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8)
-        require(wrong.returncode == 1 and not wrong.stdout, "private_unix_wrong_command")
         def request(route, **kwargs):
             return relay_exchange(f, ca, host, route, fixture_command=command(PEER_UID),
                                   identity=identity, **kwargs)
         status, headers, body = request("/login")
         require(status == 200 and 'name="login_csrf"' in body, "private_unix_real_login_page")
+        # Positive path must work before interpreting a negative result.
+        denied = subprocess.run(command(OTHER_UID), input=hello, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, timeout=8)
+        require(denied.returncode in (0, 1) and not denied.stdout,
+                "private_unix_wrong_uid_rc_"+str(denied.returncode))
+        require(request("/login")[0] == 200, "private_unix_valid_peer_after_denial")
         status, headers, _ = request("/")
         require(status == 303 and headers.get("Location") == "/login", "private_unix_application_gate")
         require(request("/readyz")[0] == 404 and request("/api/v2/licenses/challenge")[0] == 404,

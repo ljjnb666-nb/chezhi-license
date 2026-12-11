@@ -85,3 +85,8 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 
 - 冻结 `81532ed871e0dc2eca5d9320d4ce0cdf6ff5af7c` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48773167078) 最终 15/15 PASS；[性能重跑日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48773167078/job/149949378841) 两轮当前候选十万卡概览 P95 154.0/162.8ms，订单 103.9/92.9ms，混合读取均 320/320，CAPACITY_GATE/PERFORMANCE_500MS_TARGET PASS。历史基准仍慢但正常结束，不更改门禁。
 - 追加独立 scratch private-unix 镜像（无 shell、证书或业务密钥），仅 hosted fixture 使用固定 /run 目录、非特权 UID65535 与独立 GID；宿主 setpriv 实际以批准 UID26090 及同组未批准 UID26092 运行固定 connect 命令，去掉 supplementary groups/capabilities，实际 TLS ClientHello 否定测试和正确证书到真实后台 /login、匿名登录门禁及禁止路由验证。原 Access 容器保持停止，结束移除精确临时容器/目录并验证原栈状态。拒绝预存 socket/目录，不自动替换或清理外部状态。不是实际 SSH 登录、不是生产安装脚本；真实 sshd 强制命令及浏览器端完整闭环、正式签名和 controller 集成仍 HOLD。新 CI 待核验。
+
+### L4.2 Unix 集成 CI 首轮失败与诊断修复
+
+- `0c89ac7a5cad201f5ce0e6e13f93da82626e5456` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48776429799) 14/15；[失败原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48776429799/job/149953376157) 在 private_unix_wrong_command 断言停止，之前真实 mTLS 登录/发卡/轮换全部 PASS。日志没有退出码，不能确认实际根因。怀疑 /run 的 noexec 属性或宿主测试执行环境，不断言已证实。
+- 仅调整 hosted fixture：socket 继续位于 /run，临时执行文件移至独立 root-owned /opt 路径，保留无预存节点约束和精确清理；sudo -n；分别核对实际 euid/egid/组列表和 helper 所有权权限；非法命令必须返回1且包含 helper 本身的固定拒绝标记，无 stdout；记录受控退出码与标记布尔值，不输出 stderr。先验证正确身份能到达真实 mTLS /login，才判断同组错误 UID 不得获得任何 TLS 响应，且之后合法身份仍然可访问。新 CI 待验。未放宽 broker/网关策略，未改现有 SSH 服务或生产配置。
