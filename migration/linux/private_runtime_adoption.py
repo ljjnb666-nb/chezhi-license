@@ -9,8 +9,9 @@ from compose_plan import require
 ROLES = a.ROLES + ("private-unix",)
 
 
-def verify_inventory(manifest, image_ids, containers, network, *, allow_partial=False):
-    require(type(allow_partial) is bool, "private_adoption_partial_flag")
+def verify_inventory(manifest, image_ids, containers, network, *, allow_partial=False, allow_upgrade_created=False):
+    require(type(allow_partial) is bool and type(allow_upgrade_created) is bool
+            and (not allow_upgrade_created or allow_partial), "private_adoption_partial_flag")
     m = v.validate_manifest(json.dumps(manifest))
     require(set(containers) == set(ROLES) and set(image_ids) == set(ROLES),
             "private_adoption_role_set")
@@ -23,7 +24,7 @@ def verify_inventory(manifest, image_ids, containers, network, *, allow_partial=
     base = a._verify_inventory(m["project"], m["pg_volume"], paths, m["hosts"],
                                {role: image_ids[role] for role in a.ROLES},
                                {role: containers[role] for role in a.ROLES}, network,
-                               private_admin=True, allow_partial=allow_partial)
+                               private_admin=True, allow_partial=allow_partial, allow_upgrade_created=allow_upgrade_created)
     data = containers["private-unix"]
     cfg, host, state = data["Config"], data["HostConfig"], data["State"]
     labels = cfg["Labels"]

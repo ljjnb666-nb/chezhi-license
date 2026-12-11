@@ -153,3 +153,9 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 - `fb7c800b99b9ce0ce791114cc3ea9178e28d6966` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48806510997) 14/15；[日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48806510997/job/150058228659) 五角色持久化启停全部 PASS，SSH 本地策略正负向检查已执行，随后 relay_exchange 在使用 fixture_command 前提前读取 Probe.ids，触发 AttributeError。修正分支顺序，不改变真实 SSH 命令或安全约束。
 - 新增 private_operation 只支持 V2 start/stop：复用真实 Ed25519 短期 permit、独占锁、前序事务、完整 V2 receipt lineage、独立 operator/publisher/custody 公钥 pin 隔离、每个实际容器动作前重新核验时间和 live trust callback。模块纳入 V2 签名文件清单。hosted fixture 延续已提交 V2 journal，用合成独立签名密钥、实际宿主观察、冻结镜像和 DB baseline，真实签名启停、错误签名/过期/错误主机/拒绝 live trust/重复 authority pin 拒绝且无效果、已提交 permit 重试不重复操作。
 - 这是签名操作桥及真实 CI 候选，不是生产入口；合成 publisher/custody pin 并未代表真实发行物或真实 custody 签名核验，live trust 必须由正式适配器独立实现。未授权首次安装、真实 SSH daemon/fence、升级回滚或实际主机操作。新 CI 待验。
+
+### L4.3 SSH/签名启停冻结与 V2 离线应用替换候选
+
+- `d23881f47a16e21f3da15cca90be3843e0658535` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48807808890) 15/15 PASS；[日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48807808890/job/150062830353) L4_V2_REAL_SIGNED_STOP_NEGATIVE_AND_NO_REPLAY、L4_V2_REAL_SIGNED_START_NEGATIVE_AND_NO_REPLAY、L4_V2_REAL_SSH_PINNED_ACCOUNT_CONFIG_KEY_AND_MTLS 实际 PASS。
+- 新增 private_upgrade V2 同 schema app-only 契约：仅 origin/license/admin 镜像可变，PG18/backup/rehearsal/private-unix/helper/Compose/策略/存储保持不变；严格前向序列、镜像 ID 与 reference 一致变化、精确 stopped-only replacement；显式启用 created 检查且默认 adoption 不变。复用旧 rollback_policy，pending start_database 即 forward recovery only。模块加入 V2 signed file inventory。
+- hosted-only 合成冷克隆真实 Compose 演练：metadata-only origin 候选，停止五角色、离线 PG identity、仅替换 origin 且未启动、显式切回旧镜像、再前向替换并启动、检查原 PG ID/完整 DB baseline/mTLS；没有更换数据库或真实数据覆盖。该 fixture 不声称生产签名/新业务版本/新鲜备份 custody/持久化升级事务已验收，未实现生产自动回滚或首次安装。新 CI 待验。

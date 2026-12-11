@@ -82,7 +82,7 @@ def main(root):
              "-f",str(here/"compose.runtime-candidate.yml"),"-f",str(here/"compose.private-admin-candidate.yml"),
              "--profile","runtime","--profile","admin"]
     made_volume=made_socket=compose_started=made_helper_dir=False
-    def snapshot(*, allow_partial=False):
+    def snapshot(*, allow_partial=False, allow_upgrade_created=False, selected_manifest=None, selected_images=None):
         ids=run(["ps","-aq","--no-trunc","--filter",label]).splitlines()
         containers={}
         for cid in ids:
@@ -91,7 +91,8 @@ def main(root):
             require(role not in containers, "private_v2_duplicate_role")
             containers[role]=item
         network=json.loads(run(["network","inspect","--format","{{json .}}",plan.PROJECT+"_private"]))
-        result=adoption.verify_inventory(manifest,image_ids,containers,network,allow_partial=allow_partial)
+        result=adoption.verify_inventory(selected_manifest or manifest,selected_images or image_ids,containers,network,
+            allow_partial=allow_partial,allow_upgrade_created=allow_upgrade_created)
         require(plan.volume_users(volume,run)=={result["container_ids"]["postgres"]},
                 "private_v2_foreign_volume_user")
         require(plan.volume_users(source,run)==set(),"private_v2_source_reopened")
@@ -292,6 +293,9 @@ print("private_helper_digest_verified")
         require(snapshot()==first,"private_v2_journal_final_inventory")
         from private_v2_ssh_fixture import verify_ssh_policy_fixture
         verify_ssh_policy_fixture(root, manifest, expected, env)
+        from private_v2_upgrade_fixture import verify_upgrade
+        verify_upgrade(root,manifest,ids,image_ids,run,snapshot,compose,env,check_inputs,
+                       lambda current: request(current,via_helper=True))
     finally:
         if made_helper_dir:
             root_command("/usr/bin/rm","-f","--",HELPER_PATH)
