@@ -33,6 +33,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Candidate trust and preflight regressions
+        env:
+          CHEZHI_REQUIRE_PRIVATE_COMPOSE: '1'
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/linux -v
       - name: Read-only operational monitoring unit contract
         run: |

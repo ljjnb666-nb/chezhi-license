@@ -101,3 +101,9 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 
 - `2ada8da0204e44250735139593d45956844e5bac` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48783679839) 14/15；[日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48783679839/job/149978366322) 已实际输出 L4_REAL_SSH_FORCED_COMMAND_KEY_FORWARDING_AND_MTLS PASS，随后 groupdel 退出6（group absent），导致剩余 authorized_keys 未删除、外层目录清理失败。userdel 可自动删除同名组；仅当精确组仍存在且 GID 一致才删除，并核验名称/数字 UID/GID 与文件均消失。原安全断言不变。
 - 增加 hosted CI 同源码构建的真实 private-browser-proxy，实际 HTTPS CONNECT 客户端经独立 SSH 服务、Unix Socket 与 mTLS 网关到真实 origin；校验原 HTTPS 域名与信任、登录页/匿名重定向、禁止路由、不可信 CA、无客户端证书、非法 CONNECT 目标 403，负向后合法请求仍成功。仅合成环境，不使用真实私钥或生产地址，不安装浏览器或系统代理。此项是完整传输链路候选，不是实际 Edge 图形界面验收。新 CI 待核验，仍需部署清单/控制器及实际主机验收。
+
+## L4.2 冻结与 L4.3 私有管理 V2 部署契约
+
+- `625ea69155ec28d37a8c4aa6ad1f23861f22d5dc` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48786223424) 15/15 PASS；[原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48786223424/job/149987181619) 实际 L4_REAL_CONNECT_SSH_UNIX_MTLS_HTTPS_CHAIN、L4_PRIVATE_SSH_EXACT_RESOURCE_CLEANUP、L4_ORIGINAL_ACCESS_GATEWAY_RESTORED PASS。L4.2 工程链路 CONDITIONAL_PASS，真实 Edge、紧急撤销和实际主机验收保留 HOLD。
+- 独立 V2 compose.private-admin-candidate.yml 替代（不是叠加）原 Access overlay；五容器，独立 private-unix 镜像、固定 Socket、非特权专用 UID/GID、无公网端口、资源32MiB/32pids；admin 仅 mTLS 参数，不允许 Access fallback。V2 manifest 独立严格 schema、不可变镜像、独立证书 CA/pin 文件哈希、专用身份与目录不重叠；V2 release 独立签名验证、七镜像（含备份和演练）、新配置/验证模块及宿主 helper 二进制摘要；本地镜像必须与签名匹配。V1 解析器与旧控制器保持原样并拒绝 V2，不能用投影后的 V1 数据运行控制器。
+- 新增实际 docker compose config 解析检查和真实 Ed25519 验签、缺角色/别名/篡改/错误路径及 phone host 拒绝。仅只读契约候选；尚未绑定实际安装 helper 与镜像同源、SSH 公钥/主机身份保管、五角色 adoption、事务及冷恢复。未执行安装、迁移、修改 sshd 或签发真实发布物。新 CI 待验。
