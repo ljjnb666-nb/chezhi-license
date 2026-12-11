@@ -10,7 +10,8 @@ RUN go build -trimpath -ldflags="-s -w" -o /out/chezhi-server ./cmd/chezhi-serve
  && go build -trimpath -ldflags="-s -w" -o /out/chezhi-admin-relay ./migration/linux/private-admin-relay \
  && cd migration/termux/admin-gateway \
  && go mod download && go mod verify && go test ./... \
- && go build -trimpath -ldflags="-s -w" -o /out/chezhi-admin-gateway . \
+ && go test -tags cloud_private_admin -count=1 -v ./... \
+ && go build -tags cloud_private_admin -trimpath -ldflags="-s -w" -o /out/chezhi-admin-gateway . \
  && cc -O2 -Wall -Wextra -Werror android-resolver/resolve-jwks.c -o /out/resolve-jwks
 # Resolver is dynamic glibc; use the same pinned build distribution in this
 # temporary admin runtime to validate ABI before slimming it. Not for release.

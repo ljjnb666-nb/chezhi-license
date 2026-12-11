@@ -36,3 +36,10 @@ Status: approved design only; not installed or tested on the server.
 首个无公网传输候选选择经批准的主机 SSH 运维会话及固定容器内 stdio 中继，不增加宿主机 HTTP(S) 监听、不发布 Docker 端口、不安装额外面板，不更改手机侧网关。云端 admin 镜像新增 /app/chezhi-admin-relay（非 root 执行、无参数、只连接 127.0.0.1:18447、单连接最长 60s、字节透传）；不接收任意目的地址，不解析 HTTP，不读取证书私钥、不生成或注入 Access JWT，不终止 TLS。当前仅供 hosted fixture 演练，未开放远程命令或浏览器入口。Docker exec 本身属于高权限主机操作，禁止把 Docker socket、docker group 或任意 exec 权限授予后台账号；实际 SSH 限制命令及客户端浏览器适配需独立审核，不可直接照搬 fixture。
 
 真实 Docker 验证扩展 host_probe_fixture：通过非特权 UID 65535 的固定中继实际进行证书验证和 TLS 请求；核对参数拒绝、不可读 admin 密钥/Access 配置、匿名/伪造 JWT 拒绝、错误 Host/禁止路由拒绝、错误 TLS 名拒绝及容器状态不变。当前新增 CI 待核验。现有 Access 验证原样保留，内部网络没有已批准的 JWKS 出口；因此仅证明传输和负向认证边界，不证明合法管理员登录。下一阶段选择并独立评审云端私有身份方案及正向登录、真实浏览器、CSRF 与应用会话。正式签名发行物、真实主机接入和变更 CLI 仍 HOLD。
+
+## L4.2 固定中继冻结证据与云端 mTLS 候选
+
+- `688e3596d92636ff7577d2576892067d72b0e764` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48758707785) 15/15，[真实 Docker 原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48758707785/job/149892737800) 明确 L4_FIXED_STDIO_TLS_RELAY_AUTH_AND_ROUTE_DENIAL PASS。
+- 增加仅由云端 Docker build tag cloud_private_admin 编译的双向 TLS 身份候选。手机默认构建不注册两个私有模式参数，原 Access 机制保持；云端默认仍为 Access，显式 private-client-ca 和 private-client-pin 才选择独立模式，且拒绝混用 Access 参数、原手机域名、缺失/错误私有配置。CA 为独立单一 CA，pin 为唯一客户端叶证书 DER SHA256；TLS 1.3、RequireAndVerifyClientCert、显式 clientAuth EKU、数字签名用途、链与当前有效期、禁止会话票据、每请求复核证书并拒绝混入 Access JWT。证书持有者仍须经过原业务后台账号/密码和 CSRF；不能依靠源 IP 或伪造 header。
+- 新增真实 TLS 握手及 gateway handler 测试：正确证书可达登录路由、无证书/错误 CA/同 CA 未获授权证书/过期/无显式 EKU 拒绝，跨站 POST、混入 JWT、诊断/授权 API 拒绝，文件权限、混合模式及多 CA 拒绝。测试 handler 是合成上游，尚未验收真实后台会话。云端 Docker build 执行默认和 tagged 两套测试，实际 CI 待验。
+- 当前未变更 compose manifest、adoption、release file inventory、现有 Access 容器参数、真实 SSH 命令或手机维护分支。不能通过直接 docker exec/任意命令代替受审控制器。mTLS 实际配置、证书签发/私钥保管、撤销及轮换须经审批停旧网关并确认连接终止，重新加载独立批准的 pin；没有动态吊销机制。浏览器证书安装与真实后台正向登录、生产签名发行物、主机隔离仍 HOLD。
