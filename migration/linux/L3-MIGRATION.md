@@ -58,3 +58,9 @@ TestPostgresCloudL3V11RestoreScopeBoundary 复用已审查的真实 PostgreSQL f
 - 签名源码 configureSigner/loadSigningKey 将私钥读入 serverSigner.private；文件移除不是活进程密钥撤销。增加同一隔离测试中的真实签名加载、临时合成 seed 移动、源端重新加载拒绝、旧内存对象仍可对无业务含义的测试消息签名、目标恢复后加载同一公钥但新 scope 的验证。此证据仅针对测试对象与路径，不是安全擦除、进程终止或真实密钥迁移证明。
 - 只读检查手机维护分支 supervisor.sh、m122-boot/tunnelctl.patch、m87-r2/tunnel-watch.py、M13-V11-DEPLOYMENT.md 与 DEPLOYMENT-TRACK.md：存在 start 清除 stop-requested、Termux:Boot、runit 自动恢复及 connector watchdog 重启路径。仅 stop 或删除一个 boot 文件不够；必须在已获批准的现场窗口独立核验安装版本与全部启动入口，禁止重启链、停止并验证实际签发进程退出、隔离数据库角色和密钥、最终备份后才讨论目标接管。手机已安装制品未现场核验，分支源码不是设备证据。未修改手机分支。
 - 最新提交重新进入 CI；L3.4 仍 HOLD。保持既有灾难恢复 scope 轮换，不启用计划迁移或实际生产操作。
+
+## L3.4 冻结工程实证及 L3.5 兼容性假设测试
+
+- `854df5b177573e5bce306566c7b13a810e404c2b` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48746384241) 15/15 PASS。[PG 原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48746384241/job/149850937619) 与 [PG18 日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48746384241/job/149850937895) 实际执行角色隔离专项分别 0.91s、0.60s PASS，确认 NOLOGIN、连接终止、回滚、拒绝重连、目标独立写入与旧内存密钥边界。跨主机、实际进程退出、重启和密钥唯一托管仍 HOLD。
+- 新增 TestPostgresCloudL3SameOriginCompatibilityHypothesis：仅在随机命名的隔离测试库构造保留原 scope 的反事实条件；同一 TLS listener、同一 reference client 对象、同一 SDK 信任配置、设备私钥和授权公钥。先签发真实离线租约，模拟入口停机，检查离线租约，原生备份恢复；测试夹具内仅对未绑定 test 目标设置部署身份并清除临时状态，不修改签名策略或历史、不改变现有灾难恢复。执行 V12 注册，切换到目标后核验旧客户端不变的验证与续租、恢复后原 nonce 重放拒绝、过期/吊销/设备不匹配的签名拒绝、历史账本与源业务状态。新 CI 尚待核验。
+- **严格边界**：测试专用的 deployment binding 修改不是生产授权协议，未调用 L3.2/L3.3 作为启动许可，无独立跨主机权威或物理隔离证据，固定 TLS listener 不代表真实域名迁移，也不等同于 Windows 安装包 DPAPI/真实离线状态验证。禁止把测试 fixture 改为生产 SQL/命令或据此放行目标。保留原授权 scope 的生产路径尚未实现；需要实际源端不可重启、唯一签名权、完整备份与受控交接实证，或选择单独批准的重新激活方案。
