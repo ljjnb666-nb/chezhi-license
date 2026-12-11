@@ -10,13 +10,15 @@ import time
 import operation_authorization as auth
 import deployment_txn as txn
 import private_lifecycle_adapter as lifecycle
+import private_activation as activation
 from compose_plan import require, exact_keys, HEX
 import release_trust as trust
 
 
 def execute(state_dir, raw, signature, operator_key, operator_pin, expected, *,
             publisher_pin, custody_pin, ids, images, snapshot, action,
-            observe_boundary, verify_trust, resume=False, clock=lambda:int(time.time())):
+            observe_boundary, verify_trust, resume=False, clock=lambda:int(time.time()),
+            activation_proofs=None, review_key=None, review_pin=None):
     require(exact_keys(expected,auth.CONTEXT) and expected["operation"] in lifecycle.POST,
             "private_operation_context")
     require(all(trust.match(HEX,p) and p!="0"*64 for p in
@@ -24,6 +26,11 @@ def execute(state_dir, raw, signature, operator_key, operator_pin, expected, *,
             and len({operator_pin,publisher_pin,custody_pin})==3,
             "private_operation_separate_authorities")
     require(callable(verify_trust),"private_operation_trust_required")
+    proofs=dict(activation_proofs or {})
+    if proofs:
+        require(isinstance(review_key,bytes) and trust.sha(review_key)==review_pin
+                and review_pin not in (operator_pin,publisher_pin,custody_pin),
+                "private_operation_independent_review")
     permit=auth.verify(raw,signature,operator_key,operator_pin,expected,clock())
     binding=tuple(expected[k] for k in ("transaction_id","deployment_id","manifest_sha256"))
     def live():
@@ -45,32 +52,18 @@ def execute(state_dir, raw, signature, operator_key, operator_pin, expected, *,
             adapter.validate_context(record)
         else:
             require(record["phase"]=="committed" and record["transaction_id"]==expected["previous_transaction_id"]
-                    and record["operation"] in lifecycle.POST,"private_operation_predecessor")
-            old=tuple(record[k] for k in ("transaction_id","deployment_id","manifest_sha256"))
-            worker(old,record["operation"]).validate_context(record)
+                    and record["operation"] in (*lifecycle.POST,"activate_upgrade"),"private_operation_predecessor")
+            if record["operation"]=="activate_upgrade":
+                require(adapter.observed_states()==lifecycle.states(lifecycle.ROLES)
+                        and observe_boundary("verify_gateways") is True,
+                        "private_operation_activation_health")
+            else:
+                old=tuple(record[k] for k in ("transaction_id","deployment_id","manifest_sha256"))
+                worker(old,record["operation"]).validate_context(record)
     def locked_context(journal,p,record):
-        # Verify the full exact V2 receipt lineage, not merely the most recent
-        # transaction. Old V1 receipts cannot be silently reinterpreted.
-        seen=set()
-        while record is not None:
-            tid=record["transaction_id"]
-            require(tid not in seen and len(seen)<4096 and record["operation"] in lifecycle.POST
-                    and record["deployment_id"]==binding[1] and record["manifest_sha256"]==binding[2],
-                    "private_operation_lineage")
-            seen.add(tid)
-            b=tuple(record[k] for k in ("transaction_id","deployment_id","manifest_sha256"))
-            old=worker(b,record["operation"])
-            for receipt in record["receipts"]:
-                require(receipt["evidence_sha256"]==old.receipt(receipt["step"]),
-                        "private_operation_receipt")
-            prior=record.get("previous_transaction_id")
-            if prior is None:
-                require(record["operation"]=="stop" and record["phase"]=="committed",
-                        "private_operation_anchor")
-                break
-            predecessor=txn.archive_record(journal.directory,prior)
-            require(txn.predecessor_matches(predecessor,record),"private_operation_predecessor_lineage")
-            record=predecessor
+        activation.verify_history(journal,record,ids,images,expected["database_sha256"],
+            expected["host_sha256"],binding[1],binding[2],expected["release_sha256"],
+            proofs=proofs,review_key=review_key,review_pin=review_pin)
     def apply(step,b):
         live()
         adapter.apply(step,b)

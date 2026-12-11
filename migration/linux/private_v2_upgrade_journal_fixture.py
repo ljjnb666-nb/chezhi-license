@@ -255,3 +255,6 @@ def verify_durable_upgrade(root,old,new,old_release,new_release,old_ids,images,n
     print("L4_V2_REAL_FORWARD_SWITCH_SAME_DB_AND_MTLS PASS",flush=True)
     print("L4_V2_PENDING_START_FORWARD_ONLY_POLICY PASS",flush=True)
     print("L4_V2_REAL_SIGNED_DURABLE_UPGRADE_NO_SWITCH_REPLAY PASS",flush=True)
+    from private_v2_activation_fixture import verify_activation
+    verify_activation(root,directory,committed,expected,current,new_images,images,
+        snapshot,healthy,run,host,pins,key,openssl,work,db_pin,system_id)

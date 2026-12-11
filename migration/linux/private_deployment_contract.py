@@ -30,7 +30,8 @@ EXTRA_FILES = ("migration/linux/compose.private-admin-candidate.yml",
                "migration/linux/private_ssh_policy.py",
                "migration/linux/private_operation.py",
                "migration/linux/private_upgrade.py",
-               "migration/linux/private_upgrade_driver.py", HELPER)
+               "migration/linux/private_upgrade_driver.py",
+               "migration/linux/private_activation.py", HELPER)
 FILES = r.FILES + EXTRA_FILES
 PHONE_HOST = "admin.082515.online"
 SAFE_PATH = re.compile(r"/[A-Za-z0-9._/-]+")
