@@ -1,5 +1,5 @@
 # L2 engineering candidate; build on CI, not on 2 GiB production host.
-FROM golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS build
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local
 COPY go.mod go.sum ./
@@ -26,7 +26,7 @@ COPY --from=build /out/chezhi-license-gateway /chezhi-license-gateway
 USER 65533:65533
 ENTRYPOINT ["/chezhi-license-gateway"]
 
-FROM golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS admin-gateway
+FROM golang:1.26.12-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff AS admin-gateway
 WORKDIR /app
 COPY --from=build --chown=0:65534 --chmod=0550 /out/chezhi-admin-gateway /app/chezhi-admin-gateway
 COPY --from=build --chown=65534:65534 --chmod=0700 /out/resolve-jwks /app/resolve-jwks
