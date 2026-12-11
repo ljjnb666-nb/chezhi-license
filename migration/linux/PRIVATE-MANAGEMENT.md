@@ -179,3 +179,9 @@ SSH 使用独立审核的绝对 OpenSSH 路径、固定 IP/用户/端口、独�
 - 新增 private_install V2 预置卷签名安装 adapter：复用 L2 install_preprovisioned plan，empty/PG/origin/full-five inventory、独立授权和健康观察、固定 Compose --no-deps/--no-recreate/--pull never，receipt 绑定全部 image IDs/DB/release 与已创建 IDs。pending 要求 postcondition，不重放创建；private_activation 和 private_operation 支持安装 anchor。纳入 V2 signed file inventory。
 - hosted-only 首次创建真实五角色替代直接 up：合成冷复制、预置卷只读 pg_controldata、独立 DB baseline、真实签名、创建 origin 后丢失 receipt、拒绝无 resume 重放、接续并提交，重复提交无效果；后续事务 fixture 继承安装记录并签名启停。CI 待验。
 - 不是空白主机一键安装：实际 DB 初始化/导入、SSH helper/key custody、正式 publisher/manifest/host integration、外部 fence、正式 CLI 仍 HOLD。测试未开通公网。
+
+### L4.3 首次安装实测与 PG18 回归阻塞
+
+- `061f30253b7e27a2ae37b8426e54771fc46cbcce` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48822763634) 14/15；[真实 Compose 日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48822763634/job/150115804025) L4_V2_REAL_SIGNED_PREPROVISIONED_INSTALL_RESUME_NO_REPLAY、L4_V2_REAL_SIGNED_STOP_NEGATIVE_AND_NO_REPLAY、L4_V2_REAL_SIGNED_START_NEGATIVE_AND_NO_REPLAY、L4_V2_REAL_SIGNED_DURABLE_UPGRADE_NO_SWITCH_REPLAY、L4_V2_REAL_POST_ACTIVATION_SIGNED_STOP_START_AND_OLD_PERMIT_DENIAL 全部实际 PASS。
+- [PG18 失败日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48822763634/job/150115804239) TestPostgresSigningPolicyV2 第174行在 lease() 后执行离线轮换时返回 stop all services and confirm connected database name。已确认失败位置；推测为关闭客户端连接与 PostgreSQL 后端释放 session advisory lock 的时序差，未取得当时的 pg_locks 快照，故不能声称根因已证实。
+- 仅修改测试：先确认实际 shared deployment/exclusive local locks，要求在线轮换精确拒绝；释放后用固定 SQL、5s deadline 只读观察当前 DB 两个 advisory locks 清空，错误数据库名仍精确拒绝，再单次执行合法轮换，已退役密钥必须因 signing history 精确拒绝。不重试轮换、不强制解锁、不更改生产签名策略、连接关闭或授权逻辑。新 CI 待验；L4.3 暂不冻结。空白主机预置、正式 release/custody/CLI 和真实主机集成仍 HOLD。

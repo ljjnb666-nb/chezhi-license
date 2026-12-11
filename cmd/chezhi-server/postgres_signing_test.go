@@ -168,15 +168,49 @@ func TestPostgresSigningPolicyV2(t *testing.T) {
 	if err!=nil{lease();t.Fatal(err)}
 	currentID:=sha256.Sum256(pub)
 	newHex:=hex.EncodeToString(newPub)
-	if err:=peer.setSigningPolicy(ctx,name,fmt.Sprintf("%x",currentID),newHex);err==nil{lease();t.Fatal("online rotation accepted")}
+	// Prove the actual PostgreSQL lock, not just a client-side lease flag.
+	// Closing a physical connection does not guarantee that the server has
+	// already processed its termination and released session advisory locks.
+	const leaseLocks = `SELECT count(*) FROM pg_locks
+		WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+		AND granted AND objsubid=1 AND classid=($1::bigint >> 32)::oid
+		AND objid IN (($1::bigint & 4294967295)::oid,(($1::bigint+1) & 4294967295)::oid)`
+	var held int
+	if err:=peer.db.QueryRowContext(ctx,leaseLocks,deploymentLock).Scan(&held);err!=nil || held!=2 {
+		lease();t.Fatal("expected actual shared deployment and exclusive local locks",held,err)
+	}
+	if err:=peer.setSigningPolicy(ctx,name,fmt.Sprintf("%x",currentID),newHex);err==nil || err.Error()!="stop all services and confirm connected database name" {
+		lease();t.Fatal("online rotation not rejected by deployment fence",err)
+	}
 	if err:=peer.importLegacy(ctx,legacyData{});err==nil || err.Error()!="stop every instance before legacy import"{lease();t.Fatal("online legacy import accepted",err)}
 	lease()
+	// Wait only for the read-only server-side postcondition. Do not retry a
+	// mutation, forcibly unlock another backend, or weaken the offline gate.
+	releaseCtx,cancelRelease:=context.WithTimeout(ctx,5*time.Second)
+	defer cancelRelease()
+	ticker:=time.NewTicker(10*time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if err:=peer.db.QueryRowContext(releaseCtx,leaseLocks,deploymentLock).Scan(&held);err!=nil {
+			t.Fatal("observe deployment lease release",err)
+		}
+		if held==0 {break}
+		select {
+		case <-releaseCtx.Done():
+			t.Fatal("PostgreSQL deployment locks did not drain",held)
+		case <-ticker.C:
+		}
+	}
+	ticker.Stop()
+	if err:=peer.setSigningPolicy(ctx,name+"_wrong",fmt.Sprintf("%x",currentID),newHex);err==nil || err.Error()!="stop all services and confirm connected database name" {
+		t.Fatal("wrong database name not rejected",err)
+	}
 	if err:=peer.setSigningPolicy(ctx,name,fmt.Sprintf("%x",currentID),newHex);err!=nil{t.Fatal(err)}
 	if _,err:=peer.configureSigner(ctx);err==nil{t.Fatal("old private key accepted after rotation")}
 	rotated,err:=readSigningPolicy(ctx,peer.db)
 	if err!=nil || rotated.scope==signer.policy.scope{t.Fatal("rotation scope not replaced",err)}
 	rotatedID:=sha256.Sum256(newPub)
-	if err:=peer.setSigningPolicy(ctx,name,fmt.Sprintf("%x",rotatedID),publicHex);err==nil{t.Fatal("retired key reused")}
+	if err:=peer.setSigningPolicy(ctx,name,fmt.Sprintf("%x",rotatedID),publicHex);err==nil || err.Error()!="signing key has already been used"{t.Fatal("retired key not rejected by signing history",err)}
 	var events int
 	if err:=peer.db.QueryRow("SELECT count(*) FROM chezhi_signing_history").Scan(&events);err!=nil || events!=2{t.Fatal("rotation history",events,err)}
 	if err:=peer.verifyDatabase(ctx,"--migrator");err!=nil{t.Fatal("history deep check",err)}
