@@ -197,3 +197,11 @@
 - 新增固定 operation_host / upgrade_host / activate_host，复用原签名/历史/事务门禁，统一 operation -> publication -> journal 顺序；安装入口同样使用统一 guard，在外部 inventory、render、action、switch、pair、健康等回调前后重验持锁和外部 fence。无新 CLI、无生产操作或自动恢复发布。
 - 新增固定路径、锁顺序、外部 fence 丢失后拒绝后续回调的测试（适配器模拟）；实际 root 安装/启停/升级/激活路径仍需真实 fixture 集中验证。合作式锁不替代任意 Docker/volume 客户端的外部隔离，不跨进程退出持锁；持久 systemd mask/恢复发布和完整 monitored upgrade+paired restore 未完成。
 - 新 CI 待验；手机、客户端、main、真实主机不变。
+
+### U3-B 持久化发布禁止标记候选
+
+- `a628165` [CI #713](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48982519060) 原 V2 offline_pg_output HOLD，原提交重跑 15/15 PASS；未降低 DB 门禁，初次探测失败原因未完全确定。
+- 两个真实 publisher 在共享 publication flock 下检查固定 /etc/chezhi/cloud-publication.lock.blocked（fixture 随显式测试锁路径）；任何存在的 inode 含畸形文件/悬空 symlink 均拒绝发布，采样前及原子发布前后复查。
+- 新增 root 持久空 0400 标记，签名 isolate-cleanup handoff scope 内先 fsync 标记，再建立 systemd mask/drain；固定 host handoff 必须同时确认规范标记及持久 mask。中断保留标记、授权重放只 fsync 不替换，无自动解除/恢复接口。
+- 新增真实临时文件 fsync 中断、inode 重放、悬空 symlink 拒绝测试；原真实 monitored 安装 fixture 增加释放独占锁后两真实 publisher 仍拒绝的回归（仅 disposable marker cleanup）。
+- 标记从已签名 handoff 建立开始保护，不涵盖此前 upgrade/activation 间隙；仍需升级前独立隔离授权、绑定恢复签名/已安装 unit 摘要、恢复前缀及实机跨重启。任意 root 或直接调用底层写入函数不在合作式边界。新 CI 待验，手机和实际主机不变。
