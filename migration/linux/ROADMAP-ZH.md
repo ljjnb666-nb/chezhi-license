@@ -212,3 +212,11 @@
 - 固定 upgrade_host 新增独立短时 preupgrade-isolation 签名，绑定完整 upgrade context；普通 upgrade permit 不可代用。driver 可选成对隔离 hook：旧事务、历史、release floor、备份门禁、真实运行边界验证后，begin_upgrade 前在 journal 与双 host 锁下持久标记及 systemd mask/drain。每次效果重验初始 gate；续接只验证已有隔离，不静默补建。原 V2 不传 hook 时维持原流程。
 - 升级期间授权检查须同时验证已有隔离；固定 activation_host 必须保持标记和 mask，普通同版本 stop/start 入口拒绝处于禁止状态。新增签名 scope/错误上下文/过期和 activation denial 回归；完整 driver hook 真实容器验收及故障注入仍需补足。
 - 无恢复发布、无自动 unmask、无生产 CLI；标记本身为空的全局 deny，未提供跨事务可审计持久恢复收据。真实 systemd 安装布局、跨重启及独立外部 Docker/volume fence 尚未实证。新 CI 待验，手机和生产主机不变。
+
+### U3-B 独立签名恢复发布候选
+
+- `54fa6fc` [CI #724](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48987314671) 15/15 PASS。
+- 新增 restore-publication 独立签名，绑定已激活 journal、签名证据、数据库/node、old/new pin digest 及四个 unit 的签名 release 摘要。固定 root host adapter 持 operation/publication/journal 锁；反复核验真实新 inventory、签名历史、备份清洁、精确两 pin、旧快照不存在。
+- 固定 /usr/local/lib/systemd/system 作为候选 unit 安装布局，严格 root:root 0644 签名文件；只解除四个固定 /etc/systemd/system 的 /dev/null mask，不覆盖任何配置；marker 保持直到 reload 后 loaded fragment、无 drop-in、无 pending job、inactive/dead 等全部符合。最后独立授权 unlink marker + directory fsync，返回 publication_authorized=true、timers_started=false。
+- 新增真实签名 scope、模拟 systemd 属性拒绝、真实临时文件 unmask 前缀及最后 marker 删除测试。无自动 enable/start timer；真正 systemd 安装布局与跨重启仍待验证。若 marker 删除可见但 fsync/返回失败，不自动重建或声称恢复成功，需人工核查；持久化恢复收据、定时器受控启动、完整真实 monitored upgrade/paired restore/post-activation lifecycle 仍未完成。
+- 新 CI 待验；无生产 CLI 或实际服务器修改，手机与客户端不变。
