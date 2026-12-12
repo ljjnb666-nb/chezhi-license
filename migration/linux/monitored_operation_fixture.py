@@ -244,13 +244,18 @@ def run_operations(root,cfg,review,profile):
         node=root/"monitored-publication/node"
         binding=root/"monitored-publication/binding"
         pin=root/"monitored-publication/pin"
+        fence=root/"monitored-publication/publication.lock"
+        # Reuse the exact lock provisioned by the installation fixture;
+        # never fall back to the production path or recreate the inode.
+        with ctl.publication_fence(fence,exclusive=True) as locked:
+            require(locked() is True,"monitored_operation_fixture_publication_fence")
         # Publisher checks effective GID. Keep root UID and switch only the
         # process's effective group temporarily; journal remains root-owned.
         original=os.getegid()
         try:
             os.setegid(65532)
-            ctl.publish(ctl.DIRECTORY,directory,node,binding)
-            runtime.publish(runtime.DIRECTORY,node,pin,binding)
+            ctl.publish(ctl.DIRECTORY,directory,node,binding,fence)
+            runtime.publish(runtime.DIRECTORY,node,pin,binding,fence)
         finally:
             os.setegid(original)
         status=json.loads(Path(ctl.DIRECTORY,ctl.NAME).read_text())
