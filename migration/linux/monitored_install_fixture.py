@@ -206,6 +206,49 @@ with c.publication_fence(sys.argv[5],exclusive=True) as check:
             raise RuntimeError("monitored_fixture_exclusive_fence_lost")
 ''',here,controller_dir,node,binding,fence,pin)
     print("U3_REAL_MONITORED_BOTH_PUBLISHERS_EXCLUSIVE_FENCE_DENIAL PASS",flush=True)
+    # After releasing the exclusive lock, a persistent marker must still
+    # block both real entrypoints. No production path is touched. Removal
+    # below is strictly disposable-fixture cleanup, not a recovery API.
+    root_command("/usr/bin/python3","-B","-c",r'''
+import os,sys
+sys.path.insert(0,sys.argv[1])
+import cloud_controller_publish as c
+import cloud_runtime_publish as r
+from compose_plan import Hold
+marker=sys.argv[5]+".blocked"
+with c.publication_fence(sys.argv[5],exclusive=True):
+    fd=os.open(marker,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    directory=os.open(os.path.dirname(marker),os.O_RDONLY|os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+try:
+    for publish,args in (
+        (c.publish,(c.DIRECTORY,sys.argv[2],sys.argv[3],sys.argv[4],sys.argv[5])),
+        (r.publish,(r.DIRECTORY,sys.argv[3],sys.argv[6],sys.argv[4],sys.argv[5])),
+    ):
+        os.setegid(65532)
+        try:
+            try:
+                publish(*args)
+            except Hold as exc:
+                if str(exc)!="cloud_publication_inhibited":
+                    raise
+            else:
+                raise RuntimeError("monitored_fixture_inhibited_publisher_entered")
+        finally:
+            os.setegid(0)
+finally:
+    # Only the marker just created in this disposable fixture.
+    with c.publication_fence(sys.argv[5],exclusive=True):
+        os.unlink(marker)
+''',here,controller_dir,node,binding,fence,pin)
+    print("U3_REAL_MONITORED_BOTH_PUBLISHERS_PERSISTENT_INHIBITOR_DENIAL PASS",flush=True)
     publish(0,"cloud_controller_publish","p.publish(p.DIRECTORY,*sys.argv[2:])",controller_dir,node,binding,fence)
     publish(0,"cloud_runtime_publish","p.publish(p.DIRECTORY,*sys.argv[2:])",node,pin,binding,fence)
     # Verify each independent host snapshot before checking the HTML. Only
