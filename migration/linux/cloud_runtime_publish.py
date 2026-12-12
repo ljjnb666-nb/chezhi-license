@@ -101,16 +101,19 @@ def sample(node,pin,command):
     return {"schema":SCHEMA,"node_id":node,"deployment_id":pin["deployment_id"],
             "manifest_sha256":pin["manifest_sha256"],"sampled_at_unix":started,"roles":roles}
 
-def publish(directory=DIRECTORY,node_file=resources.NODE_FILE,pin_file=PIN,binding_file=controller.BINDING):
+def publish(directory=DIRECTORY,node_file=resources.NODE_FILE,pin_file=PIN,binding_file=controller.BINDING,fence_file=controller.FENCE):
     plan.require(os.geteuid()==0 and os.getegid()==resources.READER_GROUP,"cloud_runtime_publisher")
-    node=resources.node_id(node_file)
-    pin=read_pin(pin_file)
-    approved=controller.binding(binding_file)
-    plan.require(all(pin[k]==approved[k] for k in approved),"cloud_runtime_controller_binding")
-    data=sample(node,pin,preflight.command)
-    plan.require(read_pin(pin_file)==pin and controller.binding(binding_file)==approved and resources.node_id(node_file)==node,
-                 "cloud_runtime_binding_changed")
-    controller.publish_redacted(directory,NAME,data)
+    with controller.publication_fence(fence_file) as locked:
+        node=resources.node_id(node_file)
+        pin=read_pin(pin_file)
+        approved=controller.binding(binding_file)
+        plan.require(all(pin[k]==approved[k] for k in approved),"cloud_runtime_controller_binding")
+        data=sample(node,pin,preflight.command)
+        plan.require(read_pin(pin_file)==pin and controller.binding(binding_file)==approved and resources.node_id(node_file)==node,
+                     "cloud_runtime_binding_changed")
+        locked()
+        controller.publish_redacted(directory,NAME,data)
+        locked()
 
 if __name__=="__main__":
     publish()
