@@ -435,6 +435,7 @@ class MonitoredActivationTests(unittest.TestCase):
 
     def test_host_handoff_fixed_paths_and_fence(self):
         import os
+        from contextlib import nullcontext
         kwargs=dict(old_review=self.old_review,new_review=self.new_review,
             compatibility_sha256="f"*64,expected=self.expected,activation_id=self.aid,
             anchor=self.anchor,install_permit=self.install_permit,upgrade_permit=self.upgrade_permit,
@@ -444,6 +445,7 @@ class MonitoredActivationTests(unittest.TestCase):
         with patch.object(a.os,"geteuid",return_value=0), \
              patch.object(a.os,"getegid",return_value=0), \
              patch.object(a,"verify_systemd_isolation",return_value=True), \
+             patch.object(a.controller,"publication_fence",side_effect=lambda **_:nullcontext(lambda:True)), \
              patch.object(a,"_open_host_pin_directory",return_value=123) as opened, \
              patch.object(a.os,"close") as closed, \
              patch.object(a,"handoff",return_value={"publication_authorized":False}) as run:
@@ -460,3 +462,50 @@ class MonitoredActivationTests(unittest.TestCase):
             self.assertTrue(passed["isolation_check"]())
             closed.assert_called_once_with(123)
         print("U3_MONITORED_FIXED_HOST_ADAPTER_FENCE_GATE PASS")
+
+    def test_publication_fence_real_flock_and_inode_replacement(self):
+        import os
+        from types import SimpleNamespace
+        from contextlib import ExitStack
+        real_fstat=os.fstat
+        real_stat=os.stat
+        def metadata(s):
+            return SimpleNamespace(st_mode=s.st_mode,st_uid=0,st_gid=0,
+                st_nlink=s.st_nlink,st_size=s.st_size,st_dev=s.st_dev,st_ino=s.st_ino)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"cloud-publication.lock"
+            path.touch(mode=0o400)
+            path.chmod(0o400)
+            # Real kernel locks; only ownership is simulated for non-root CI.
+            with ExitStack() as stack:
+                if os.geteuid()!=0 or os.getegid()!=0:
+                    stack.enter_context(patch.object(a.os,"geteuid",return_value=0))
+                    stack.enter_context(patch.object(a.os,"fstat",side_effect=lambda fd:metadata(real_fstat(fd))))
+                    stack.enter_context(patch.object(a.os,"stat",side_effect=lambda *args,**kw:metadata(real_stat(*args,**kw))))
+                fence=a.controller.publication_fence
+                with fence(path) as first:
+                    with fence(path) as second:
+                        self.assertTrue(first() and second())
+                        with self.assertRaises(Hold):
+                            with fence(path,exclusive=True):
+                                self.fail("exclusive lock admitted during publication")
+                with self.assertRaises(Hold):
+                    first()
+                with fence(path,exclusive=True) as exclusive:
+                    with self.assertRaises(Hold):
+                        with fence(path):
+                            self.fail("publisher admitted during handoff")
+                    replacement=Path(tmp)/"replacement"
+                    # Use raw open because os.stat is patched for the fixture.
+                    fd=os.open(replacement,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o400)
+                    os.close(fd)
+                    os.replace(replacement,path)
+                    with self.assertRaises(Hold):
+                        exclusive()
+                with fence(path,exclusive=True) as reopened:
+                    self.assertTrue(reopened())
+            path.unlink()
+            with self.assertRaises(OSError):
+                with a.controller.publication_fence(path):
+                    pass
+        print("U3_MONITORED_PUBLICATION_REAL_FLOCK_AND_INODE_DENIAL PASS")
