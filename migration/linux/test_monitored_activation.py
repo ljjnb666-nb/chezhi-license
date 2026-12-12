@@ -954,3 +954,61 @@ class MonitoredActivationTests(unittest.TestCase):
             finally:
                 os.close(directory)
         print("U3_MONITORED_RESTORE_RECEIPT_LOST_UNLINK_OBSERVE_NO_REPLAY PASS")
+
+    def test_timer_restore_scope_and_forward_effects(self):
+        activated=self.activate()
+        ctx,_,_=a._handoff_context(self.old,self.new,self.expected,activated,self.raw,self.ids)
+        digests=a._reviewed_unit_digests(self.new)
+        ctx.update(units_sha256=txn.record_digest(digests),restore_receipt_sha256="d"*64)
+        permit=self.sign(dict(schema=a.TIMER_RESTORE_SCHEMA,**ctx,issued_at=400,expires_at=500),self.keyfile)
+        self.assertTrue(a._verify_timer_permit(*permit,self.key,self.old_review["operator_pin"],ctx,450))
+        for p,c,now in ((permit,ctx,500),(permit,dict(ctx,restore_receipt_sha256="e"*64),450),
+                        (self.upgrade_permit,ctx,450)):
+            with self.assertRaises(Hold):
+                a._verify_timer_permit(*p,self.key,self.old_review["operator_pin"],c,now)
+        states=dict.fromkeys(a._TIMER_UNITS,("disabled","inactive"))
+        effects=[]
+        def show(unit):
+            enabled,active=states.get(unit,("static","inactive"))
+            props=dict(Id=unit,LoadState="loaded",UnitFileState=enabled,ActiveState=active,
+                SubState="waiting" if active=="active" else "dead",NeedDaemonReload="no",Job="",
+                FragmentPath=str(Path(a._UNIT_INSTALL_ROOT)/unit),DropInPaths="")
+            return "\n".join(k+"="+v for k,v in props.items())
+        def effect(operation,unit):
+            effects.append((operation,unit))
+            states[unit]=("enabled",states[unit][1]) if operation=="enable" else ("enabled","active")
+            if len(effects)==1:
+                raise OSError("lost timer enable result")
+        with patch.object(a,"_verify_installed_units",return_value=True):
+            with self.assertRaisesRegex(OSError,"lost timer enable result"):
+                a._resume_timers(digests,authorize=lambda:True,show=show,effect=effect)
+            with self.assertRaises(Hold):
+                a._resume_timers(digests,authorize=lambda:False,show=show,effect=effect)
+            self.assertTrue(a._resume_timers(digests,authorize=lambda:True,show=show,effect=effect))
+            self.assertEqual(effects,[("enable",u) for u in a._TIMER_UNITS]+[("start",u) for u in a._TIMER_UNITS])
+            self.assertTrue(a._resume_timers(digests,authorize=lambda:True,show=show,effect=effect))
+            self.assertEqual(len(effects),4)
+        print("U3_MONITORED_TIMER_SIGNED_SCOPE_FORWARD_ENABLE_START_NO_REPLAY PASS")
+
+    def test_activated_lifecycle_requires_independent_history(self):
+        activated=self.activate()
+        ctx=dict(self.install_ctx,manifest_sha256=self.new.manifest_sha256,
+                 release_sha256=self.t["new_release_sha256"],transaction_id="4"*32,
+                 previous_transaction_id=self.aid,operation="stop")
+        raw,sig=self.sign(dict(schema=auth.SCHEMA,**ctx,issued_at=400,expires_at=500),self.keyfile)
+        effects=[]
+        args=dict(review=self.new_review,anchor=self.anchor,install_permit=self.install_permit,
+            ids=self.ids,observe_inventory=lambda:(self.c,self.n),action=lambda x:effects.append(x),
+            observe_boundary=lambda _:True,live_trust=lambda c,p:True,
+            directory_check=lambda:True,clock=lambda:450)
+        for gate in (None,lambda *_:False):
+            with self.assertRaises(Hold):
+                op.execute(self.path,raw,sig,self.key,self.old_review["operator_pin"],ctx,
+                    activation_check=gate,**args)
+            self.assertEqual(effects,[])
+            with txn.locked(self.path) as j:
+                self.assertEqual(j.read(),activated)
+        with txn.locked(self.path) as j:
+            self.assertTrue(op.verify_history(j,activated,self.new,ctx,self.ids,self.anchor,
+                activation_check=lambda journal,record:record==activated))
+        print("U3_MONITORED_POST_ACTIVATION_HISTORY_REQUIRED_BEFORE_EFFECT PASS")
