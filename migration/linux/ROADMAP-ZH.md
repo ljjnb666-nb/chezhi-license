@@ -183,3 +183,10 @@
 - 新增独立 isolate-cleanup-handoff 签名 schema；旧 cleanup/pin-only 许可不得扩大到 systemd 写入。保持 journal、publication exclusive flock 与外部 host fence，先持久化四个固定 unit 的 mask（timer 优先、拒绝覆盖已存在非 mask unit），目录 fsync，再固定 daemon-reload 和 stop，确认 drain 后才进入旧快照清理及 pin handoff。中断仅向前续接；不授权 unmask/恢复发布。
 - 新增 root 预置空 0400 锁的内部 installer primitive：O_EXCL 或严格验证已有 inode，文件/目录 fsync，禁止覆盖/删除；尚未接入独立签名安装适配器，不可在运行主机自动修复。新增真实临时文件及 mask symlink 前缀回归（非 root 模拟属主）、签名 scope 和效果顺序测试（systemd 调用仍模拟/待真实验证）。
 - 不自动覆盖直接安装在 /etc/systemd/system 的 unit；真实主机若采用该布局须另行评审安装迁移。恢复发布、独立 Docker/Compose 外部 fence、真实 monitored upgrade/paired restore/post-upgrade 启停未完成。新 CI 待验；无生产执行，手机代码不变。
+
+### U3-A 初始锁签名预置与主机操作锁候选
+
+- `777e6cb` [CI #706](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48976710041) 15/15 PASS。
+- 初始锁预置专用短时签名（独立于 install permit），同时验证当前签名安装许可、签名 profile、固定根目录、空 journal、空容器/网络、预置数据库与外部 fence。只允许初始化 cloud-operation.lock 与 cloud-publication.lock，已有合法 inode 不更换，已有部署记录不自动修复。返回值不授权安装或发布。
+- 新增固定 host install bridge 与 handoff_host 的合作式 operation flock，锁顺序 operation -> publication -> journal；预置锁缺失/外部 fence 失效即拒绝。无生产 CLI；旧低层接口仍为受审调用者，尚需把 operation/upgrade/activation 等真实 host 路径统一接入。不能替代独立 Docker/volume 写入隔离。
+- 新增真实签名、真实空/已初始化 journal 和模拟预置效果、锁顺序/失效测试；本轮尚未实机验证生产预置、systemd 跨重启或 Docker 外部 fence。恢复发布与完整 monitored upgrade/paired restore 待完成。新 CI 待验；手机和实际主机不变。
