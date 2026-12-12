@@ -10,6 +10,7 @@ import json
 import os
 import secrets
 import stat
+import time
 
 import monitored_upgrade as upgrade
 import monitored_operation as operations
@@ -247,3 +248,123 @@ def _replace_root_pin(directory,name,previous,target):
     finally:
         if temp is not None:
             os.unlink(temp,dir_fd=directory)
+
+
+HANDOFF_SCHEMA="chezhi.monitored.pin-handoff.v1"
+HANDOFF_FIELDS=("host_sha256","database_sha256","node_id","deployment_id",
+                "activation_id","activation_record_sha256","proof_sha256",
+                "old_pins_sha256","new_pins_sha256")
+
+def _handoff_context(old,new,expected,activation,raw,ids):
+    def pins(profile,container_ids):
+        binding=dict(deployment_id=profile.base["deployment_id"],
+                     manifest_sha256=profile.manifest_sha256)
+        return dict(controller=binding,runtime=runtime.validate(
+            dict(binding,ids=dict(container_ids),images=profile.images)))
+    before,after=pins(old,expected["old_ids"]),pins(new,ids)
+    context=dict(host_sha256=expected["host_sha256"],database_sha256=expected["database_sha256"],
+        node_id=new.data["node_id"],deployment_id=new.base["deployment_id"],
+        activation_id=activation["transaction_id"],activation_record_sha256=txn.record_digest(activation),
+        proof_sha256=m.trust.sha(raw),old_pins_sha256=txn.record_digest(before),
+        new_pins_sha256=txn.record_digest(after))
+    return context,before,after
+
+def verify_handoff_permit(raw,sig,key,pin,context,now):
+    require(isinstance(raw,bytes) and 0<len(raw)<=4096,"monitored_handoff_permit_size")
+    m.trust.verify_signature(raw,sig,key,pin)
+    permit=m.v.parse(raw)
+    require(exact_keys(context,HANDOFF_FIELDS)
+            and exact_keys(permit,("schema",*HANDOFF_FIELDS,"issued_at","expires_at"))
+            and permit["schema"]==HANDOFF_SCHEMA
+            and all(permit[k]==context[k] for k in HANDOFF_FIELDS),"monitored_handoff_permit_binding")
+    issued,expires=permit["issued_at"],permit["expires_at"]
+    require(type(issued) is int and type(expires) is int and type(now) is int
+            and 0<issued<=now<expires<2**63 and expires-issued<=900,
+            "monitored_handoff_permit_time")
+    return permit
+
+def handoff(state_dir,raw,sig,*,old_review,new_review,compatibility_sha256,
+            expected,activation_id,anchor,install_permit,upgrade_permit,operator_key,
+            ids,review_report_sha256,handoff_permit,directory,node_file,
+            observe_inventory,live_check,isolation_check,snapshots_absent,
+            directory_check=m.verify_directories,clock=lambda:int(time.time())):
+    """Reviewed adapter only; no CLI, systemd changes or publication enable.
+
+    The independently trusted directory fd and node file must be held under
+    the external host fence for the entire call. isolation_check must attest
+    durable suspension/drain of both publishers, including across reboot;
+    snapshots_absent must verify old controller/runtime snapshots are absent.
+    Neither callback may grant authority or be a constant in production.
+    The committed activation, current signed permit and live observations
+    are rechecked before each effect, including replay. No reverse writes.
+    """
+    old_review,new_review=dict(old_review),dict(new_review)
+    expected,ids=copy.deepcopy(expected),dict(ids)
+    old,new,t,_=upgrade.transition(old_review,new_review,compatibility_sha256)
+    require(exact_keys(expected,driver.CONTEXT) and m.nonzero(IDENTITY,activation_id)
+            and all(callable(x) for x in (observe_inventory,live_check,isolation_check,
+                snapshots_absent,directory_check,clock)),"monitored_handoff_parameters")
+    permit_raw,permit_sig=handoff_permit
+    with txn.locked(state_dir) as journal:
+        current=journal.read()
+        uid=expected["transaction_id"]
+        record=txn.archive_record(journal.directory,uid)
+        require(current is not None and record is not None
+                and record["phase"]=="committed" and record["operation"]=="upgrade",
+                "monitored_handoff_activation_required")
+        proposed=dict(schema=txn.SCHEMA,transaction_id=activation_id,
+            deployment_id=new.base["deployment_id"],manifest_sha256=new.manifest_sha256,
+            operation="activate_upgrade",phase="committed",previous_transaction_id=uid,
+            receipts=[dict(step="verify_active_release",evidence_sha256=txn.record_digest(
+                [record,activation_id,new.manifest_sha256,m.trust.sha(raw)]))])
+        require(current==proposed,"monitored_handoff_activation_binding")
+        context,before,after=_handoff_context(old,new,expected,current,raw,ids)
+        def authorized():
+            verify_handoff_permit(permit_raw,permit_sig,operator_key,
+                old_review["operator_pin"],context,clock())
+            txn.require_backup_clear(journal.directory)
+            require(journal.read()==current and
+                    upgrade.transition(old_review,new_review,compatibility_sha256)[:3]==(old,new,t)
+                    and directory_check() is True and isolation_check() is True
+                    and snapshots_absent() is True
+                    and controller.resources.node_id(node_file)==new.data["node_id"],
+                    "monitored_handoff_live_boundary")
+            data=verify_lineage(journal,current,record,raw,sig,old=old,new=new,transition=t,
+                expected=expected,anchor=anchor,install_permit=install_permit,
+                upgrade_permit=upgrade_permit,operator_key=operator_key,
+                operator_pin=old_review["operator_pin"],review_key=new_review["key"],
+                review_pin=new_review["review_pin"],ids=ids,review_report_sha256=review_report_sha256)
+            report=m.verify_inventory(new,*observe_inventory())
+            require(report["lifecycle"]=="running" and report["container_ids"]==ids,
+                    "monitored_handoff_inventory")
+            candidate=upgrade.pin_candidate(old,new,expected["old_ids"],report,record)
+            require(live_check(copy.deepcopy(data),copy.deepcopy(candidate)) is True
+                    and m.verify_inventory(new,*observe_inventory())==report
+                    and journal.read()==current and isolation_check() is True
+                    and snapshots_absent() is True
+                    and controller.resources.node_id(node_file)==new.data["node_id"],
+                    "monitored_handoff_live_changed")
+            verify_handoff_permit(permit_raw,permit_sig,operator_key,
+                old_review["operator_pin"],context,clock())
+        def prefix():
+            c=_read_root_pin_at(directory,_PIN_NAMES[1])
+            r=_read_root_pin_at(directory,_PIN_NAMES[0])
+            if c==before["controller"] and r==before["runtime"]:
+                return "old"
+            if c==before["controller"] and r==after["runtime"]:
+                return "runtime_replaced"
+            if c==after["controller"] and r==after["runtime"]:
+                return "new"
+            require(False,"monitored_handoff_unexpected_pair")
+        authorized()
+        initial=prefix()
+        require(prefix()==initial,"monitored_handoff_changed")
+        # Even an already-visible target is fsynced before proceeding.
+        _replace_root_pin(directory,_PIN_NAMES[0],before["runtime"],after["runtime"])
+        authorized()
+        require(prefix() in ("runtime_replaced","new"),"monitored_handoff_runtime_boundary")
+        _replace_root_pin(directory,_PIN_NAMES[1],before["controller"],after["controller"])
+        authorized()
+        require(prefix()=="new" and prefix()=="new","monitored_handoff_final_boundary")
+        return dict(activation_id=activation_id,manifest_sha256=new.manifest_sha256,
+                    pins_durable=True,publication_authorized=False)
