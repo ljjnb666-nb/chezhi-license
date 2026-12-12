@@ -1,10 +1,9 @@
 """Hosted-only monitored upgrade continuation of actual root-owned install history.
 
 Real Docker/PG18 backup and isolated restore, signed activation, fixed pin
-handoff and receipt, post-activation lifecycle. Unit effects are not installed
-or simulated as real systemd: this fixture exercises the lower-level gate
-with an actual persistent inhibitor and exclusive lock in a disposable path.
-No production paths or keys, no external ingress or remote custody claim.
+handoff and receipt, actual signed unit installation and timer publication.
+Fixed paths are disposable GitHub-hosted VM bind mounts of fixture inodes.
+No production server, external ingress, reboot or remote custody claim.
 """
 import copy
 import json
@@ -37,7 +36,9 @@ from compose_plan import Hold,require
 class LostSwitch(Exception):
     pass
 
-def verify_upgrade(root,cfg,old_review,old,previous,system_id,run):
+def verify_upgrade(root,cfg,old_review,old,previous,system_id,run,*,host):
+    host_fence,drain_timers=host
+    require(host_fence() is True,"monitored_upgrade_fixture_host")
     require(os.geteuid()==0 and os.getegid()==0 and root.name.startswith("chezhi-l2-real.")
             and root.resolve()==root and root.stat().st_uid==int(os.environ["SUDO_UID"]),
             "monitored_upgrade_fixture_scope")
@@ -209,7 +210,9 @@ def verify_upgrade(root,cfg,old_review,old,previous,system_id,run):
     try:
         with ctl.publication_fence(fence,exclusive=True) as locked:
             def isolation():
-                require(locked() is True and activation._verify_publication_inhibitor_at(fd) is True,
+                require(locked() is True and host_fence() is True
+                        and activation._verify_publication_inhibitor_at(fd) is True
+                        and activation.verify_systemd_isolation() is True,
                         "monitored_upgrade_fixture_isolation")
                 activation._verify_preupgrade_isolation_permit(*isolation_permit,key,operator_pin,
                     expected,int(time.time()))
@@ -219,7 +222,12 @@ def verify_upgrade(root,cfg,old_review,old,previous,system_id,run):
                     activation._verify_preupgrade_isolation_permit(*isolation_permit,key,operator_pin,
                         expected,int(time.time()))
                     return locked() is True and gate() is True
-                return activation._persist_publication_inhibitor_at(fd,authorize=authorized)
+                require(activation._persist_publication_inhibitor_at(fd,authorize=authorized),
+                        "monitored_upgrade_fixture_persistent_inhibitor")
+                require(activation._establish_systemd_isolation(authorized),
+                        "monitored_upgrade_fixture_real_isolation")
+                print("U3_REAL_SYSTEMD_PERSISTENT_MASK_DRAIN_BEFORE_UPGRADE PASS",flush=True)
+                return True
             def execute(resume):
                 return upgrade.execute(directory,*upgrade_permit,key,operator_pin,expected,
                     old_review=old_review,new_review=new_review,compatibility_sha256=compat,anchor=anchor,
@@ -275,23 +283,37 @@ def verify_upgrade(root,cfg,old_review,old,previous,system_id,run):
                     "monitored_upgrade_fixture_handoff")
             context["units_sha256"]=txn.record_digest(activation._reviewed_unit_digests(new))
             rp=permit(activation.RESTORE_PUBLICATION_SCHEMA,context)
-            # Real signed receipt and real inhibitor unlink. The fixture has
-            # no installed systemd units; do not claim real systemd restore.
-            with txn.locked(directory) as j:
-                def gate(*,released=False):
-                    activation._verify_restore_permit(*rp,key,operator_pin,context,int(time.time()))
-                    require(locked() is True and j.read()==active and activation.snapshots_absent()
-                            and activation.verify_publisher_pins(new,ids,node_file=node,controller_file=binding,
-                                runtime_file=pin) and healthy(len(driver.STEPS),ids),
-                            "monitored_upgrade_fixture_restore_gate")
-                    require(activation._inhibitor_absent_at(fd) if released else isolation(),
-                            "monitored_upgrade_fixture_restore_inhibitor")
-                    return True
-                receipt=activation._restore_with_receipt(j.directory,fd,context,permit_raw=rp[0],permit_sig=rp[1],
-                    operator_key=key,operator_pin=operator_pin,authorized=gate,
-                    restore_units=lambda:True,release_gate=gate)
-                require(receipt["phase"]=="committed","monitored_upgrade_fixture_receipt")
-            print("U3_REAL_MONITORED_ACTIVATION_PINS_AND_RECEIPT_NO_SYSTEMD_CLAIM PASS",flush=True)
+        # Do not nest exclusive flock: the fixed host restore adapter acquires
+        # the actual bind-mounted operation/publication/journal locks itself.
+        def restore_live(observed,pins):
+            return observed==data and pins["runtime"]["ids"]==ids and healthy(len(driver.STEPS),ids)
+        restore_args=dict(args,live_check=restore_live)
+        restored=activation.restore_publication_host(raw,sig,**restore_args,
+            restore_permit=rp,fence_check=host_fence)
+        require(restored["publication_authorized"] is True and not restored["timers_started"],
+                "monitored_upgrade_fixture_actual_restore")
+        with txn.locked(directory) as j:
+            receipt=activation._read_restore_receipt(j.directory,context,key,operator_pin)
+            require(receipt is not None and receipt["phase"]=="committed"
+                    and txn.record_digest(receipt)==restored["restore_receipt_sha256"],
+                    "monitored_upgrade_fixture_actual_receipt")
+        print("U3_REAL_SYSTEMD_SIGNED_RESTORE_AND_COMMITTED_RECEIPT PASS",flush=True)
+        timer_context=dict(context,restore_receipt_sha256=txn.record_digest(receipt))
+        tp=permit(activation.TIMER_RESTORE_SCHEMA,timer_context)
+        timer_args=dict(args,live_check=lambda c,p:c==expected and p==new and healthy(len(driver.STEPS),ids))
+        started=activation.resume_publication_timers_host(raw,sig,**timer_args,
+            timer_permit=tp,fence_check=host_fence)
+        require(started["timers_enabled"] and started["timers_started"],
+                "monitored_upgrade_fixture_timer_start")
+        from monitored_systemd_fixture import verify_timer_publication
+        verify_timer_publication(new)
+        require(activation.resume_publication_timers_host(raw,sig,**timer_args,
+                    timer_permit=tp,fence_check=host_fence)==started,
+                "monitored_upgrade_fixture_timer_observed_replay")
+        print("U3_REAL_SYSTEMD_SIGNED_TIMER_RESUME_AND_OBSERVED_REPLAY PASS",flush=True)
+        # Isolate the subsequent lifecycle fault exercise from timer races.
+        # This is disposable fixture cleanup, not a production effect.
+        drain_timers()
         def publish(operation):
             original=os.getegid()
             try:

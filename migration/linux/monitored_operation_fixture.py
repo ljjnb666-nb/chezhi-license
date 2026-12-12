@@ -30,6 +30,9 @@ def require(ok,code):
     plan.require(ok,code)
 
 def verify_operations(root,settings,installation,ids,source,env,here):
+    require(os.environ.get("GITHUB_ACTIONS")=="true"
+            and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted",
+            "monitored_operation_fixture_hosted_only")
     review={k:{"bytes":v.hex()} if isinstance(v,bytes) else str(v) if isinstance(v,Path) else v
             for k,v in settings["review"].items()}
     config=dict(review=review,ctx=settings["install_context"],
@@ -38,7 +41,7 @@ def verify_operations(root,settings,installation,ids,source,env,here):
     # Inputs only to the isolated root test subprocess; private key is never
     # serialized or logged. The original ephemeral key remains in the fixture.
     result=subprocess.run(["/usr/bin/sudo","-n","/usr/bin/python3","-B",str(here/"monitored_operation_fixture.py"),str(root)],
-        input=json.dumps(config).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=540)
+        input=json.dumps(config).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=780)
     if result.returncode:
         print(result.stderr.decode(errors="replace")[-2000:],flush=True)
         require(False,"monitored_operation_fixture_rc_"+str(result.returncode))
@@ -266,7 +269,9 @@ def run_operations(root,cfg,review,profile):
         print("U3_REAL_MONITORED_SIGNED_"+operation.upper()+"_SAME_IDS_NO_REPLAY_AND_PUBLICATION PASS",flush=True)
         print("U3_REAL_MONITORED_SIGNED_"+operation.upper()+"_LOST_EFFECT_EXPLICIT_RESUME PASS",flush=True)
     from monitored_upgrade_fixture import verify_upgrade
-    verify_upgrade(root,cfg,review,profile,previous,system_id,run)
+    from monitored_systemd_fixture import hosted_systemd
+    with hosted_systemd(root,review,profile,Path(directory),root/"monitored-publication") as host:
+        verify_upgrade(root,cfg,review,profile,previous,system_id,run,host=host)
 
 if __name__=="__main__":
     require(len(sys.argv)==2,"monitored_operation_fixture_args")

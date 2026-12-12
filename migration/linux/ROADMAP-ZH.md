@@ -242,3 +242,12 @@
 - hosted root continuation 使用已提交的 monitored install/start 历史、同一真实数据库 clone、实际 origin 新 image ID（metadata-only CI image）、独立 Ed25519 upgrade/isolation 签名、真实 quiesced pair capture/rehearsal、丢失 switch 后显式 resume、实际新 inventory/DB/mTLS 验证。
 - 真实 root fixture pin 目录及固定文件名、实际持久 marker、旧快照清理、签名 activation/handoff/restore receipt、两 publisher 的新身份快照、真实新版本签名 stop/start 候选。只在 disposable path 操作；此 fixture 不安装/启停真实 systemd unit，restore_units 为明确 fixture stub，不能用作真实 systemd 验收或生产 readiness。
 - 新 CI 待验；手机、客户端、main、实际云主机不变。仍需审计 actual CI log、真实 systemd/重启、外部写入隔离及独立真实发布产物/恢复证据。
+
+### U3-C 真实 systemd 集中验收候选（单批次提交）
+
+- `350b314` [CI #740](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48998590706) 15/15 PASS；实际日志确认 monitored PG18 配对备份与隔离恢复、丢失 switch 后不重放、签名激活/pin/receipt、真实新版启停与发布四项证据。此前 systemd 为明确 stub。
+- 新增 hosted-only 真实 systemd 夹具：root 固定路径必须不存在，原 fixture 真实 journal/pin 目录 bind mount 至固定目录（同 inode），安装签名 bundle 中精确四 unit 及实际 publisher 代码；禁止覆盖已有路径、配置与 unit。仅 GitHub-hosted 一次性 VM，cleanup 不触及预存在文件。
+- 在真实升级前持久 marker 后建立四 unit mask/drain；升级期间复查真实 manager state；签名激活/交接后改用固定 restore_publication_host 及 resume_publication_timers_host，取消原 restore_units stub。等待真正 timer 驱动两 publisher 出现新 activation/五容器状态，确认 ExecMainStatus/Result；再验证签名 timer 观察式 replay。后续真实启停仍保留。
+- 真实服务可能在 journal lock 下先发布 busy；允许等待下一个定时周期，但不得把 busy 当成功。为增加的真实 systemd 与 timer 验证预算提高仅 compose-service-images 的 job timeout 15→25min、root fixture timeout 540→780s，不降低任何业务、安全或恢复验收条件。
+- 本批次尚待 CI 真实执行；无真实服务器 reboot、外部 Docker writer fence、生产密钥或实际云部署声明。固定 unit 安装布局仍需本轮 CI 验证。手机部署、客户端、main 不变。
+- 批量提交约定：基于已核验 HEAD 的 Git tree 生成完整变更 commit，仅一次非强制更新开发分支；保留 concurrency cancel-in-progress，减少重复 CI。
