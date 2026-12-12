@@ -6,6 +6,8 @@ material or operation execution. Independent binding must be provisioned.
 """
 from datetime import datetime, timezone
 import json
+import fcntl
+from contextlib import contextmanager
 import os
 import secrets
 import stat
@@ -20,11 +22,49 @@ DIRECTORY="/run/chezhi-cloud-controller-status"
 STATE="/var/lib/chezhi/controller"
 BINDING="/etc/chezhi/cloud-controller-binding.json"
 NAME="controller-status.json"
+FENCE="/etc/chezhi/cloud-publication.lock"
 FIELDS={
     "state":{"hold","busy","uninitialized","recorded","maintenance"},
     "lifecycle":{"unknown","start_recorded","stop_recorded","install_recorded","activation_recorded","upgrade_recorded","pending","ready"},
     "daily_backup":{"unknown","missing","recorded_today","daily_due","identity_hold","clock_hold","reconciliation_required"},
 }
+
+
+@contextmanager
+def publication_fence(path=FENCE,*,exclusive=False):
+    """Cooperative local Linux flock on a preprovisioned immutable-path inode.
+
+    Never create, truncate, replace or remove the lock. Readers hold shared
+    locks across the entire publication, the handoff holds an exclusive lock.
+    Root custody and a separate deployment/Compose fence remain mandatory.
+    Non-default paths are only for reviewed disposable fixtures.
+    """
+    plan.require(os.geteuid()==0 and type(exclusive) is bool,"cloud_publication_fence_identity")
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+    active=False
+    def valid(info):
+        return (stat.S_ISREG(info.st_mode) and info.st_uid==info.st_gid==0
+                and info.st_nlink==1 and stat.S_IMODE(info.st_mode)==0o400
+                and info.st_size==0)
+    def check():
+        plan.require(active,"cloud_publication_fence_closed")
+        current=os.fstat(fd)
+        named=os.stat(path,follow_symlinks=False)
+        plan.require(valid(current) and valid(named) and os.path.samestat(current,named),
+                     "cloud_publication_fence_replaced")
+        return True
+    try:
+        plan.require(valid(os.fstat(fd)),"cloud_publication_fence_file")
+        try:
+            fcntl.flock(fd,(fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)|fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise plan.Hold("cloud_publication_fence_busy") from None
+        active=True
+        check()
+        yield check
+    finally:
+        active=False
+        os.close(fd)
 
 def binding(path):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
@@ -55,14 +95,17 @@ def sample(state_dir,node,approved):
     return dict(schema=SCHEMA,node_id=node,**approved,sampled_at_unix=int(now.timestamp()),
                 **{key:data[key] for key in FIELDS})
 
-def publish(directory=DIRECTORY,state_dir=STATE,node_file=resources.NODE_FILE,binding_file=BINDING):
+def publish(directory=DIRECTORY,state_dir=STATE,node_file=resources.NODE_FILE,binding_file=BINDING,fence_file=FENCE):
     plan.require(os.geteuid()==0 and os.getegid()==resources.READER_GROUP,"cloud_controller_publisher_identity")
-    node=resources.node_id(node_file)
-    approved=binding(binding_file)
-    data=sample(state_dir,node,approved)
-    plan.require(binding(binding_file)==approved and resources.node_id(node_file)==node,
-                 "cloud_controller_binding_changed")
-    publish_redacted(directory,NAME,data)
+    with publication_fence(fence_file) as locked:
+        node=resources.node_id(node_file)
+        approved=binding(binding_file)
+        data=sample(state_dir,node,approved)
+        plan.require(binding(binding_file)==approved and resources.node_id(node_file)==node,
+                     "cloud_controller_binding_changed")
+        locked()
+        publish_redacted(directory,NAME,data)
+        locked()
 
 def publish_redacted(directory,name,data):
     plan.require(os.geteuid()==0 and os.getegid()==resources.READER_GROUP
