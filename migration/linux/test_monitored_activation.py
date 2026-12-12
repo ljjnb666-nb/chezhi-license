@@ -894,3 +894,64 @@ class MonitoredActivationTests(unittest.TestCase):
             finally:
                 os.close(fd)
         print("U3_MONITORED_RESTORE_MASK_PREFIX_AND_FINAL_INHIBITOR_RELEASE PASS")
+
+    def test_restore_receipt_lost_unlink_observation_and_no_replay(self):
+        import os
+        from types import SimpleNamespace
+        activated=self.activate()
+        ctx,_,_=a._handoff_context(self.old,self.new,self.expected,activated,self.raw,self.ids)
+        ctx["units_sha256"]=txn.record_digest(a._reviewed_unit_digests(self.new))
+        permit=self.sign(dict(schema=a.RESTORE_PUBLICATION_SCHEMA,**ctx,issued_at=400,expires_at=500),self.keyfile)
+        with tempfile.TemporaryDirectory() as root:
+            directory=os.open(root,os.O_RDONLY|os.O_DIRECTORY)
+            marker=Path(root)/Path(a.controller.INHIBITOR).name
+            name=a._restore_receipt_name(ctx)
+            effects=[]
+            real_fstat=os.fstat
+            def fstat(fd):
+                s=real_fstat(fd)
+                # Only receipt reader's group is simulated for hosted non-root.
+                return SimpleNamespace(st_mode=s.st_mode,st_uid=s.st_uid,st_gid=0,
+                    st_nlink=s.st_nlink,st_size=s.st_size,st_dev=s.st_dev,st_ino=s.st_ino,
+                    st_mtime_ns=s.st_mtime_ns,st_ctime_ns=s.st_ctime_ns)
+            def gate(*,released=False):
+                return released==a._inhibitor_absent_at(directory)
+            def units():
+                effects.append("units")
+                return True
+            def lost(fd,*,authorize):
+                self.assertTrue(authorize())
+                self.assertEqual(a._read_restore_receipt(directory,ctx,self.key,
+                    self.old_review["operator_pin"])["phase"],"prepared")
+                marker.unlink()
+                effects.append("unlink")
+                raise OSError("lost inhibitor fsync")
+            try:
+                with patch.object(a,"os",wraps=os) as local_os:
+                    local_os.fstat.side_effect=fstat
+                    def run(**kw):
+                        args=dict(permit_raw=permit[0],permit_sig=permit[1],operator_key=self.key,
+                            operator_pin=self.old_review["operator_pin"],authorized=gate,
+                            restore_units=units,release_gate=gate)
+                        return a._restore_with_receipt(directory,directory,ctx,**(args|kw))
+                    with self.assertRaises(Hold):
+                        run()
+                    self.assertEqual(effects,[])
+                    marker.touch()
+                    with patch.object(a,"_release_publication_inhibitor_at",side_effect=lost):
+                        with self.assertRaises(OSError):
+                            run()
+                    self.assertEqual(effects,["units","unlink"])
+                    with self.assertRaises(Hold):
+                        run(release_gate=lambda **_:False)
+                    final=run()
+                    self.assertEqual(final["phase"],"committed")
+                    self.assertEqual(run(),final)
+                    self.assertEqual(effects,["units","unlink"])
+                    marker.touch()
+                    with self.assertRaises(Hold):
+                        run()
+                    self.assertEqual(effects,["units","unlink"])
+            finally:
+                os.close(directory)
+        print("U3_MONITORED_RESTORE_RECEIPT_LOST_UNLINK_OBSERVE_NO_REPLAY PASS")
