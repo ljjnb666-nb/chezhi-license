@@ -830,3 +830,67 @@ class MonitoredActivationTests(unittest.TestCase):
                     live_check=lambda *_:True,fence_check=lambda:True)
             activate.assert_not_called()
         print("U3_MONITORED_PREUPGRADE_ISOLATION_SCOPE_AND_ACTIVATION_DENIAL PASS")
+
+    def test_restore_scope_and_loaded_unit_policy(self):
+        activated=self.activate()
+        ctx,_,_=a._handoff_context(self.old,self.new,self.expected,activated,self.raw,self.ids)
+        ctx["units_sha256"]=txn.record_digest(a._reviewed_unit_digests(self.new))
+        permit=self.sign(dict(schema=a.RESTORE_PUBLICATION_SCHEMA,**ctx,issued_at=400,expires_at=500),self.keyfile)
+        self.assertEqual(a._verify_restore_permit(*permit,self.key,self.old_review["operator_pin"],ctx,450)["schema"],
+                         a.RESTORE_PUBLICATION_SCHEMA)
+        for raw,sig,context,now in (
+            (*permit,ctx,500),(*permit,dict(ctx,units_sha256="8"*64),450),
+            (*self.upgrade_permit,ctx,450)):
+            with self.assertRaises(Hold):
+                a._verify_restore_permit(raw,sig,self.key,self.old_review["operator_pin"],context,now)
+        for unit in a.PUBLISH_UNITS:
+            data=dict(Id=unit,LoadState="loaded",UnitFileState="disabled",ActiveState="inactive",
+                SubState="dead",NeedDaemonReload="no",Job="",FragmentPath=str(Path(a._UNIT_INSTALL_ROOT)/unit),
+                DropInPaths="")
+            def raw(value):
+                return "\n".join(k+"="+v for k,v in value.items())
+            self.assertTrue(a._verify_restored_unit(unit,raw(data)))
+            for change in (dict(DropInPaths="/etc/systemd/system/override.conf"),
+                           dict(FragmentPath="/etc/systemd/system/"+unit),dict(Job="1"),
+                           dict(ActiveState="active"),dict(NeedDaemonReload="yes"),dict(LoadState="masked")):
+                with self.assertRaises(Hold):
+                    a._verify_restored_unit(unit,raw(data|change))
+        print("U3_MONITORED_RESTORE_SIGNED_SCOPE_AND_LOADED_UNIT_POLICY PASS")
+
+    def test_restore_mask_prefix_and_last_inhibitor_effect(self):
+        import os
+        from types import SimpleNamespace
+        from contextlib import ExitStack
+        real_fstat,real_stat=os.fstat,os.stat
+        def meta(s):
+            return SimpleNamespace(st_mode=s.st_mode,st_uid=0,st_gid=0,st_nlink=s.st_nlink,
+                st_size=s.st_size,st_dev=s.st_dev,st_ino=s.st_ino,st_ctime_ns=s.st_ctime_ns)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY)
+            marker=path/Path(a.controller.INHIBITOR).name
+            try:
+                with ExitStack() as stack:
+                    if os.geteuid()!=0 or os.getegid()!=0:
+                        stack.enter_context(patch.object(a.os,"geteuid",return_value=0))
+                        stack.enter_context(patch.object(a.os,"getegid",return_value=0))
+                        stack.enter_context(patch.object(a.os,"fstat",side_effect=lambda fd:meta(real_fstat(fd))))
+                        stack.enter_context(patch.object(a.os,"stat",side_effect=lambda *args,**kw:meta(real_stat(*args,**kw))))
+                    yes=lambda:True
+                    self.assertTrue(a._persist_publication_inhibitor_at(fd,authorize=yes))
+                    self.assertTrue(a._persist_masks_at(fd,authorize=yes))
+                    with patch.object(a.os,"fsync",side_effect=OSError("lost unmask sync")),self.assertRaises(OSError):
+                        a._remove_masks_at(fd,authorize=yes)
+                    self.assertEqual(len([u for u in a.PUBLISH_UNITS if u in os.listdir(fd)]),3)
+                    self.assertTrue(a._verify_publication_inhibitor_at(fd))
+                    self.assertTrue(a._remove_masks_at(fd,authorize=yes))
+                    with self.assertRaises(Hold):
+                        a._release_publication_inhibitor_at(fd,authorize=lambda:False)
+                    self.assertTrue(a._verify_publication_inhibitor_at(fd))
+                    self.assertTrue(a._release_publication_inhibitor_at(fd,authorize=yes))
+                    self.assertNotIn(marker.name,os.listdir(fd))
+                    with self.assertRaises(FileNotFoundError):
+                        a._release_publication_inhibitor_at(fd,authorize=yes)
+            finally:
+                os.close(fd)
+        print("U3_MONITORED_RESTORE_MASK_PREFIX_AND_FINAL_INHIBITOR_RELEASE PASS")
