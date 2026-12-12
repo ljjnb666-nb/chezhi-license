@@ -11,6 +11,8 @@ import os
 import secrets
 import stat
 import time
+import subprocess
+from pathlib import Path
 
 import monitored_upgrade as upgrade
 import monitored_operation as operations
@@ -368,3 +370,159 @@ def handoff(state_dir,raw,sig,*,old_review,new_review,compatibility_sha256,
         require(prefix()=="new" and prefix()=="new","monitored_handoff_final_boundary")
         return dict(activation_id=activation_id,manifest_sha256=new.manifest_sha256,
                     pins_durable=True,publication_authorized=False)
+
+
+# Read-only verification of independently established persistent systemd masks.
+# No automatic mask/unmask, daemon reload, stop, start or arbitrary shell.
+PUBLISH_UNITS=tuple("chezhi-cloud-"+role+"-publish."+kind
+                    for role in ("controller","runtime") for kind in ("service","timer"))
+_MASK_ROOT="/etc/systemd/system"
+_UNIT_PROPERTIES=("Id","LoadState","UnitFileState","ActiveState","SubState","NeedDaemonReload","Job")
+
+def _systemd_show(unit):
+    require(unit in PUBLISH_UNITS,"monitored_isolation_unit")
+    result=subprocess.run(["/usr/bin/systemctl","--system","show","--all",
+        "--property="+",".join(_UNIT_PROPERTIES),"--",unit],
+        env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LC_ALL":"C"},
+        stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+        timeout=10,check=True)
+    require(len(result.stdout)<=4096,"monitored_isolation_output")
+    return result.stdout.decode("utf-8")
+
+def _persistent_masks(root):
+    require(root==str(Path(root).resolve(strict=True)),"monitored_isolation_mask_path")
+    for path in (Path(root),*Path(root).parents):
+        info=path.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid==info.st_gid==0
+                and not info.st_mode&0o022,"monitored_isolation_mask_directory")
+    result=[]
+    for unit in PUBLISH_UNITS:
+        path=Path(root)/unit
+        info=path.lstat()
+        require(stat.S_ISLNK(info.st_mode) and info.st_uid==info.st_gid==0
+                and os.readlink(path)=="/dev/null","monitored_isolation_persistent_mask")
+        result.append((info.st_dev,info.st_ino,info.st_ctime_ns))
+    return tuple(result)
+
+def _verify_unit_drained(unit,raw):
+    require(isinstance(raw,str) and len(raw)<=4096,"monitored_isolation_show")
+    data={}
+    for line in raw.splitlines():
+        key,sep,value=line.partition("=")
+        require(sep=="=" and key in _UNIT_PROPERTIES and key not in data,
+                "monitored_isolation_properties")
+        data[key]=value
+    require(exact_keys(data,_UNIT_PROPERTIES) and data["Id"]==unit
+            and data["LoadState"]=="masked" and data["UnitFileState"]=="masked"
+            and data["ActiveState"]=="inactive" and data["SubState"]=="dead"
+            and data["NeedDaemonReload"]=="no" and data["Job"] in ("","0"),
+            "monitored_isolation_not_drained")
+
+def verify_systemd_isolation():
+    """Fixed host observation, not permission to change systemd or publish.
+
+    Both services and timers must have persistent (not runtime) root masks,
+    no pending jobs, and an inactive loaded state. Caller still holds a
+    separately enforced host fence and excludes direct/manual publishers.
+    """
+    require(os.geteuid()==0,"monitored_isolation_root")
+    before=_persistent_masks(_MASK_ROOT)
+    for _ in range(2):
+        for unit in PUBLISH_UNITS:
+            _verify_unit_drained(unit,_systemd_show(unit))
+        require(_persistent_masks(_MASK_ROOT)==before,"monitored_isolation_mask_changed")
+    return True
+
+def _snapshot_directory(path):
+    require(str(Path(path).resolve(strict=True))==path,"monitored_snapshot_path")
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        info=os.fstat(fd)
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid==0
+                and info.st_gid==controller.resources.READER_GROUP
+                and stat.S_IMODE(info.st_mode)==0o750,"monitored_snapshot_directory")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+def _snapshot_specs():
+    return ((controller.DIRECTORY,controller.NAME,controller.SCHEMA),
+            (runtime.DIRECTORY,runtime.NAME,runtime.SCHEMA))
+
+def _old_snapshot_at(fd,name,schema,identity):
+    try:
+        file=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=fd)
+    except FileNotFoundError:
+        return None
+    try:
+        info=os.fstat(file)
+        require(stat.S_ISREG(info.st_mode) and info.st_uid==0
+                and info.st_gid==controller.resources.READER_GROUP
+                and stat.S_IMODE(info.st_mode)==0o640 and info.st_nlink==1
+                and 0<info.st_size<=4096,"monitored_snapshot_file")
+        raw=os.read(file,4097)
+        require(len(raw)==info.st_size,"monitored_snapshot_size")
+        data=m.v.parse(raw)
+        require(isinstance(data,dict) and data.get("schema")==schema
+                and all(data.get(k)==v for k,v in identity.items()),
+                "monitored_snapshot_unexpected_identity")
+        after=os.fstat(file)
+        fields=("st_dev","st_ino","st_mode","st_uid","st_gid","st_nlink",
+                "st_size","st_mtime_ns","st_ctime_ns")
+        require(all(getattr(info,k)==getattr(after,k) for k in fields),
+                "monitored_snapshot_changed")
+        return tuple(getattr(after,k) for k in fields)
+    finally:
+        os.close(file)
+
+def snapshots_absent():
+    """Only fixed controller/runtime snapshots; host metrics are untouched."""
+    for path,name,_ in _snapshot_specs():
+        fd=_snapshot_directory(path)
+        try:
+            try:
+                os.stat(name,dir_fd=fd,follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            return False
+        finally:
+            os.close(fd)
+    return True
+
+def _clear_old_snapshots(profile,*,authorize,isolated=verify_systemd_isolation):
+    """Internal cleanup primitive, no CLI; only a fresh authorized adapter.
+
+    authorize must recheck a live signed handoff approval and the host fence
+    before every effect. Never infer authorization from the old snapshot.
+    Verify both old files first, then remove only exact expected identities;
+    replay accepts absent files and fsyncs their directories again.
+    """
+    require(os.geteuid()==0 and os.getegid()==0 and callable(authorize)
+            and callable(isolated),"monitored_snapshot_root")
+    identity=dict(node_id=profile.data["node_id"],deployment_id=profile.base["deployment_id"],
+                  manifest_sha256=profile.manifest_sha256)
+    def gate():
+        require(authorize() is True and isolated() is True,"monitored_snapshot_cleanup_gate")
+    opened=[]
+    try:
+        gate()
+        for path,name,schema in _snapshot_specs():
+            fd=_snapshot_directory(path)
+            opened.append((fd,name,schema))
+        expected=[_old_snapshot_at(fd,name,schema,identity) for fd,name,schema in opened]
+        for (fd,name,schema),observed in zip(opened,expected):
+            gate()
+            require(_old_snapshot_at(fd,name,schema,identity)==observed,
+                    "monitored_snapshot_cleanup_changed")
+            if observed is not None:
+                os.unlink(name,dir_fd=fd)
+            os.fsync(fd)
+            require(_old_snapshot_at(fd,name,schema,identity) is None,
+                    "monitored_snapshot_cleanup_present")
+        gate()
+        require(snapshots_absent(),"monitored_snapshot_cleanup_final")
+        return True
+    finally:
+        for fd,_,_ in opened:
+            os.close(fd)
