@@ -120,3 +120,10 @@
 - [M5/M6](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48954800958/job/150570181773) Ubuntu runner Microsoft apt 源 403 导致 exit 100；两处 runit fixture 使用既有 age fixture 同样的 Ubuntu 官方签名源限定参数，不改全局源、不忽略签名、不跳过回归，手机代码不变。
 - 两种快照发布器修复 O_EXCL 冲突清理归属：仅在实际创建成功后记录 temp，拒绝覆盖且不删除既有临时文件；新增真实临时文件碰撞测试（模拟执行身份，不伪称跨 UID）。运行快照第二次 Docker inventory 检查同样验证字符串长度/数量，拒绝重复 ID。新 CI 待验。
 - 签名激活、监控身份切换和真实 monitored upgrade 尚未完成，待本轮门禁通过，不允许生产执行。无实际主机修改。
+
+### U3 独立监控升级激活候选
+
+- `3f40322c14f9fdefdf25de9c0ca754c81aac455b` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48955411531) 复验 15/15 PASS，历史基准发卡失败重跑恢复；此前当前版本两轮容量门禁均 PASS。未降低性能门禁。
+- 新增 monitored_activation：同一 reviewed profile pair、原始 install permit + 历史 upgrade permit、完整已提交 upgrade receipt、独立签名 completion proof、预置审查报告摘要、数据库及容器 ID、历史 install anchor 严格验证；拒绝合成 stop 起点。复用原 journal observation-only activation，保留 release floor 与 archived predecessor。历史 permit 只在已签签发时间核验，绝非当前执行授权。实际 host/DB/backup/fence 仍需独立 live callback；不执行 Docker 或写 pin。
+- 新增 publisher pin read gate：同一 node、controller/runtime 精确新 manifest 与 ID/image 双读，混代/旧 ID 拒绝。尚未实现持久化安全 pin 切换，不把激活等同于监控切换完成。新测试为真实 Ed25519 + 实际 journal 文件、合成 receipts/inspect 和 mock pin readers，不是实际 monitored upgrade 或 production activation。CI 待验。
+- 下一步：真实 monitored upgrade+paired restore fixture、root pin 安全交接/故障恢复、post-activation signed start/stop。原 V2 和手机代码保持；未修改实际主机。

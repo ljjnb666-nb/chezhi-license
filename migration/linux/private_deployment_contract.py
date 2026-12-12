@@ -49,7 +49,8 @@ EXTRA_FILES = ("migration/linux/compose.private-admin-candidate.yml",
                "migration/linux/monitored_manifest.py",
                "migration/linux/monitored_install.py",
                "migration/linux/monitored_operation.py",
-               "migration/linux/monitored_upgrade.py", HELPER)
+               "migration/linux/monitored_upgrade.py",
+               "migration/linux/monitored_activation.py", HELPER)
 FILES = r.FILES + EXTRA_FILES
 PHONE_HOST = "admin.082515.online"
 SAFE_PATH = re.compile(r"/[A-Za-z0-9._/-]+")

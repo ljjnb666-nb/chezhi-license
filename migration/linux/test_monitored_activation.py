@@ -1,0 +1,143 @@
+"""Real Ed25519 and durable journal; synthetic inventory/backup evidence."""
+import copy
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import monitored_activation as a
+import monitored_manifest as m
+import monitored_upgrade as u
+import monitored_operation as op
+import private_activation as proof
+import private_install as install
+import private_upgrade_driver as driver
+import operation_authorization as auth
+import deployment_txn as txn
+import cloud_monitoring_contract as monitoring
+import test_monitored_upgrade as fixtures
+import test_private_runtime_adoption as inventory
+from compose_plan import Hold
+
+class MonitoredActivationTests(unittest.TestCase):
+    def setUp(self):
+        f=fixtures.MonitoredUpgradeTests()
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        self.f=f
+        signer=f.f.f
+        self.keyfile=signer.root/"operator.pem"
+        pub=signer.root/"operator.der"
+        signer.run_ssl("genpkey","-algorithm","ED25519","-out",str(self.keyfile))
+        signer.run_ssl("pkey","-in",str(self.keyfile),"-pubout","-outform","DER","-out",str(pub))
+        self.key=pub.read_bytes()
+        self.old_review=dict(f.old,operator_pin=m.trust.sha(self.key))
+        self.new_review=dict(f.target(),operator_pin=m.trust.sha(self.key))
+        self.old,self.new,self.t,_=u.transition(self.old_review,self.new_review,"f"*64)
+        self.dep=self.old.base["deployment_id"]
+        self.anchor="1"*32
+        self.uid="2"*32
+        self.aid="3"*32
+        self.db="d"*64
+        self.system="7561234567890123456"
+        self.report="e"*64
+        inv=inventory.PrivateAdoptionTests()
+        inv.setUp()
+        self.c,self.n=inv.c,inv.n
+        self.old_ids={r:x["Id"] for r,x in self.c.items()}
+        for role,item in self.c.items():
+            item["Image"]=self.new.images[role]
+        origin=self.c["origin"]
+        origin["Id"]="9"*64
+        self.ids={r:x["Id"] for r,x in self.c.items()}
+        pins=monitoring.expected_env(self.new.data["node_id"],self.dep,self.new.manifest_sha256)
+        origin["Config"]["Env"] += [k+"="+v for k,v in pins.items()]
+        for path in monitoring.DIRECTORIES:
+            origin["Mounts"].append(dict(Type="bind",Source=path,Destination=path,RW=False,Propagation="rprivate"))
+        origin["HostConfig"]["Mounts"]=[dict(Type="bind",Source=x["Source"],Target=x["Destination"],
+            ReadOnly=True,BindOptions=dict(Propagation="rprivate")) for x in origin["Mounts"]]
+        self.install_ctx=dict(host_sha256="c"*64,release_sha256=self.t["old_release_sha256"],
+            database_sha256=self.db,manifest_sha256=self.old.manifest_sha256,deployment_id=self.dep,
+            transaction_id=self.anchor,previous_transaction_id=None,operation="install_preprovisioned")
+        self.expected=dict(host_sha256="c"*64,database_sha256=self.db,system_identifier=self.system,
+            deployment_id=self.dep,transaction_id=self.uid,previous_transaction_id=self.anchor,
+            old_manifest_sha256=self.old.manifest_sha256,old_ids=self.old_ids,transition=self.t)
+        self.install_permit=self.sign(dict(schema=auth.SCHEMA,**self.install_ctx,issued_at=100,expires_at=200),self.keyfile)
+        self.upgrade_permit=self.sign(dict(schema=driver.SCHEMA,**self.expected,issued_at=201,expires_at=300),self.keyfile)
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path=tmp.name
+        with txn.locked(self.path) as j:
+            b=(self.anchor,self.dep,self.old.manifest_sha256)
+            j.begin(*b,"install_preprovisioned")
+            for i,step in enumerate(install.STEPS):
+                digest=install.receipt(b,step,{r:self.old_ids[r] for r in install.boundary(i+1)},
+                        self.old.images,self.db,self.t["old_release_sha256"])
+                j.advance(*b,lambda *_:None,lambda *_:digest)
+            b=(self.uid,self.dep,self.old.manifest_sha256)
+            j.begin_upgrade(self.anchor,*b,self.t)
+            pair="a"*64
+            for i,step in enumerate(driver.STEPS):
+                if i==driver.PAIR:
+                    digest=pair
+                elif i==driver.SWITCH:
+                    digest=txn.record_digest([b,step,self.new.manifest_sha256,self.old_ids,self.ids,self.system,pair])
+                else:
+                    digest=txn.record_digest(["chezhi.private.upgrade.v2",b,step,
+                        self.old_ids if i<driver.SWITCH else self.ids,self.db,self.system,self.t])
+                j.advance(*b,lambda *_:None,lambda *_:digest)
+            self.record=j.read()
+        self.data=dict(schema=proof.SCHEMA,host_sha256="c"*64,deployment_id=self.dep,
+            activation_id=self.aid,upgrade_id=self.uid,upgrade_record_sha256=txn.record_digest(self.record),
+            database_sha256=self.db,system_identifier=self.system,old_ids=self.old_ids,new_ids=self.ids,
+            old_images=self.old.images,new_images=self.new.images,transition=self.t,review_report_sha256=self.report)
+        self.raw,self.sig=self.sign(self.data,self.f.f.review)
+    def sign(self,data,key):
+        signer=self.f.f.f
+        raw=json.dumps(data,separators=(",",":")).encode()
+        path=signer.root/"activation-test-input"
+        sig=signer.root/"activation-test-signature"
+        path.write_bytes(raw)
+        signer.run_ssl("pkeyutl","-sign","-inkey",str(key),"-rawin","-in",str(path),"-out",str(sig))
+        return raw,sig.read_bytes()
+    def activate(self,**kw):
+        args=dict(raw=self.raw,sig=self.sig,old_review=self.old_review,new_review=self.new_review,
+            compatibility_sha256="f"*64,expected=self.expected,activation_id=self.aid,anchor=self.anchor,
+            install_permit=self.install_permit,upgrade_permit=self.upgrade_permit,operator_key=self.key,
+            ids=self.ids,review_report_sha256=self.report,observe_inventory=lambda:(self.c,self.n),
+            live_check=lambda data,pins: data==self.data and pins["activation_required"]
+                and not pins["publication_authorized"],directory_check=lambda:True)
+        return a.activate(self.path,**(args|kw))
+    def test_activation_replay_and_denials(self):
+        for bad in (dict(sig=b"\0"*64),dict(install_permit=(self.install_permit[0],b"\0"*64)),
+                    dict(upgrade_permit=(self.upgrade_permit[0],b"\0"*64)),
+                    dict(review_report_sha256="b"*64),dict(live_check=lambda *_:False),
+                    dict(ids=self.old_ids),dict(anchor="4"*32)):
+            with self.assertRaises(Hold):
+                self.activate(**bad)
+            with txn.locked(self.path) as j:
+                self.assertEqual(j.read(),self.record)
+                self.assertIsNone(txn.archive_record(j.directory,self.uid))
+        activated=self.activate()
+        self.assertEqual(activated["manifest_sha256"],self.new.manifest_sha256)
+        self.assertEqual(self.activate(),activated)
+        with txn.locked(self.path) as j:
+            self.assertEqual(txn.release_floor(j.directory,j.read()),(6,self.t["new_release_sha256"]))
+            self.assertEqual(txn.archive_record(j.directory,self.uid),self.record)
+        print("U3_MONITORED_ACTIVATION_SIGNED_INSTALL_UPGRADE_HISTORY_AND_REPLAY PASS")
+    def test_pin_read_gate_rejects_mixed_generation(self):
+        old=dict(deployment_id=self.dep,manifest_sha256=self.old.manifest_sha256)
+        new=dict(deployment_id=self.dep,manifest_sha256=self.new.manifest_sha256)
+        runtime=dict(new,ids=self.ids,images=self.new.images)
+        with patch.object(a.controller.resources,"node_id",return_value=self.new.data["node_id"]), \
+             patch.object(a.controller,"binding",return_value=new), \
+             patch.object(a.runtime,"read_pin",return_value=runtime):
+            self.assertTrue(a.verify_publisher_pins(self.new,self.ids,node_file="node",
+                controller_file="controller",runtime_file="runtime"))
+            for c,r in ((old,runtime),(new,dict(runtime,**old)),(new,dict(runtime,ids=self.old_ids))):
+                with patch.object(a.controller,"binding",return_value=c), \
+                     patch.object(a.runtime,"read_pin",return_value=r),self.assertRaises(Hold):
+                    a.verify_publisher_pins(self.new,self.ids,node_file="node",
+                        controller_file="controller",runtime_file="runtime")
+        print("U3_MONITORED_ACTIVATION_MIXED_PUBLISHER_PIN_DENIAL PASS")
