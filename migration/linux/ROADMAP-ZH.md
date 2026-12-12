@@ -227,3 +227,11 @@
 - 每个 activation_id 单独 root 私有 publication-restore 收据，绑定完整已验证恢复上下文及原始 Ed25519 许可/签名，先持久 prepared 再 unlink inhibitor，确认目录 fsync、已加载 unit、当前 live gate 后 committed。历史签名仅作证据，所有 replay 仍须有效独立恢复授权。
 - inhibitor 可见缺失仅允许已有精确收据的 observation-only 续接，不重复 unmask/unlink；重新 fsync pin directory，验证新身份快照（或缺失），拒绝 committed + 新出现 marker。缺收据、错上下文、异常文件均 HOLD。新增真实临时收据文件及模拟 lost unlink 测试。
 - 本轮未启动定时器，恢复路径仍要求 unit inactive/dead；若重启后 timer 已经 active，需单独受控观察/恢复路径。收据不是任意 Docker 权限隔离或实际服务运行证明，未完成真实 systemd/重启及完整 monitored upgrade 端到端。新 CI 待验，实际主机不变。
+
+### 集中专项推进约定 / U3-B 定时器及升级后启停候选
+
+- 每次“继续推进”以整项专项为交付目标，优先复核最新 HEAD/CI；集中完成可执行的开发、审计、测试和文档，依赖 CI/实机/授权的部分明确列为门禁。不重复已通过的阶段，不从 Phase 0 重来，不降低验收标准，不混合手机和云分支。
+- `eaf1b47` CI #730 14/15：恢复收据测试中 wraps=os 将常量包装为 mock，预期 lost-unlink 未到达。修复测试为保留真实 os 常量，仅模拟 fstat group，并要求精确故障文本；原门禁不变。新 CI 待验。
+- 新增独立 resume-timers 签名，绑定 committed restore receipt digest，激活/历史/运行 inventory/签名 unit 校验后，仅允许固定两 timer 的 enable/start；观察已完成前缀、不重复效果。主机 operation + journal 锁保留，避免独占 publication lock 阻塞立即触发的发布器。返回不宣称真实发布成功。
+- 新增 activated_operation_host，要求签名原始安装/升级/激活链、committed restore receipt、精确新 pin、无禁止标记；复用现有五容器 signed stop/start driver。低层原 same-profile 路径仍拒绝新 profile 除非提供独立 activation gate。新增真实签名/模拟 timer lost-effect 与 post-activation gate denial 测试。
+- 真实 systemd enable/start、实际 unit state 字段、真实 monitored 容器升级/配对恢复及升级后实际启停仍是端到端门禁；本轮未在生产主机执行，手机与客户端不变。
