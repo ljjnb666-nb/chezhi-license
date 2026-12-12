@@ -505,7 +505,11 @@ class MonitoredActivationTests(unittest.TestCase):
                 with fence(path,exclusive=True) as reopened:
                     self.assertTrue(reopened())
             path.unlink()
-            with self.assertRaises(OSError):
+            # Test identity denial independently from missing-file denial.
+            with patch.object(a.os,"geteuid",return_value=65534),self.assertRaises(Hold):
                 with a.controller.publication_fence(path):
-                    pass
+                    self.fail("unprivileged fence admitted")
+            with patch.object(a.os,"geteuid",return_value=0),self.assertRaises(FileNotFoundError):
+                with a.controller.publication_fence(path):
+                    self.fail("missing fence admitted")
         print("U3_MONITORED_PUBLICATION_REAL_FLOCK_AND_INODE_DENIAL PASS")
