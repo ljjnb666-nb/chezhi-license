@@ -445,6 +445,7 @@ class MonitoredActivationTests(unittest.TestCase):
         with patch.object(a.os,"geteuid",return_value=0), \
              patch.object(a.os,"getegid",return_value=0), \
              patch.object(a,"verify_systemd_isolation",return_value=True), \
+             patch.object(a,"_verify_publication_inhibitor_at",return_value=True), \
              patch.object(a.controller,"publication_fence",side_effect=lambda *args,**kw:nullcontext(lambda:True)), \
              patch.object(a,"_open_host_pin_directory",return_value=123) as opened, \
              patch.object(a.os,"close") as closed, \
@@ -760,3 +761,46 @@ class MonitoredActivationTests(unittest.TestCase):
             for call in (run_op,run_up,run_act):
                 self.assertEqual(call.call_count,1)
         print("U3_MONITORED_FIXED_HOST_MUTATION_BRIDGES_AND_LOST_FENCE PASS")
+
+    def test_publication_inhibitor_persistent_replay_and_malformed_denial(self):
+        import os
+        from types import SimpleNamespace
+        from contextlib import ExitStack
+        real_fstat,real_stat=os.fstat,os.stat
+        def root_metadata(s):
+            return SimpleNamespace(st_mode=s.st_mode,st_uid=0,st_gid=0,
+                st_nlink=s.st_nlink,st_size=s.st_size,st_dev=s.st_dev,st_ino=s.st_ino)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            fence=path/Path(a.controller.FENCE).name
+            marker=path/Path(a.controller.INHIBITOR).name
+            fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                with ExitStack() as stack:
+                    if os.geteuid()!=0 or os.getegid()!=0:
+                        stack.enter_context(patch.object(a.os,"geteuid",return_value=0))
+                        stack.enter_context(patch.object(a.os,"getegid",return_value=0))
+                        stack.enter_context(patch.object(a.os,"fstat",side_effect=lambda fd:root_metadata(real_fstat(fd))))
+                        stack.enter_context(patch.object(a.os,"stat",side_effect=lambda *args,**kw:root_metadata(real_stat(*args,**kw))))
+                    self.assertTrue(a.controller.require_publication_unblocked(fence))
+                    with self.assertRaises(Hold):
+                        a._persist_publication_inhibitor_at(fd,authorize=lambda:False)
+                    self.assertTrue(a.controller.require_publication_unblocked(fence))
+                    with patch.object(a.os,"fsync",side_effect=OSError("injected inhibitor fsync")),self.assertRaises(OSError):
+                        a._persist_publication_inhibitor_at(fd,authorize=lambda:True)
+                    with self.assertRaisesRegex(Hold,"cloud_publication_inhibited"):
+                        a.controller.require_publication_unblocked(fence)
+                    inode=real_stat(marker).st_ino
+                    self.assertTrue(a._persist_publication_inhibitor_at(fd,authorize=lambda:True))
+                    self.assertEqual(real_stat(marker).st_ino,inode)
+                    self.assertTrue(a._verify_publication_inhibitor_at(fd))
+                    marker.unlink()
+                    marker.symlink_to(path/"missing")
+                    with self.assertRaisesRegex(Hold,"cloud_publication_inhibited"):
+                        a.controller.require_publication_unblocked(fence)
+                    with self.assertRaises(OSError):
+                        a._persist_publication_inhibitor_at(fd,authorize=lambda:True)
+                    self.assertTrue(marker.is_symlink())
+            finally:
+                os.close(fd)
+        print("U3_MONITORED_PERSISTENT_PUBLICATION_INHIBITOR_FSYNC_REPLAY PASS")
