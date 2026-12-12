@@ -235,3 +235,10 @@
 - 新增独立 resume-timers 签名，绑定 committed restore receipt digest，激活/历史/运行 inventory/签名 unit 校验后，仅允许固定两 timer 的 enable/start；观察已完成前缀、不重复效果。主机 operation + journal 锁保留，避免独占 publication lock 阻塞立即触发的发布器。返回不宣称真实发布成功。
 - 新增 activated_operation_host，要求签名原始安装/升级/激活链、committed restore receipt、精确新 pin、无禁止标记；复用现有五容器 signed stop/start driver。低层原 same-profile 路径仍拒绝新 profile 除非提供独立 activation gate。新增真实签名/模拟 timer lost-effect 与 post-activation gate denial 测试。
 - 真实 systemd enable/start、实际 unit state 字段、真实 monitored 容器升级/配对恢复及升级后实际启停仍是端到端门禁；本轮未在生产主机执行，手机与客户端不变。
+
+### U3-B/U3-C 真实 monitored 端到端 CI 候选
+
+- 复用原 V2 实际 PG18 maintenance pair + 网络隔离 rehearsal 回调，保留原路径/标记；新增独立 monitored-upgrade 路径，不使用旧 V2 synthetic journal 代替真实 monitored 安装记录。
+- hosted root continuation 使用已提交的 monitored install/start 历史、同一真实数据库 clone、实际 origin 新 image ID（metadata-only CI image）、独立 Ed25519 upgrade/isolation 签名、真实 quiesced pair capture/rehearsal、丢失 switch 后显式 resume、实际新 inventory/DB/mTLS 验证。
+- 真实 root fixture pin 目录及固定文件名、实际持久 marker、旧快照清理、签名 activation/handoff/restore receipt、两 publisher 的新身份快照、真实新版本签名 stop/start 候选。只在 disposable path 操作；此 fixture 不安装/启停真实 systemd unit，restore_units 为明确 fixture stub，不能用作真实 systemd 验收或生产 readiness。
+- 新 CI 待验；手机、客户端、main、实际云主机不变。仍需审计 actual CI log、真实 systemd/重启、外部写入隔离及独立真实发布产物/恢复证据。
