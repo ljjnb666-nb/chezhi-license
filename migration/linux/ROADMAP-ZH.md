@@ -149,3 +149,11 @@
 - 新增旧 controller/runtime 快照内部清理底层：固定文件、目录/文件属主权限、旧节点/部署/manifest/schema 精确匹配、先校验两份再删除、每次效果前重新授权/隔离、目录 fsync 及缺失重放，host metrics 保持不变。未接入真实 host adapter，不能作为独立生产执行入口。
 - 新增模拟 systemd 状态拒绝及真实临时文件删除、fsync 中断重放、符号链接拒绝测试（属主检查模拟）。真实 systemd mask/drain 及跨重启仍需实机 fixture。新 CI 待验。
 - 下一步：完整授权 host adapter 建立/持有持久化隔离、签名清理/交接接线、受控恢复发布、真实升级/配对恢复、升级后签名启停；禁止生产执行，手机代码不变。
+
+### U3 签名清理与身份交接接线候选
+
+- `ed919b4` [CI #688](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48963949283) 15/15 PASS；compose-loopback-contract 日志 282 项回归通过，包含 7 项 monitored_activation 测试。
+- 独立 cleanup-handoff 签名 schema 授权旧快照清理+pin 交接，旧 pin-only permit 不可扩权。持同一 journal 锁，清理前及每次效果重新验签、当前时效、实时 inventory、历史链、外部 fence/隔离；只有 old/old pin 状态允许清理，混代/已切换状态有快照时 HOLD。清理完成重新检查后再按 runtime-first 切换；不授权恢复发布。
+- 固定 root host adapter 仅接受已经持久 mask/drain 的主机，固定 /etc/chezhi pin 目录、node、controller state 与真实快照路径，检查外部 fence 并持有目录描述符。未提供自动建立/撤销 mask、生产 CLI 或真实 host fence 实现。
+- 新增真实签名和 journal + 模拟清理/写入的跨步骤中断重放、旧 schema 拒绝、过期、混代残留快照拒绝、固定路径/外部 fence 测试。真实文件和 fsync 底层已有前轮测试。新 CI 待验。
+- 仍需真实隔离建立/受控恢复发布、独立 host fence、真实 monitored upgrade + paired restore、post-activation 签名启停。无实际主机变更，手机代码不变，禁止生产执行。
