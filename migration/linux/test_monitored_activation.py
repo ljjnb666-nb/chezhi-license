@@ -732,6 +732,9 @@ class MonitoredActivationTests(unittest.TestCase):
              patch.object(a.os,"getegid",return_value=0), \
              patch.object(a.controller,"publication_fence",side_effect=fence), \
              patch.object(a.m,"verify_directories",return_value=True), \
+             patch.object(a.controller,"require_publication_unblocked",return_value=True), \
+             patch.object(a,"_verify_host_publication_isolation",return_value=True), \
+             patch.object(a,"_verify_preupgrade_isolation_permit",return_value=True), \
              patch.object(a.operations,"execute",side_effect=exercise) as run_op, \
              patch.object(a.upgrade,"execute",side_effect=exercise) as run_up, \
              patch.object(a,"activate",side_effect=exercise) as run_act:
@@ -747,7 +750,7 @@ class MonitoredActivationTests(unittest.TestCase):
                 compatibility_sha256="f"*64,anchor=self.anchor,install_permit=self.install_permit,
                 render=callback,action=callback,switch=callback,live_trust=loses_fence,
                 healthy=callback,no_writers=callback,pair_capture=callback,pair_observe=callback,
-                resume=True,**common),"fixture")
+                isolation_permit=(b"x",b"y"),resume=True,**common),"fixture")
             self.assertTrue(run_up.call_args.kwargs["resume"])
             self.assertEqual(active,[])
             external[0]=True
@@ -804,3 +807,26 @@ class MonitoredActivationTests(unittest.TestCase):
             finally:
                 os.close(fd)
         print("U3_MONITORED_PERSISTENT_PUBLICATION_INHIBITOR_FSYNC_REPLAY PASS")
+
+    def test_preupgrade_isolation_scope_and_activation_denial(self):
+        from contextlib import nullcontext
+        ctx=self.expected
+        permit=self.sign(dict(schema=a.PREUPGRADE_ISOLATION_SCHEMA,**ctx,issued_at=201,expires_at=300),self.keyfile)
+        self.assertEqual(a._verify_preupgrade_isolation_permit(*permit,self.key,
+            self.old_review["operator_pin"],ctx,250)["schema"],a.PREUPGRADE_ISOLATION_SCHEMA)
+        for raw,sig,expected,now in (
+            (*self.upgrade_permit,ctx,250),(*permit,dict(ctx,transaction_id="8"*32),250),
+            (*permit,ctx,300),(permit[0],b"\\0"*64,ctx,250)):
+            with self.assertRaises(Hold):
+                a._verify_preupgrade_isolation_permit(raw,sig,self.key,self.old_review["operator_pin"],expected,now)
+        with patch.object(a,"_host_mutation_fence",return_value=nullcontext(lambda:True)), \
+             patch.object(a,"_verify_host_publication_isolation",return_value=False), \
+             patch.object(a,"activate") as activate:
+            with self.assertRaises(Hold):
+                a.activate_host(self.raw,self.sig,old_review=self.old_review,new_review=self.new_review,
+                    compatibility_sha256="f"*64,expected=ctx,activation_id=self.aid,anchor=self.anchor,
+                    install_permit=self.install_permit,upgrade_permit=self.upgrade_permit,operator_key=self.key,
+                    ids=self.ids,review_report_sha256=self.report,observe_inventory=lambda:(self.c,self.n),
+                    live_check=lambda *_:True,fence_check=lambda:True)
+            activate.assert_not_called()
+        print("U3_MONITORED_PREUPGRADE_ISOLATION_SCOPE_AND_ACTIVATION_DENIAL PASS")
