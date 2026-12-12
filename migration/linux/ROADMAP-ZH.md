@@ -176,3 +176,10 @@
 - `aff75a9` [CI #701](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48971766218) 14/15，compose-loopback-contract 执行 285 项测试并通过（含 kernel flock 回归）；compose-service-images 已通过 U3_REAL_MONITORED_BOTH_PUBLISHERS_EXCLUSIVE_FENCE_DENIAL、三类真实快照及 owner mTLS 页面，但后续 monitored_operation_fixture 启停阶段两处调用遗漏 fixture 锁参数，尝试读取未预置的生产路径而正确拒绝。
 - 签名启停 fixture 复用 monitored_install_fixture 已预置的同一 root:root 0400 锁文件，先确认独占可取得，再将同一锁路径传入两个发布器。不重新创建或更换 inode，不修改生产权限/签名契约；保留完整真实签名启停及丢失效果恢复门禁。
 - 本轮仅修复测试接线。生产锁预置、实际隔离建立与恢复、真实 monitored upgrade+paired restore 仍待开发；新 CI 待验，手机与实际主机不变。
+
+### U3-A 持久化隔离执行与锁预置候选
+
+- `94c9b6b` [CI #703](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48973301448) 15/15 PASS；真实 monitored 安装、两发布器独占锁拒绝、三快照、mTLS 页面及签名 stop/start 丢失效果恢复均通过。
+- 新增独立 isolate-cleanup-handoff 签名 schema；旧 cleanup/pin-only 许可不得扩大到 systemd 写入。保持 journal、publication exclusive flock 与外部 host fence，先持久化四个固定 unit 的 mask（timer 优先、拒绝覆盖已存在非 mask unit），目录 fsync，再固定 daemon-reload 和 stop，确认 drain 后才进入旧快照清理及 pin handoff。中断仅向前续接；不授权 unmask/恢复发布。
+- 新增 root 预置空 0400 锁的内部 installer primitive：O_EXCL 或严格验证已有 inode，文件/目录 fsync，禁止覆盖/删除；尚未接入独立签名安装适配器，不可在运行主机自动修复。新增真实临时文件及 mask symlink 前缀回归（非 root 模拟属主）、签名 scope 和效果顺序测试（systemd 调用仍模拟/待真实验证）。
+- 不自动覆盖直接安装在 /etc/systemd/system 的 unit；真实主机若采用该布局须另行评审安装迁移。恢复发布、独立 Docker/Compose 外部 fence、真实 monitored upgrade/paired restore/post-upgrade 启停未完成。新 CI 待验；无生产执行，手机代码不变。
