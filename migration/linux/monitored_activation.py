@@ -253,6 +253,7 @@ def _replace_root_pin(directory,name,previous,target):
 
 
 HANDOFF_SCHEMA="chezhi.monitored.pin-handoff.v1"
+CLEANUP_HANDOFF_SCHEMA="chezhi.monitored.pin-handoff-cleanup.v1"
 HANDOFF_FIELDS=("host_sha256","database_sha256","node_id","deployment_id",
                 "activation_id","activation_record_sha256","proof_sha256",
                 "old_pins_sha256","new_pins_sha256")
@@ -271,13 +272,14 @@ def _handoff_context(old,new,expected,activation,raw,ids):
         new_pins_sha256=txn.record_digest(after))
     return context,before,after
 
-def verify_handoff_permit(raw,sig,key,pin,context,now):
+def verify_handoff_permit(raw,sig,key,pin,context,now,*,cleanup_old=False):
+    require(type(cleanup_old) is bool,"monitored_handoff_scope")
     require(isinstance(raw,bytes) and 0<len(raw)<=4096,"monitored_handoff_permit_size")
     m.trust.verify_signature(raw,sig,key,pin)
     permit=m.v.parse(raw)
     require(exact_keys(context,HANDOFF_FIELDS)
             and exact_keys(permit,("schema",*HANDOFF_FIELDS,"issued_at","expires_at"))
-            and permit["schema"]==HANDOFF_SCHEMA
+            and permit["schema"]==(CLEANUP_HANDOFF_SCHEMA if cleanup_old else HANDOFF_SCHEMA)
             and all(permit[k]==context[k] for k in HANDOFF_FIELDS),"monitored_handoff_permit_binding")
     issued,expires=permit["issued_at"],permit["expires_at"]
     require(type(issued) is int and type(expires) is int and type(now) is int
@@ -289,7 +291,8 @@ def handoff(state_dir,raw,sig,*,old_review,new_review,compatibility_sha256,
             expected,activation_id,anchor,install_permit,upgrade_permit,operator_key,
             ids,review_report_sha256,handoff_permit,directory,node_file,
             observe_inventory,live_check,isolation_check,snapshots_absent,
-            directory_check=m.verify_directories,clock=lambda:int(time.time())):
+            directory_check=m.verify_directories,clock=lambda:int(time.time()),
+            cleanup_old=False):
     """Reviewed adapter only; no CLI, systemd changes or publication enable.
 
     The independently trusted directory fd and node file must be held under
@@ -306,6 +309,7 @@ def handoff(state_dir,raw,sig,*,old_review,new_review,compatibility_sha256,
     require(exact_keys(expected,driver.CONTEXT) and m.nonzero(IDENTITY,activation_id)
             and all(callable(x) for x in (observe_inventory,live_check,isolation_check,
                 snapshots_absent,directory_check,clock)),"monitored_handoff_parameters")
+    require(type(cleanup_old) is bool,"monitored_handoff_scope")
     permit_raw,permit_sig=handoff_permit
     with txn.locked(state_dir) as journal:
         current=journal.read()
@@ -321,14 +325,14 @@ def handoff(state_dir,raw,sig,*,old_review,new_review,compatibility_sha256,
                 [record,activation_id,new.manifest_sha256,m.trust.sha(raw)]))])
         require(current==proposed,"monitored_handoff_activation_binding")
         context,before,after=_handoff_context(old,new,expected,current,raw,ids)
-        def authorized():
+        def authorized(*,require_absent=True):
             verify_handoff_permit(permit_raw,permit_sig,operator_key,
-                old_review["operator_pin"],context,clock())
+                old_review["operator_pin"],context,clock(),cleanup_old=cleanup_old)
             txn.require_backup_clear(journal.directory)
             require(journal.read()==current and
                     upgrade.transition(old_review,new_review,compatibility_sha256)[:3]==(old,new,t)
                     and directory_check() is True and isolation_check() is True
-                    and snapshots_absent() is True
+                    and (not require_absent or snapshots_absent() is True)
                     and controller.resources.node_id(node_file)==new.data["node_id"],
                     "monitored_handoff_live_boundary")
             data=verify_lineage(journal,current,record,raw,sig,old=old,new=new,transition=t,
@@ -343,11 +347,12 @@ def handoff(state_dir,raw,sig,*,old_review,new_review,compatibility_sha256,
             require(live_check(copy.deepcopy(data),copy.deepcopy(candidate)) is True
                     and m.verify_inventory(new,*observe_inventory())==report
                     and journal.read()==current and isolation_check() is True
-                    and snapshots_absent() is True
+                    and (not require_absent or snapshots_absent() is True)
                     and controller.resources.node_id(node_file)==new.data["node_id"],
                     "monitored_handoff_live_changed")
             verify_handoff_permit(permit_raw,permit_sig,operator_key,
-                old_review["operator_pin"],context,clock())
+                old_review["operator_pin"],context,clock(),cleanup_old=cleanup_old)
+            return True
         def prefix():
             c=_read_root_pin_at(directory,_PIN_NAMES[1])
             r=_read_root_pin_at(directory,_PIN_NAMES[0])
@@ -358,9 +363,19 @@ def handoff(state_dir,raw,sig,*,old_review,new_review,compatibility_sha256,
             if c==after["controller"] and r==after["runtime"]:
                 return "new"
             require(False,"monitored_handoff_unexpected_pair")
-        authorized()
+        authorized(require_absent=not cleanup_old)
         initial=prefix()
         require(prefix()==initial,"monitored_handoff_changed")
+        if cleanup_old and initial=="old":
+            def cleanup_authorized():
+                require(authorized(require_absent=False) is True and prefix()=="old"
+                        and prefix()=="old","monitored_handoff_cleanup_prefix")
+                return True
+            require(_clear_old_snapshots(old,authorize=cleanup_authorized,
+                        isolated=isolation_check) is True,"monitored_handoff_cleanup")
+        # A partially switched identity must never be accompanied by stale files.
+        authorized()
+        require(prefix()==initial,"monitored_handoff_cleanup_changed")
         # Even an already-visible target is fsynced before proceeding.
         _replace_root_pin(directory,_PIN_NAMES[0],before["runtime"],after["runtime"])
         authorized()
@@ -526,3 +541,55 @@ def _clear_old_snapshots(profile,*,authorize,isolated=verify_systemd_isolation):
     finally:
         for fd,_,_ in opened:
             os.close(fd)
+
+def _open_host_pin_directory():
+    """Fixed host custody path, never selected from a permit or profile."""
+    path=Path(controller.BINDING).parent
+    require(str(path)=="/etc/chezhi" and path.resolve(strict=True)==path,
+            "monitored_host_pin_path")
+    for parent in (path,*path.parents):
+        s=parent.lstat()
+        require(stat.S_ISDIR(s.st_mode) and s.st_uid==s.st_gid==0
+                and not s.st_mode&0o022,"monitored_host_pin_directory")
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        before=path.lstat()
+        opened=os.fstat(fd)
+        require((before.st_dev,before.st_ino)==(opened.st_dev,opened.st_ino)
+                and stat.S_ISDIR(opened.st_mode) and opened.st_uid==opened.st_gid==0
+                and not opened.st_mode&0o022,"monitored_host_pin_open")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+def handoff_host(raw,sig,*,old_review,new_review,compatibility_sha256,
+                 expected,activation_id,anchor,install_permit,upgrade_permit,
+                 operator_key,ids,review_report_sha256,handoff_permit,
+                 observe_inventory,live_check,fence_check):
+    """Root host adapter for an already isolated host, no production CLI.
+
+    A reviewed caller holds the independent exclusive host fence throughout.
+    fence_check must prove it remains held and excludes direct publishers.
+    Real systemd masks, node, fixed pin/snapshot paths and state directory
+    cannot be substituted by the caller. No unit mask creation or release.
+    """
+    require(os.geteuid()==0 and os.getegid()==0 and callable(fence_check),
+            "monitored_host_handoff_root")
+    def isolated():
+        require(fence_check() is True and verify_systemd_isolation() is True
+                and fence_check() is True,"monitored_host_handoff_fence")
+        return True
+    require(isolated() is True,"monitored_host_handoff_isolation")
+    fd=_open_host_pin_directory()
+    try:
+        return handoff(controller.STATE,raw,sig,old_review=old_review,new_review=new_review,
+            compatibility_sha256=compatibility_sha256,expected=expected,
+            activation_id=activation_id,anchor=anchor,install_permit=install_permit,
+            upgrade_permit=upgrade_permit,operator_key=operator_key,ids=ids,
+            review_report_sha256=review_report_sha256,handoff_permit=handoff_permit,
+            directory=fd,node_file=controller.resources.NODE_FILE,
+            observe_inventory=observe_inventory,live_check=live_check,
+            isolation_check=isolated,snapshots_absent=snapshots_absent,cleanup_old=True)
+    finally:
+        os.close(fd)
