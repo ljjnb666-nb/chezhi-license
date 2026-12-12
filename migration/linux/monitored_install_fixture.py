@@ -146,7 +146,9 @@ def verify_owner_page(root,profile,controller_dir,ids,env,run,here):
     node=work/"node"
     binding=work/"binding"
     pin=work/"pin"
+    fence=work/"publication.lock"
     for path,data,mode in (
+        (fence,"","0400"),
         (node,profile.data["node_id"]+"\n","0444"),
         (binding,json.dumps(dict(deployment_id=profile.base["deployment_id"],manifest_sha256=profile.manifest_sha256)),"0400"),
         (pin,json.dumps(dict(deployment_id=profile.base["deployment_id"],manifest_sha256=profile.manifest_sha256,
@@ -173,8 +175,39 @@ def verify_owner_page(root,profile,controller_dir,ids,env,run,here):
             "/usr/bin/python3","-B","-c",
             "import sys; sys.path.insert(0,sys.argv[1]); import cloud_resource_publish as p; p.publish(p.DIRECTORY,sys.argv[2])",
             public,public/"node")
-    publish(0,"cloud_controller_publish","p.publish(p.DIRECTORY,*sys.argv[2:])",controller_dir,node,binding)
-    publish(0,"cloud_runtime_publish","p.publish(p.DIRECTORY,*sys.argv[2:])",node,pin,binding)
+    # Real root lock contention, before either snapshot is published.
+    # Use both actual entrypoints under the same exclusive inode; never
+    # create or touch the production lock path in a disposable fixture.
+    root_command("/usr/bin/python3","-B","-c",r'''
+import sys
+sys.path.insert(0,sys.argv[1])
+import cloud_controller_publish as c
+import cloud_runtime_publish as r
+from compose_plan import Hold
+with c.publication_fence(sys.argv[5],exclusive=True) as check:
+    for publish,args in (
+        (c.publish,(c.DIRECTORY,sys.argv[2],sys.argv[3],sys.argv[4],sys.argv[5])),
+        (r.publish,(r.DIRECTORY,sys.argv[3],sys.argv[6],sys.argv[4],sys.argv[5])),
+    ):
+        # Match the production effective group without modifying ownership.
+        import os
+        os.setegid(65532)
+        try:
+            try:
+                publish(*args)
+            except Hold as exc:
+                if str(exc)!="cloud_publication_fence_busy":
+                    raise
+            else:
+                raise RuntimeError("monitored_fixture_publisher_entered_exclusive_fence")
+        finally:
+            os.setegid(0)
+        if check() is not True:
+            raise RuntimeError("monitored_fixture_exclusive_fence_lost")
+''',here,controller_dir,node,binding,fence,pin)
+    print("U3_REAL_MONITORED_BOTH_PUBLISHERS_EXCLUSIVE_FENCE_DENIAL PASS",flush=True)
+    publish(0,"cloud_controller_publish","p.publish(p.DIRECTORY,*sys.argv[2:])",controller_dir,node,binding,fence)
+    publish(0,"cloud_runtime_publish","p.publish(p.DIRECTORY,*sys.argv[2:])",node,pin,binding,fence)
     # Verify each independent host snapshot before checking the HTML. Only
     # fixed error codes enter CI; never dump the page, cookies, IDs or secrets.
     resource=json.loads(root_command("/usr/bin/cat","/run/chezhi-cloud-metrics/host-resources.json"))
