@@ -623,10 +623,13 @@ class MonitoredActivationTests(unittest.TestCase):
             effects.append(name)
             return True
         with tempfile.TemporaryDirectory() as initial, \
-             patch.object(a.os,"geteuid",return_value=0), \
-             patch.object(a.os,"getegid",return_value=0), \
+             patch.object(a,"os",wraps=os) as local_os, \
              patch.object(a.m,"verify_rendered",return_value=True), \
              patch.object(a,"_provision_publication_fence_at",side_effect=provision):
+            # Simulate root only in this adapter; txn and signed release
+            # readers still verify the real non-root fixture ownership.
+            local_os.geteuid.return_value=0
+            local_os.getegid.return_value=0
             def run(**kw):
                 args=dict(provision_permit=permit,review=self.old_review,
                     observe_inventory=lambda roles:({},None),render=lambda:({},{}),
