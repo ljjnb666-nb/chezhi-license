@@ -23,7 +23,7 @@ from private_host_binding import HELPER_PATH
 from host_probe_fixture import relay_exchange
 from private_unix_fixture import root_command, PEER_UID, PEER_GID, SOCKET_DIR
 
-def main(root):
+def main(root,*,monitored=False):
     project = base.fixture_scope(root, os.environ)
     source = os.environ["CHEZHI_PG_VOLUME"]
     env = {"PATH":"/usr/local/bin:/usr/bin:/bin", "LC_ALL":"C"}
@@ -37,7 +37,7 @@ def main(root):
     require(old["Name"]==source and old["Driver"]=="local" and old["Scope"]=="local"
             and not old.get("Options") and old["Labels"]["com.chezhi.fixture-project"]==project,
             "private_v2_source_volume")
-    identity=hashlib.sha256((project+"-v2-cold-clone").encode()).hexdigest()[:32]
+    identity=hashlib.sha256((project+("-monitored-cold-clone" if monitored else "-v2-cold-clone")).encode()).hexdigest()[:32]
     volume=f"{plan.PROJECT}-{identity}-pg18"
     label="label=com.docker.compose.project="+plan.PROJECT
     require(run(["ps","-aq","--filter",label])=="" and
@@ -53,7 +53,7 @@ def main(root):
                for role,ref in actual.items()}
     require(all(re.fullmatch(r"sha256:[0-9a-f]{64}",x) for x in image_ids.values()),
             "private_v2_image_ids")
-    admin=root/"v2-admin"
+    admin=root/("monitored-admin" if monitored else "v2-admin")
     admin.mkdir(mode=0o700)
     for name in ("origin-ca","tls-cert","tls-key"):
         root_command("/usr/bin/install","-m","0600","-o","65534","-g","65534",root/"admin"/name,admin/name)
@@ -82,6 +82,12 @@ def main(root):
              "-f",str(here/"compose.runtime-candidate.yml"),"-f",str(here/"compose.private-admin-candidate.yml"),
              "--profile","runtime","--profile","admin"]
     made_volume=made_socket=compose_started=made_helper_dir=False
+    monitoring_dirs=[]
+    settings=None
+    if monitored:
+        import cloud_monitoring_contract as monitoring
+        require(not any(os.path.lexists(p) for p in monitoring.DIRECTORIES),"monitored_fixture_existing_paths")
+        settings=dict(here=here,env=env,actual={r.replace("_","-"):tag for r,tag in actual.items()})
     def snapshot(*, allow_partial=False, allow_upgrade_created=False, selected_manifest=None, selected_images=None):
         ids=run(["ps","-aq","--no-trunc","--filter",label]).splitlines()
         containers={}
@@ -176,9 +182,32 @@ print("private_helper_digest_verified")
         made_socket=True
         root_command("/usr/bin/chown",f"65535:{PEER_GID}",SOCKET_DIR)
         check_inputs(False)
+        if monitored:
+            for directory,owner in zip(monitoring.DIRECTORIES,(65530,0,0)):
+                root_command("/usr/bin/mkdir","-m","0750",directory)
+                monitoring_dirs.append(directory)
+                root_command("/usr/bin/chown",f"{owner}:65532",directory)
         compose_started=True
         from private_v2_install_fixture import verify_install
-        installation=verify_install(root,manifest,image_ids,run,compose,check_inputs,request,source)
+        installation=verify_install(root,manifest,image_ids,run,compose,check_inputs,request,source,monitored=settings)
+        if monitored:
+            import monitored_manifest as monitored_contract
+            from monitored_install_fixture import verify_owner_page
+            containers={}
+            for cid in run(["ps","-aq","--no-trunc","--filter",label]).splitlines():
+                item=json.loads(run(["container","inspect","--format","{{json .}}",cid]))
+                containers[item["Config"]["Labels"]["com.docker.compose.service"]]=item
+            network=json.loads(run(["network","inspect","--format","{{json .}}",plan.PROJECT+"_private"]))
+            first=monitored_contract.verify_inventory(settings["profile"],containers,network)
+            require(first["lifecycle"]=="running","monitored_fixture_running")
+            try:
+                adoption.verify_inventory(manifest,image_ids,containers,network)
+            except Hold:
+                pass
+            else:
+                require(False,"monitored_fixture_legacy_gate")
+            verify_owner_page(root,settings["profile"],installation[0],first["container_ids"],env,run,here)
+            return
         first=snapshot()
         require(first["lifecycle"]=="running","private_v2_first_running")
         ids=first["container_ids"]
@@ -364,6 +393,11 @@ print("private_helper_digest_verified")
             root_command("/usr/bin/rmdir",HELPER_PATH.parent)
         if compose_started:
             run(compose+["down"],timeout=90)
+        for directory in reversed(monitoring_dirs):
+            # Only files owned by this disposable hosted fixture.
+            for name in ("host-resources.json","controller-status.json","runtime-status.json"):
+                root_command("/usr/bin/rm","-f","--",Path(directory)/name)
+            root_command("/usr/bin/rmdir",directory)
         if made_socket:
             # Never auto-delete a stale socket here. A residual node fails
             # the test instead of being silently treated as clean.
@@ -375,5 +409,5 @@ print("private_helper_digest_verified")
                 "private_v2_final_inventory")
 
 if __name__=="__main__":
-    require(len(sys.argv)==2,"private_v2_fixture_args")
-    main(Path(sys.argv[1]))
+    require(len(sys.argv)==2 or len(sys.argv)==3 and sys.argv[2]=="--monitored","private_v2_fixture_args")
+    main(Path(sys.argv[1]),monitored=len(sys.argv)==3)

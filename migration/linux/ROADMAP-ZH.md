@@ -80,3 +80,10 @@
 - 新增独立 `chezhi.compose.monitored-manifest.v1` envelope，fresh_install_only；嵌套原 V2 manifest、node/host/release，签名原始 bytes + 独立预置 digest，另验证发行物 publisher 签名、文件库存及镜像引用，四种不同 pin（review/publisher/operator/custody）。以 envelope digest 作为监控环境和安装 permit 的 manifest_sha256，避免旧 V2 digest 授权扩展挂载和自引用摘要。不更改旧 V2 或升级契约。仅新配置审查及 install context 核验，不签发 permit、不执行安装。
 - 新增 read-only fixed /run 目录检查、已审核 overlay render wrapper、完整五角色监控 inventory wrapper：精确三实际 RO/rprivate bind、四 requested bind 与三个 env pin，拒绝 Docker socket、额外组、隐藏 bind/auto-create；仅验证后投影到未修改 V2 inventory gate。原 V2 gate 仍拒绝新增挂载。真实 Ed25519 双签名与恶意字段/镜像/权限矩阵使用合成 bundle 与 Docker inspect fixture；新 CI 待验。
 - 该 envelope 尚未接入实际 mutating controller、真实 monitored origin 首次安装、signed operation lineage、实际主机发布 pin、升级后 manifest pin 轮换与身份迁移。明确不允许旧部署直接套用 overlay 或跨版本升级；原正式生产门禁继续 HOLD。
+
+### U3 独立清单冻结与实际 monitored install 候选
+
+- `1701eaae8184d0b87149fa6ff7dfb518a2a90e10` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48938974378) 15/15 PASS；[270 项回归](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48938974378/job/150519069919) U3_SIGNED_MONITORED_MANIFEST_DISTINCT_BINDING、U3_MONITORED_INVENTORY_EXACT_EXTRA_MOUNTS_LEGACY_REJECTS PASS。
+- 新增 monitored_install reviewed bridge：重新核对配置/发行物签名、独立 pin、live custody/host/image/fence callback、目录及实际 Compose 渲染，使用监控 envelope digest 绑定原 install journal，检查空/PG/PG+origin/full-five 精确前缀；复用 pending/no-replay 与签名 permit。原 V2 verifier 不放宽。纳入 V2 signed file inventory；没有通用生产 CLI 或默认信任。
+- 保留旧五角色全生命周期，新增独立冷 clone monitored fixture，使用实际 CI 镜像和三类固定 RO 目录，独立合成签名与本地 tag→ID 绑定，创建 origin 后中断/显式 resume/重复提交无重放，真实 collectors 发布后 owner password+mTLS 请求 /?view=server 校验三类实际数据展示，并验证匿名拒绝。合成发行物 fixture helper、无正式 registry provenance、custody/fence 仍由 hosted callback 模拟。新 CI 待验。
+- 正式 monitored start/stop、upgrade pin 轮换和 lineage、真实 systemd/重启/宿主签名与生产入口仍 HOLD；不得直接将旧部署改成 monitored 或使用旧签名操作。无实际服务器变更。

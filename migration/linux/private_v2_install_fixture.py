@@ -20,14 +20,14 @@ from compose_plan import require, Hold
 class LostCreate(Exception):
     pass
 
-def verify_install(root,manifest,images,run,compose,check_inputs,request,source):
+def verify_install(root,manifest,images,run,compose,check_inputs,request,source,*,monitored=None):
     project=base.fixture_scope(root,os.environ)
     db_pin=base.verified_db_baseline(root,project)
-    directory=root/"private-v2-install-controller"
+    directory=root/("monitored-install-controller" if monitored else "private-v2-install-controller")
     directory.mkdir(mode=0o700)
     volume=manifest["pg_volume"]
     query=["ps","-aq","--no-trunc","--filter","label=com.docker.compose.project="+plan.PROJECT]
-    def snapshot(roles):
+    def inventory(roles):
         require(plan.volume_confirmed(manifest,run) and plan.volume_users(source,run)==set(),"private_install_fixture_volume")
         raw=run(query)
         found={}
@@ -38,8 +38,22 @@ def verify_install(root,manifest,images,run,compose,check_inputs,request,source)
             found[role]=item
         require(set(found)==set(roles),"private_install_fixture_count")
         ids={r:item["Id"] for r,item in found.items()}
+        network=None
         if roles:
             network=json.loads(run(["network","inspect","--format","{{json .}}",plan.PROJECT+"_private"]))
+        else:
+            require(run(["network","ls","-q","--filter","name=^"+plan.PROJECT+"_private$"])=="","private_install_fixture_network")
+        require(plan.volume_users(volume,run)==({ids["postgres"]} if roles else set())
+                and run(query)==raw,"private_install_fixture_changed")
+        check_inputs("private-unix" in roles)
+        return found,network
+    def snapshot(roles):
+        found,network=inventory(roles)
+        if monitored and roles:
+            import monitored_manifest as m
+            return m.verify_install_inventory(monitored["profile"],roles,found,network)
+        ids={r:item["Id"] for r,item in found.items()}
+        if roles:
             if roles==adoption.ROLES:
                 adoption.verify_inventory(manifest,images,found,network)
             else:
@@ -48,11 +62,6 @@ def verify_install(root,manifest,images,run,compose,check_inputs,request,source)
                 a._verify_inventory(plan.PROJECT,volume,{r:manifest["inputs"][r.replace("-","_")] for r in a.UIDS},
                     manifest["hosts"],{r:images[r] for r in a.ROLES},found,network,
                     install_prefix=roles,private_admin=True)
-        else:
-            require(run(["network","ls","-q","--filter","name=^"+plan.PROJECT+"_private$"])=="","private_install_fixture_network")
-        require(plan.volume_users(volume,run)==({ids["postgres"]} if roles else set())
-                and run(query)==raw,"private_install_fixture_changed")
-        check_inputs("private-unix" in roles)
         return {"container_ids":ids,"states":{r:found[r]["State"]["Status"] for r in roles},
                 "image_ids":{r:found[r]["Image"] for r in roles}}
     def empty():
@@ -92,18 +101,24 @@ def verify_install(root,manifest,images,run,compose,check_inputs,request,source)
     ctx=dict(host_sha256=host["host_sha256"],release_sha256=rd,database_sha256=db_pin,
         manifest_sha256=md,deployment_id=manifest["deployment_id"],transaction_id=secrets.token_hex(16),
         previous_transaction_id=None,operation=install.OP)
-    work=root/"v2-install-keys"
+    work=root/("monitored-install-keys" if monitored else "v2-install-keys")
     work.mkdir(mode=0o700)
     def openssl(*args):
         return subprocess.run(["/usr/bin/openssl",*map(str,args)],check=True,stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,timeout=10).stdout
     pins={}
-    for name in ("operator","publisher","custody"):
+    for name in (("operator",) if monitored else ("operator","publisher","custody")):
         openssl("genpkey","-algorithm","ED25519","-out",work/(name+".key"))
         pub=openssl("pkey","-in",work/(name+".key"),"-pubout","-outform","DER")
         pins[name]=trust.sha(pub)
         if name=="operator":
             key=pub
+    if monitored:
+        from monitored_install_fixture import prepare_review
+        review,profile,render=prepare_review(root,manifest,images,run,compose,host,pins["operator"],monitored)
+        md,rd=profile.manifest_sha256,profile.data["release_sha256"]
+        ctx.update(manifest_sha256=md,release_sha256=rd)
+        monitored["profile"]=profile
     now=int(time.time())
     raw=json.dumps(dict(schema=auth.SCHEMA,**ctx,issued_at=now-1,expires_at=now+899)).encode()
     (work/"permit").write_bytes(raw)
@@ -117,9 +132,25 @@ def verify_install(root,manifest,images,run,compose,check_inputs,request,source)
                 raise LostCreate()
         def live(expected):
             return expected==ctx and host_custody.observe_host(run)==host and plan.volume_users(source,run)==set()
+        if monitored:
+            return create,live
         return install.Adapter(ctx,manifest,images,snapshot=snapshot,create=create,
                     verify_trust=live,preprovisioned=preprovisioned,healthy=healthy)
     def execute(a,resume=False,signature=sig):
+        if monitored:
+            import monitored_install as bridge
+            from private_unix_fixture import root_command
+            def directory_check():
+                root_command("/usr/bin/python3","-B","-c",
+                    "import sys; sys.path.insert(0,sys.argv[1]); import monitored_manifest as m; assert m.verify_directories()",
+                    monitored["here"])
+                return True
+            return bridge.execute(str(directory),raw,signature,key,pins["operator"],ctx,review=review,
+                observe_inventory=inventory,render=render,create=a[0],
+                live_trust=lambda expected,p: a[1](expected) and p==profile and
+                    all(run(["image","inspect","--format","{{.Id}}",tag])==images[role]
+                        for role,tag in monitored["actual"].items()),
+                preprovisioned=preprovisioned,healthy=healthy,directory_check=directory_check,resume=resume)
         return install.execute(str(directory),raw,signature,key,pins["operator"],ctx,a,
             publisher_pin=pins["publisher"],custody_pin=pins["custody"],resume=resume)
     try:
@@ -151,5 +182,6 @@ def verify_install(root,manifest,images,run,compose,check_inputs,request,source)
     require(install.verify_anchor(final,ids,images,db_pin,rd) and len(effects)==3
             and len(set(effects))==3,"private_install_fixture_commit")
     require(execute(adapter(False))==final and len(effects)==3,"private_install_fixture_committed_replay")
-    print("L4_V2_REAL_SIGNED_PREPROVISIONED_INSTALL_RESUME_NO_REPLAY PASS",flush=True)
+    print("U3_REAL_MONITORED_SIGNED_INSTALL_RESUME_NO_REPLAY PASS" if monitored else
+          "L4_V2_REAL_SIGNED_PREPROVISIONED_INSTALL_RESUME_NO_REPLAY PASS",flush=True)
     return directory,md,rd,ctx["transaction_id"]

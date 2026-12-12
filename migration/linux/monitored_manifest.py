@@ -124,15 +124,8 @@ def verify_directories():
                 "monitored_manifest_directory")
     return True
 
-def verify_inventory(profile,containers,network,*,allow_partial=False):
-    """Check additional observed origin fields before calling unchanged V2 gate.
-
-    The projection is internal and only removes the three exact, reviewed
-    read-only mounts and three exact env pins. All base checks still run.
-    No partial install prefix or upgrade-created states are admitted here.
-    """
-    require(type(allow_partial) is bool and set(containers)==set(adoption.ROLES),
-            "monitored_inventory_roles")
+def _project_origin(profile,containers):
+    # Internal projection only, after validating all added mounts and pins.
     projected=copy.deepcopy(containers)
     origin=projected["origin"]
     host=origin["HostConfig"]
@@ -173,6 +166,39 @@ def verify_inventory(profile,containers,network,*,allow_partial=False):
     require(all(actual.get(k)==value for k,value in pins.items()),"monitored_inventory_env")
     origin["Config"]["Env"]=[item for item in origin["Config"]["Env"] if item.split("=",1)[0] not in pins]
     origin["Mounts"]=retained
+    return projected
+
+def verify_inventory(profile,containers,network,*,allow_partial=False):
+    require(type(allow_partial) is bool and set(containers)==set(adoption.ROLES),
+            "monitored_inventory_roles")
+    projected=_project_origin(profile,containers)
     return dict(adoption.verify_inventory(profile.base,profile.images,projected,network,allow_partial=allow_partial),
                 monitored_manifest_sha256=profile.manifest_sha256,
                 deployment_authorized=False,production_ready=False)
+
+def verify_install_inventory(profile,roles,containers,network):
+    """Exact running install prefix, or full five-role runtime inventory.
+
+    Empty-network observation and foreign PG volume users must separately
+    be checked by the reviewed host adapter at every observation.
+    """
+    require(roles in ((),adoption.ROLES[:1],adoption.ROLES[:2],adoption.ROLES)
+            and set(containers)==set(roles),"monitored_install_prefix")
+    if not roles:
+        require(network is None,"monitored_install_empty_network")
+    elif roles==adoption.ROLES:
+        require(verify_inventory(profile,containers,network)["lifecycle"]=="running",
+                "monitored_install_running")
+    else:
+        a=adoption.a
+        base=profile.base
+        projected=_project_origin(profile,containers) if "origin" in roles else containers
+        a._verify_inventory(base["project"],base["pg_volume"],
+            {r:base["inputs"][r.replace("-","_")] for r in a.UIDS},base["hosts"],
+            {r:profile.images[r] for r in a.ROLES},projected,network,
+            install_prefix=roles,private_admin=True)
+    require(all(containers[r]["State"]["Status"]=="running" for r in roles),
+            "monitored_install_states")
+    return {"container_ids":{r:containers[r]["Id"] for r in roles},
+            "image_ids":{r:containers[r]["Image"] for r in roles},
+            "states":{r:"running" for r in roles}}

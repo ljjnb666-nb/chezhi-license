@@ -386,6 +386,7 @@ docker volume inspect "$prefix-data" >/dev/null
 # fixture database. The source volume is mounted read-only, never reattached
 # to another serving container. No migration or publisher trust claim.
 PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/private_v2_lifecycle_fixture.py "$root"
+PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/private_v2_lifecycle_fixture.py "$root" --monitored
 # A missing PG_VERSION must fail rather than silently initialize a new cluster.
 docker volume create "$prefix-empty" >/dev/null
 export CHEZHI_PG_VOLUME="$prefix-empty"
