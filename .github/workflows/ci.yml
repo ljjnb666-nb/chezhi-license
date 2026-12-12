@@ -59,11 +59,22 @@ jobs:
           trap 'sudo rm -rf -- "$work"' EXIT
           mkdir -p "$work/etc/tmpfiles.d" "$work/run"
           cp migration/linux/systemd/chezhi-cloud-monitoring.conf "$work/etc/tmpfiles.d/"
-          sudo systemd-tmpfiles --root="$work" --create /etc/tmpfiles.d/chezhi-cloud-monitoring.conf
-          test "$(sudo stat -c '%u:%g:%a' "$work/run/chezhi-cloud-metrics")" = 65530:65532:750
-          test "$(sudo stat -c '%u:%g:%a' "$work/run/chezhi-cloud-controller-status")" = 0:65532:750
-          test "$(sudo stat -c '%u:%g:%a' "$work/run/chezhi-cloud-runtime-status")" = 0:65532:750
-          sudo systemd-tmpfiles --root="$work" --create /etc/tmpfiles.d/chezhi-cloud-monitoring.conf
+          sudo chown -R root:root "$work"
+          # Discover configuration inside the disposable root rather than
+          # passing an absolute filename resolved on the real host.
+          sudo systemd-tmpfiles --root="$work" --create
+          verify_dirs() {
+            test "$(sudo stat -c '%u:%g:%a' "$work/run/chezhi-cloud-metrics")" = 65530:65532:750
+            test "$(sudo stat -c '%u:%g:%a' "$work/run/chezhi-cloud-controller-status")" = 0:65532:750
+            test "$(sudo stat -c '%u:%g:%a' "$work/run/chezhi-cloud-runtime-status")" = 0:65532:750
+          }
+          verify_dirs
+          printf 'synthetic retained snapshot\n' | sudo tee "$work/run/chezhi-cloud-controller-status/probe" >/dev/null
+          before="$(sudo stat -c '%d:%i' "$work/run/chezhi-cloud-controller-status/probe")"
+          sudo systemd-tmpfiles --root="$work" --create
+          verify_dirs
+          test "$(sudo stat -c '%d:%i' "$work/run/chezhi-cloud-controller-status/probe")" = "$before"
+          test "$(sudo cat "$work/run/chezhi-cloud-controller-status/probe")" = 'synthetic retained snapshot'
           echo 'U2_ISOLATED_TMPFILES_DIRECTORY_PROVISIONING PASS'
       - name: Read-only operational monitoring unit contract
         run: |
@@ -446,7 +457,7 @@ jobs:
       - name: Actual host resource publish and non-writable Go reader
         run: |
           set -euo pipefail
-          go test -tags cloud_admin_ui -run '^TestCloud(Resource|Controller)Contract$' -count=1 ./cmd/chezhi-server
+          go test -tags cloud_admin_ui -run '^TestCloud(Resource|Controller|Runtime)Contract$' -count=1 ./cmd/chezhi-server
           work="$(mktemp -d /tmp/chezhi-cloud-metrics-ci.XXXXXXXX)"
           trap 'sudo rm -rf -- "$work"' EXIT
           chmod 0755 "$work"
@@ -460,7 +471,7 @@ jobs:
           sudo install -d -o 65530 -g 65532 -m 0750 "$work/snapshots"
           printf '%s\n' bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb > "$work/node-source"
           sudo install -o root -g root -m 0444 "$work/node-source" "$work/node"
-          go test -tags cloud_admin_ui -c -o "$work/reader" ./cmd/chezhi-server
+          CGO_ENABLED=0 go test -tags cloud_admin_ui -c -o "$work/reader" ./cmd/chezhi-server
           chmod 0755 "$work/reader"
           publish() {
             sudo -n setpriv --reuid=65530 --regid=65532 --clear-groups --no-new-privs /usr/bin/python3 -B -c 'import sys; sys.path.insert(0,sys.argv[1]); import cloud_resource_publish as p; p.publish(sys.argv[2],sys.argv[3])' "$work/code" "$work/snapshots" "$work/node"
@@ -491,6 +502,35 @@ jobs:
           # TestMain expects a repository root two levels above cwd. Supply a
           # minimal disposable structure rather than granting access to runner home.
           (cd "$work/repo/cmd/chezhi-server" && sudo -n setpriv --reuid=65532 --regid=65532 --clear-groups --no-new-privs /usr/bin/env CHEZHI_CLOUD_RESOURCE_TEST_DIRECTORY="$work/snapshots" CHEZHI_CLOUD_CONTROLLER_TEST_DIRECTORY="$work/controller-status" "$work/reader" -test.run '^TestCloudResourcePublishedFixture$' -test.v)
+          # Exercise all three production-path readers in a real isolated
+          # scratch container. Controller/runtime status here is synthetic;
+          # actual five-role Docker publication is verified in the Compose job.
+          sudo install -d -o root -g 65532 -m 0750 "$work/runtime-status"
+          sudo -n setpriv --reuid=0 --regid=65532 --clear-groups --no-new-privs /usr/bin/python3 -B -c '
+          import sys,time
+          sys.path.insert(0,sys.argv[1])
+          import cloud_controller_publish as p
+          roles={r:dict(state="running",health="not_configured") for r in ("postgres","origin","license-gateway","admin-gateway","private-unix")}
+          roles["postgres"]["health"]="healthy"
+          roles["private-unix"]=dict(state="failed",health="not_running")
+          p.publish_redacted(sys.argv[2],"runtime-status.json",dict(schema="chezhi.cloud.runtime-status.v1",node_id="b"*32,deployment_id="d"*32,manifest_sha256="e"*64,sampled_at_unix=int(time.time()),roles=roles))
+          ' "$work/code" "$work/runtime-status"
+          mkdir "$work/image"
+          cp "$work/reader" "$work/image/reader"
+          cp "$work/repo/go.mod" "$work/image/go.mod"
+          printf '%s\n' 'FROM scratch' 'COPY reader /reader' 'COPY go.mod /repo/go.mod' 'WORKDIR /repo/cmd/chezhi-server' 'USER 65532:65532' 'ENTRYPOINT ["/reader"]' > "$work/image/Dockerfile"
+          image="chezhi-cloud-reader-fixture:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker build --network none --pull=false -t "$image" "$work/image"
+          publish
+          docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 --memory 192m --pids-limit 64 \
+            --mount "type=bind,src=$work/snapshots,dst=/run/chezhi-cloud-metrics,readonly,bind-propagation=rprivate" \
+            --mount "type=bind,src=$work/controller-status,dst=/run/chezhi-cloud-controller-status,readonly,bind-propagation=rprivate" \
+            --mount "type=bind,src=$work/runtime-status,dst=/run/chezhi-cloud-runtime-status,readonly,bind-propagation=rprivate" \
+            --env CHEZHI_CLOUD_OPS_NODE_ID=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \
+            --env CHEZHI_CLOUD_OPS_DEPLOYMENT_ID=dddddddddddddddddddddddddddddddd \
+            --env CHEZHI_CLOUD_OPS_MANIFEST_SHA256=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee \
+            --env CHEZHI_CLOUD_MOUNT_TEST=1 "$image" -test.run '^TestCloudMountedReadersFixture$' -test.v
+          docker image rm "$image" >/dev/null
           sudo chmod 0660 "$work/snapshots/host-resources.json"
           if publish; then echo 'unsafe existing file accepted'; exit 1; fi
       - name: Upload cloud synthetic UI screenshot evidence
