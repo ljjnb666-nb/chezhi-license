@@ -182,6 +182,9 @@ def verify_install(root,manifest,images,run,compose,check_inputs,request,source,
     require(install.verify_anchor(final,ids,images,db_pin,rd) and len(effects)==3
             and len(set(effects))==3,"private_install_fixture_commit")
     require(execute(adapter(False))==final and len(effects)==3,"private_install_fixture_committed_replay")
+    if monitored:
+        # Only ephemeral hosted evidence; no production signer keys.
+        monitored.update(review=review,install_context=ctx,install_permit=(raw,sig),operator_key=key)
     print("U3_REAL_MONITORED_SIGNED_INSTALL_RESUME_NO_REPLAY PASS" if monitored else
           "L4_V2_REAL_SIGNED_PREPROVISIONED_INSTALL_RESUME_NO_REPLAY PASS",flush=True)
     return directory,md,rd,ctx["transaction_id"]

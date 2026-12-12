@@ -47,7 +47,8 @@ EXTRA_FILES = ("migration/linux/compose.private-admin-candidate.yml",
                "migration/linux/cloud_monitoring_contract.py",
                "migration/linux/systemd/chezhi-cloud-monitoring.conf",
                "migration/linux/monitored_manifest.py",
-               "migration/linux/monitored_install.py", HELPER)
+               "migration/linux/monitored_install.py",
+               "migration/linux/monitored_operation.py", HELPER)
 FILES = r.FILES + EXTRA_FILES
 PHONE_HOST = "admin.082515.online"
 SAFE_PATH = re.compile(r"/[A-Za-z0-9._/-]+")

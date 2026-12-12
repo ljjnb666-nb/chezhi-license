@@ -207,6 +207,8 @@ print("private_helper_digest_verified")
             else:
                 require(False,"monitored_fixture_legacy_gate")
             verify_owner_page(root,settings["profile"],installation[0],first["container_ids"],env,run,here)
+            from monitored_operation_fixture import verify_operations
+            verify_operations(root,settings,installation,first["container_ids"],source,env,here)
             return
         first=snapshot()
         require(first["lifecycle"]=="running","private_v2_first_running")

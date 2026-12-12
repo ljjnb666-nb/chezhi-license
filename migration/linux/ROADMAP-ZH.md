@@ -94,3 +94,9 @@
 - 源码确认 monitored fixture 的 journal 为 runner UID 0700/0600，而 root publisher 的 ops_status.report 复用 txn.open_directory/private_regular 强制有效 UID 所有者一致，必然 HOLD。仅在 hosted disposable fixture 中持原排他锁检查已提交安装记录、固定两文件、原始摘要与 inode 类型/权限后，将现有 journal custody 交给 root:root；不复制/合成/重写事务记录，不改变生产 txn 权限检查。释放锁后验证 raw bytes 摘要与 owner。
 - 三类真实 publisher 输出逐项核验，owner HTTP 按资源/事务/health/running/cloud UI 分别断言，仅固定错误码进入日志，不打印页面、cookie、密钥或完整数据。新 CI 待验。交接后的 fixture 不再以 runner UID 操作 journal；后续 monitored signed lifecycle 应采用从首次安装到启停统一 root custody 的独立 reviewed fixture，不使用来回 chown 作为生产方案。
 - 仍 HOLD：正式监控签名启停/升级 pin 接续、真实宿主 systemd、生产授权入口；U1 中文文案及高级运维入口待收尾。无实际主机变更。
+
+### U3 实际监控 HTTP 冻结 / 同清单签名启停候选
+
+- `6aff980e6ca855764c1a8d4a1cfb30772d50331f` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48942199378) 15/15 PASS；[真实 Compose](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48942199378/job/150529583251) U3_REAL_MONITORED_SIGNED_INSTALL_RESUME_NO_REPLAY、U3_REAL_INSTALL_JOURNAL_ROOT_CUSTODY_UNCHANGED、U3_REAL_MONITORED_THREE_HOST_PUBLICATIONS_VERIFIED、U3_REAL_MONITORED_ORIGIN_OWNER_MTLS_HTTP_METRICS 全部 PASS。
+- 新增 monitored_operation：仅同一已审核 profile start/stop；原始签名 install permit 历史核验（签发时间仅作为证据，不是当前授权），当前短时 permit、四独立 pin、每边界签名/文件/目录/live trust、精确五角色 inventory；严格追溯真实 install anchor，拒绝无安装历史的 synthetic stop 或 activation，沿用原 durable journal/pending/no replay。不能升级或替代实际主机外部 fence。
+- Hosted fixture 在实际 HTTP 验收后，以 root 在已交接的原 journal 中执行签名 stop/start，沿用原 operator key、安装 permit、review/release、数据库和容器 ID；旧清单签名/错签/安装证据错签拒绝，5个精确操作和提交重放不执行，再用实际 publisher 检查启停状态。不是从安装开始统一 root 的生产流程，后续仍需正式宿主入口与独立凭证保管。新 CI 待验，未修改实际主机。
