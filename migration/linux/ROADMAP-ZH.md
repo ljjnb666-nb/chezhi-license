@@ -220,3 +220,10 @@
 - 固定 /usr/local/lib/systemd/system 作为候选 unit 安装布局，严格 root:root 0644 签名文件；只解除四个固定 /etc/systemd/system 的 /dev/null mask，不覆盖任何配置；marker 保持直到 reload 后 loaded fragment、无 drop-in、无 pending job、inactive/dead 等全部符合。最后独立授权 unlink marker + directory fsync，返回 publication_authorized=true、timers_started=false。
 - 新增真实签名 scope、模拟 systemd 属性拒绝、真实临时文件 unmask 前缀及最后 marker 删除测试。无自动 enable/start timer；真正 systemd 安装布局与跨重启仍待验证。若 marker 删除可见但 fsync/返回失败，不自动重建或声称恢复成功，需人工核查；持久化恢复收据、定时器受控启动、完整真实 monitored upgrade/paired restore/post-activation lifecycle 仍未完成。
 - 新 CI 待验；无生产 CLI 或实际服务器修改，手机与客户端不变。
+
+### U3-B 持久化恢复收据候选
+
+- `a432150` [CI #727](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48993213086) 15/15 PASS。
+- 每个 activation_id 单独 root 私有 publication-restore 收据，绑定完整已验证恢复上下文及原始 Ed25519 许可/签名，先持久 prepared 再 unlink inhibitor，确认目录 fsync、已加载 unit、当前 live gate 后 committed。历史签名仅作证据，所有 replay 仍须有效独立恢复授权。
+- inhibitor 可见缺失仅允许已有精确收据的 observation-only 续接，不重复 unmask/unlink；重新 fsync pin directory，验证新身份快照（或缺失），拒绝 committed + 新出现 marker。缺收据、错上下文、异常文件均 HOLD。新增真实临时收据文件及模拟 lost unlink 测试。
+- 本轮未启动定时器，恢复路径仍要求 unit inactive/dead；若重启后 timer 已经 active，需单独受控观察/恢复路径。收据不是任意 Docker 权限隔离或实际服务运行证明，未完成真实 systemd/重启及完整 monitored upgrade 端到端。新 CI 待验，实际主机不变。
