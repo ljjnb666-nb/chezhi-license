@@ -104,6 +104,7 @@ def sample(node,pin,command):
 def publish(directory=DIRECTORY,node_file=resources.NODE_FILE,pin_file=PIN,binding_file=controller.BINDING,fence_file=controller.FENCE):
     plan.require(os.geteuid()==0 and os.getegid()==resources.READER_GROUP,"cloud_runtime_publisher")
     with controller.publication_fence(fence_file) as locked:
+        controller.require_publication_unblocked(fence_file)
         node=resources.node_id(node_file)
         pin=read_pin(pin_file)
         approved=controller.binding(binding_file)
@@ -112,8 +113,10 @@ def publish(directory=DIRECTORY,node_file=resources.NODE_FILE,pin_file=PIN,bindi
         plan.require(read_pin(pin_file)==pin and controller.binding(binding_file)==approved and resources.node_id(node_file)==node,
                      "cloud_runtime_binding_changed")
         locked()
+        controller.require_publication_unblocked(fence_file)
         controller.publish_redacted(directory,NAME,data)
         locked()
+        controller.require_publication_unblocked(fence_file)
 
 if __name__=="__main__":
     publish()
