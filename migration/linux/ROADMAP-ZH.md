@@ -190,3 +190,10 @@
 - 初始锁预置专用短时签名（独立于 install permit），同时验证当前签名安装许可、签名 profile、固定根目录、空 journal、空容器/网络、预置数据库与外部 fence。只允许初始化 cloud-operation.lock 与 cloud-publication.lock，已有合法 inode 不更换，已有部署记录不自动修复。返回值不授权安装或发布。
 - 新增固定 host install bridge 与 handoff_host 的合作式 operation flock，锁顺序 operation -> publication -> journal；预置锁缺失/外部 fence 失效即拒绝。无生产 CLI；旧低层接口仍为受审调用者，尚需把 operation/upgrade/activation 等真实 host 路径统一接入。不能替代独立 Docker/volume 写入隔离。
 - 新增真实签名、真实空/已初始化 journal 和模拟预置效果、锁顺序/失效测试；本轮尚未实机验证生产预置、systemd 跨重启或 Docker 外部 fence。恢复发布与完整 monitored upgrade/paired restore 待完成。新 CI 待验；手机和实际主机不变。
+
+### U3-A 固定主机操作入口统一互斥候选
+
+- `99838f8` [CI #710](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48978271481) 15/15 PASS；Linux 289 项测试运行成功，含签名初始锁预置、主机安装锁顺序、隔离签名范围和真实文件前缀测试。
+- 新增固定 operation_host / upgrade_host / activate_host，复用原签名/历史/事务门禁，统一 operation -> publication -> journal 顺序；安装入口同样使用统一 guard，在外部 inventory、render、action、switch、pair、健康等回调前后重验持锁和外部 fence。无新 CLI、无生产操作或自动恢复发布。
+- 新增固定路径、锁顺序、外部 fence 丢失后拒绝后续回调的测试（适配器模拟）；实际 root 安装/启停/升级/激活路径仍需真实 fixture 集中验证。合作式锁不替代任意 Docker/volume 客户端的外部隔离，不跨进程退出持锁；持久 systemd mask/恢复发布和完整 monitored upgrade+paired restore 未完成。
+- 新 CI 待验；手机、客户端、main、真实主机不变。
