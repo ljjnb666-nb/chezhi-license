@@ -127,3 +127,10 @@
 - 新增 monitored_activation：同一 reviewed profile pair、原始 install permit + 历史 upgrade permit、完整已提交 upgrade receipt、独立签名 completion proof、预置审查报告摘要、数据库及容器 ID、历史 install anchor 严格验证；拒绝合成 stop 起点。复用原 journal observation-only activation，保留 release floor 与 archived predecessor。历史 permit 只在已签签发时间核验，绝非当前执行授权。实际 host/DB/backup/fence 仍需独立 live callback；不执行 Docker 或写 pin。
 - 新增 publisher pin read gate：同一 node、controller/runtime 精确新 manifest 与 ID/image 双读，混代/旧 ID 拒绝。尚未实现持久化安全 pin 切换，不把激活等同于监控切换完成。新测试为真实 Ed25519 + 实际 journal 文件、合成 receipts/inspect 和 mock pin readers，不是实际 monitored upgrade 或 production activation。CI 待验。
 - 下一步：真实 monitored upgrade+paired restore fixture、root pin 安全交接/故障恢复、post-activation signed start/stop。原 V2 和手机代码保持；未修改实际主机。
+
+### U3 监控身份持久化底层候选
+
+- `69d06a9` [CI #678](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48959423162) 15/15 PASS。
+- 在原 monitored_activation 模块内增加内部 root pin 原子替换底层：固定两个文件名、root:root 0400、可信目录描述符、拒绝缺失/意外 pin、独占临时文件、文件及目录 fsync、原子 rename、目标状态重读及不确定目录 fsync 后重放。不开放生产调用入口；不写 node，不自动恢复发布。
+- 测试真实临时目录及文件替换、目录 fsync 注入失败、目标重放、权限异常、缺失及符号链接拒绝；非 root runner 仅模拟属主检查，不宣称跨 UID 或真实生产验证。新 CI 待验。
+- 仍需签名激活及当前操作授权接线、外部 fence、发布器隔离/旧快照失效、真实升级与配对恢复、升级后签名启停。禁止生产执行，手机代码不变。
