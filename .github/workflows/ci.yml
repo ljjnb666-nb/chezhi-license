@@ -48,6 +48,8 @@ jobs:
           grep -Fx 'User=65530' migration/linux/systemd/chezhi-cloud-resources.service
           grep -Fx 'Group=65532' migration/linux/systemd/chezhi-cloud-resources.service
           grep -Fx 'OnUnitActiveSec=60s' migration/linux/systemd/chezhi-cloud-resources.timer
+          systemd-analyze verify migration/linux/systemd/chezhi-cloud-controller-publish.service migration/linux/systemd/chezhi-cloud-controller-publish.timer
+          grep -Fx 'ProtectSystem=strict' migration/linux/systemd/chezhi-cloud-controller-publish.service
       - name: Read-only operational monitoring unit contract
         run: |
           set -euo pipefail
@@ -429,12 +431,15 @@ jobs:
       - name: Actual host resource publish and non-writable Go reader
         run: |
           set -euo pipefail
-          go test -tags cloud_admin_ui -run '^TestCloudResourceContract$' -count=1 ./cmd/chezhi-server
+          go test -tags cloud_admin_ui -run '^TestCloud(Resource|Controller)Contract$' -count=1 ./cmd/chezhi-server
           work="$(mktemp -d /tmp/chezhi-cloud-metrics-ci.XXXXXXXX)"
           trap 'sudo rm -rf -- "$work"' EXIT
           chmod 0755 "$work"
           mkdir "$work/code"
-          cp migration/linux/cloud_host_resources.py migration/linux/cloud_resource_publish.py "$work/code/"
+          cp migration/linux/*.py "$work/code/"
+          mkdir -p "$work/repo/cmd/chezhi-server"
+          cp go.mod "$work/repo/go.mod"
+          chmod 0644 "$work/repo/go.mod"
           chmod 0755 "$work/code"
           chmod 0644 "$work/code/"*.py
           sudo install -d -o 65530 -g 65532 -m 0750 "$work/snapshots"
@@ -450,7 +455,27 @@ jobs:
           publish
           second="$(sudo stat -c %i "$work/snapshots/host-resources.json")"
           test "$first" != "$second"
-          sudo -n setpriv --reuid=65532 --regid=65532 --clear-groups --no-new-privs /usr/bin/env CHEZHI_CLOUD_RESOURCE_TEST_DIRECTORY="$work/snapshots" "$work/reader" -test.run '^TestCloudResourcePublishedFixture$' -test.v
+          sudo install -d -o root -g root -m 0700 "$work/controller"
+          sudo install -d -o root -g 65532 -m 0750 "$work/controller-status"
+          python3 -c 'import json; print(json.dumps(dict(deployment_id="d"*32,manifest_sha256="e"*64)))' > "$work/binding-source"
+          sudo install -o root -g root -m 0400 "$work/binding-source" "$work/binding"
+          sudo -n /usr/bin/python3 -B -c '
+          import sys
+          from datetime import datetime,timezone
+          sys.path.insert(0,sys.argv[1])
+          import deployment_txn as t
+          import daily_backup as b
+          binding=("a"*32,"d"*32,"e"*64)
+          with t.locked(sys.argv[2]) as j:
+              j.begin(*binding,"install_preprovisioned")
+              while j.read()["phase"]!="committed":
+                  j.advance(*binding,lambda *_:None,lambda *_:"c"*64)
+              b.dispatch(j,binding,datetime.now(timezone.utc).date().isoformat(),lambda *_:None,lambda *_:"f"*64)
+          ' "$work/code" "$work/controller"
+          sudo -n setpriv --reuid=0 --regid=65532 --clear-groups --no-new-privs /usr/bin/python3 -B -c 'import sys; sys.path.insert(0,sys.argv[1]); import cloud_controller_publish as p; p.publish(*sys.argv[2:])' "$work/code" "$work/controller-status" "$work/controller" "$work/node" "$work/binding"
+          # TestMain expects a repository root two levels above cwd. Supply a
+          # minimal disposable structure rather than granting access to runner home.
+          (cd "$work/repo/cmd/chezhi-server" && sudo -n setpriv --reuid=65532 --regid=65532 --clear-groups --no-new-privs /usr/bin/env CHEZHI_CLOUD_RESOURCE_TEST_DIRECTORY="$work/snapshots" CHEZHI_CLOUD_CONTROLLER_TEST_DIRECTORY="$work/controller-status" "$work/reader" -test.run '^TestCloudResourcePublishedFixture$' -test.v)
           sudo chmod 0660 "$work/snapshots/host-resources.json"
           if publish; then echo 'unsafe existing file accepted'; exit 1; fi
       - name: Upload cloud synthetic UI screenshot evidence

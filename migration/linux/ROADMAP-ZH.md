@@ -49,3 +49,9 @@
 - 预置 root-owned /etc/chezhi/cloud-ops-node（0444，32hex+LF），专用 UID65530/GID65532 采集者，/run/chezhi-cloud-metrics 0750，原子替换 host-resources.json（0640，fsync file+directory）。不自动创建目录/账号，不碰 Docker/DB。systemd 候选每60秒，无网络 socket/无 capabilities；不隔离网络 namespace，以读取宿主 /proc/net/dev。宿主重启后 /run 目录必须由后续 reviewed provisioning 创建。签名 V2 清单纳入 publisher 与 units。
 - Go Linux 固定路径+独立环境配置 CHEZHI_CLOUD_OPS_NODE_ID，只接受专用 UID/GID/mode/普通单链接文件，openat nofollow/nonblock、有界读取、检查 inode/mtime/ctime，严格 schema/字段/重复键/数字/节点/时间；超过180秒隐藏指标，缺失/无效视为未接入；真实0保留。云端模板显示资源而不使用手机数据，服务/备份仍未知。UTC 采样时间明确标注；不引入公开 API、写操作。
 - CI 实际两个 UID 采样/发布两次验证不同 inode、只读 Go reader/HTML、错误节点/过期/不安全文件拒绝；units 静态核验，不在 runner 启动 timer。新 CI 待验。暂不修改已冻结 Compose mount/adoption 契约；生产目录只读 bind mount、独立 node pin 配置及启动/重启部署、实际服务/备份采集仍 HOLD。未执行真实主机安装。
+
+### U2 跨 UID 测试环境修复与控制器记录候选
+
+- `096f5d25897b651db5f68bb9875227f5d8e10156` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48933151619) 14/15；[唯一失败](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48933151619/job/150500061907) 原浏览器矩阵、Go 数据契约、实际两次资源发布已执行，切换 UID 后 TestMain 试图访问 runner home 外层 go.mod 而失败。CI 改为临时目录内的最小 go.mod + 两级 cwd 结构，不修改 TestMain、生产权限或 runner home ACL。
+- 新增独立 root:65532 0750 发布目录 /run/chezhi-cloud-controller-status、0640 原子快照；root-owned 0400 binding JSON 精确 deployment_id/manifest_sha256，复用 ops_status.report 独占事务的共享只读锁与配对备份记录核验；只发布固定枚举与 node/deployment/manifest/time，不输出 journal、receipt、日志、密钥或任意命令。独立每60秒 systemd 候选，禁止 Docker socket/网络，无 capabilities；不修改原 controller journal。Go 严格验证预置 node/deployment/manifest 三 pin、schema/枚举/时间/权限，过期隐藏；手机端不变。
+- CI 用合成隔离 install journal 与 daily backup receipt 测试状态投影、busy、binding HOLD、跨 UID 只读发布/读取/实际 HTML、旧快照及错误绑定拒绝；这是事务记录证据，不是 live service 或真实备份恢复证明。真实 systemd timer、启动预置、只读 Compose mount、签名配置绑定、五角色实时观测及实际主机仍待验收，不开放生产管理命令。
