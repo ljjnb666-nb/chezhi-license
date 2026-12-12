@@ -6,6 +6,7 @@ The caller must independently retain both signed profiles, approval evidence
 and enforce the actual host/DB/backup/fence boundary. No production CLI.
 """
 import copy
+from contextlib import contextmanager
 import json
 import os
 import secrets
@@ -594,13 +595,14 @@ def handoff_host(raw,sig,*,old_review,new_review,compatibility_sha256,
             and type(establish_isolation) is bool,
             "monitored_host_handoff_root")
     require(fence_check() is True,"monitored_host_handoff_external_fence")
-    with controller.publication_fence(exclusive=True) as publication_locked:
+    with host_operation_fence(fence_check) as operation_locked, \
+         controller.publication_fence(exclusive=True) as publication_locked:
         return _handoff_host_locked(raw,sig,old_review=old_review,new_review=new_review,
             compatibility_sha256=compatibility_sha256,expected=expected,activation_id=activation_id,
             anchor=anchor,install_permit=install_permit,upgrade_permit=upgrade_permit,
             operator_key=operator_key,ids=ids,review_report_sha256=review_report_sha256,
             handoff_permit=handoff_permit,observe_inventory=observe_inventory,live_check=live_check,
-            fence_check=fence_check,publication_locked=publication_locked,
+            fence_check=operation_locked,publication_locked=publication_locked,
             establish_isolation=establish_isolation)
 
 def _handoff_host_locked(raw,sig,*,old_review,new_review,compatibility_sha256,
@@ -639,7 +641,10 @@ def _trusted_root_directory(path):
     require(stat.S_ISDIR(s.st_mode) and s.st_uid==s.st_gid==0
             and not s.st_mode&0o022,"monitored_host_root_directory")
 
-def _provision_publication_fence_at(directory,*,authorize):
+OPERATION_FENCE="/etc/chezhi/cloud-operation.lock"
+PROVISION_SCHEMA="chezhi.monitored.initial-lock-provision.v1"
+
+def _provision_publication_fence_at(directory,*,authorize,name=None):
     """Installer primitive; caller separately authorizes initial provisioning.
 
     Never truncate, replace or unlink a lock, including after an uncertain
@@ -649,7 +654,9 @@ def _provision_publication_fence_at(directory,*,authorize):
     require(os.geteuid()==0 and os.getegid()==0 and callable(authorize),
             "monitored_fence_provision_root")
     _trusted_root_directory(directory)
-    name=Path(controller.FENCE).name
+    name=Path(controller.FENCE).name if name is None else name
+    require(name in (Path(controller.FENCE).name,Path(OPERATION_FENCE).name),
+            "monitored_fence_provision_name")
     require(authorize() is True,"monitored_fence_provision_authority")
     try:
         fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,
@@ -748,3 +755,109 @@ def _establish_systemd_isolation(authorize):
         return True
     finally:
         os.close(fd)
+
+@contextmanager
+def host_operation_fence(external_check):
+    """Fixed cooperative operation lock; order: operation, publication, journal.
+
+    This cannot exclude arbitrary root or direct Docker clients. The reviewed
+    caller must independently hold the external deployment/volume fence.
+    """
+    require(os.geteuid()==0 and os.getegid()==0 and callable(external_check)
+            and external_check() is True,"monitored_host_operation_external")
+    with controller.publication_fence(OPERATION_FENCE,exclusive=True) as locked:
+        def check():
+            require(locked() is True and external_check() is True
+                    and locked() is True,"monitored_host_operation_lost")
+            return True
+        check()
+        yield check
+
+def _verify_provision_permit(raw,sig,key,pin,expected,now):
+    import operation_authorization as auth
+    require(isinstance(raw,bytes) and 0<len(raw)<=4096,"monitored_provision_permit_size")
+    m.trust.verify_signature(raw,sig,key,pin)
+    data=m.v.parse(raw)
+    require(exact_keys(expected,auth.CONTEXT)
+            and exact_keys(data,("schema",*auth.CONTEXT,"issued_at","expires_at"))
+            and data["schema"]==PROVISION_SCHEMA
+            and all(data[k]==expected[k] for k in auth.CONTEXT),
+            "monitored_provision_permit_binding")
+    issued,expires=data["issued_at"],data["expires_at"]
+    require(type(issued) is int and type(expires) is int and type(now) is int
+            and 0<issued<=now<expires<2**63 and expires-issued<=900,
+            "monitored_provision_permit_time")
+    return data
+
+def _provision_initial_locks(state_dir,directory,raw,sig,key,operator_pin,expected,*,
+                             provision_permit,review,observe_inventory,render,live_trust,
+                             preprovisioned,fence_check,directory_check=m.verify_directories,
+                             clock=lambda:int(time.time())):
+    """Initial setup only. No running deployment repair or journal rotation."""
+    import operation_authorization as auth
+    review,expected=dict(review),copy.deepcopy(expected)
+    require(os.geteuid()==0 and os.getegid()==0 and review["operator_pin"]==operator_pin
+            and all(callable(x) for x in (observe_inventory,render,live_trust,preprovisioned,
+                fence_check,directory_check,clock)),"monitored_provision_parameters")
+    profile=m.verify(**review)
+    m.install_context(profile,expected)
+    provision_raw,provision_sig=provision_permit
+    def signed():
+        auth.verify(raw,sig,key,operator_pin,expected,clock())
+        _verify_provision_permit(provision_raw,provision_sig,key,operator_pin,expected,clock())
+    signed()
+    require(fence_check() is True,"monitored_provision_external_fence")
+    with txn.locked(state_dir) as journal:
+        def authorized():
+            signed()
+            require(journal.read() is None and fence_check() is True
+                    and m.verify(**review)==profile and directory_check() is True
+                    and live_trust(copy.deepcopy(expected),profile) is True
+                    and preprovisioned() is True,"monitored_provision_initial_only")
+            original,monitored=render()
+            require(m.verify_rendered(profile,original,monitored) is True,
+                    "monitored_provision_render")
+            report=m.verify_install_inventory(profile,(),*observe_inventory(()))
+            require(report==dict(container_ids={},image_ids={},states={})
+                    and journal.read() is None and fence_check() is True,
+                    "monitored_provision_empty_inventory")
+            signed()
+            return True
+        authorized()
+        for name in (Path(OPERATION_FENCE).name,Path(controller.FENCE).name):
+            require(_provision_publication_fence_at(directory,authorize=authorized,name=name) is True,
+                    "monitored_provision_lock")
+        authorized()
+        return dict(locks_provisioned=True,installation_authorized=False,publication_authorized=False)
+
+def provision_host_locks(raw,sig,key,operator_pin,expected,*,provision_permit,review,
+                         observe_inventory,render,live_trust,preprovisioned,fence_check):
+    """Reviewed initial host adapter; fixed directory and journal, no CLI."""
+    require(os.geteuid()==0 and os.getegid()==0 and callable(fence_check)
+            and fence_check() is True,"monitored_provision_host_root")
+    fd=_open_host_pin_directory()
+    try:
+        return _provision_initial_locks(controller.STATE,fd,raw,sig,key,operator_pin,expected,
+            provision_permit=provision_permit,review=review,observe_inventory=observe_inventory,
+            render=render,live_trust=live_trust,preprovisioned=preprovisioned,fence_check=fence_check)
+    finally:
+        os.close(fd)
+
+def install_host(raw,sig,key,operator_pin,expected,*,review,observe_inventory,render,create,
+                 live_trust,preprovisioned,healthy,fence_check,resume=False):
+    """Fixed monitored installation bridge; preprovisioned locks only.
+
+    Hold both operation and publication locks throughout existing signed
+    install execution. No automatic lock creation, timer enable or shell.
+    """
+    import monitored_install
+    with host_operation_fence(fence_check) as operation_locked, \
+         controller.publication_fence(exclusive=True) as publication_locked:
+        def live(ctx,profile):
+            require(operation_locked() is True and publication_locked() is True
+                    and live_trust(ctx,profile) is True and operation_locked() is True
+                    and publication_locked() is True,"monitored_host_install_fence")
+            return True
+        return monitored_install.execute(controller.STATE,raw,sig,key,operator_pin,expected,
+            review=review,observe_inventory=observe_inventory,render=render,create=create,
+            live_trust=live,preprovisioned=preprovisioned,healthy=healthy,resume=resume)
