@@ -166,3 +166,63 @@ class MonitoredActivationTests(unittest.TestCase):
         with patch.object(a.controller.resources,"node_id",return_value="wrong"),self.assertRaises(Hold):
             observe()
         print("U3_MONITORED_HANDOFF_PREFIX_AND_CHANGED_READ_DENIAL PASS")
+
+
+    def test_root_pin_persistence_and_uncertain_directory_sync(self):
+        # Real file operations and fault injection. On an unprivileged CI
+        # runner only root custody checks are simulated, never a production claim.
+        import os
+        import stat
+        from types import SimpleNamespace
+        from contextlib import ExitStack
+        name=a._PIN_NAMES[1]
+        old=dict(deployment_id=self.dep,manifest_sha256=self.old.manifest_sha256)
+        new=dict(deployment_id=self.dep,manifest_sha256=self.new.manifest_sha256)
+        real_stat=os.fstat
+        real_sync=os.fsync
+        root=os.geteuid()==0 and os.getegid()==0
+        def metadata(fd):
+            s=real_stat(fd)
+            if root:
+                return s
+            return SimpleNamespace(**{k:getattr(s,k) for k in
+                ("st_mode","st_nlink","st_size","st_ino","st_dev","st_mtime_ns","st_ctime_ns")},
+                st_uid=0,st_gid=0)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/name
+            path.write_text(json.dumps(old),encoding="ascii")
+            path.chmod(0o400)
+            directory=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                with ExitStack() as stack:
+                    if not root:
+                        stack.enter_context(patch.object(a.os,"geteuid",return_value=0))
+                        stack.enter_context(patch.object(a.os,"getegid",return_value=0))
+                        stack.enter_context(patch.object(a.os,"fstat",side_effect=metadata))
+                        stack.enter_context(patch.object(a.os,"fchown"))
+                    def replace():
+                        a._replace_root_pin(directory,name,old,new)
+                    def fail_directory(fd):
+                        if fd==directory:
+                            raise OSError("injected directory fsync failure")
+                        return real_sync(fd)
+                    with patch.object(a.os,"fsync",side_effect=fail_directory),self.assertRaises(OSError):
+                        replace()
+                    self.assertEqual(json.loads(path.read_text()),new)
+                    replace()
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode),0o400)
+                    self.assertEqual(list(Path(tmp).iterdir()),[path])
+                    path.chmod(0o600)
+                    with self.assertRaises(Hold):
+                        replace()
+                    path.chmod(0o400)
+                    path.unlink()
+                    with self.assertRaises(FileNotFoundError):
+                        replace()
+                    path.symlink_to(Path(tmp)/"missing")
+                    with self.assertRaises(OSError):
+                        replace()
+                    self.assertTrue(path.is_symlink())
+            finally:
+                os.close(directory)
+        print("U3_MONITORED_PIN_ATOMIC_REPLACE_AND_FSYNC_REPLAY PASS")
