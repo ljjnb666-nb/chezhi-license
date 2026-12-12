@@ -144,9 +144,9 @@ def verify_owner_page(root,profile,controller_dir,ids,env,run,here):
     work=root/"monitored-publication"
     work.mkdir(mode=0o700)
     node=work/"node"
-    binding=work/"binding"
-    pin=work/"pin"
-    fence=work/"publication.lock"
+    binding=work/"cloud-controller-binding.json"
+    pin=work/"cloud-runtime-binding.json"
+    fence=work/"cloud-publication.lock"
     for path,data,mode in (
         (fence,"","0400"),
         (node,profile.data["node_id"]+"\n","0444"),
@@ -156,6 +156,8 @@ def verify_owner_page(root,profile,controller_dir,ids,env,run,here):
         src=path.with_suffix(".source")
         src.write_text(data)
         root_command("/usr/bin/install","-o","0","-g","0","-m",mode,src,path)
+        src.unlink()
+    root_command("/usr/bin/chown","0:0",work)
     def publish(uid,module,call,*args):
         root_command("/usr/bin/setpriv","--reuid",str(uid),"--regid","65532","--clear-groups","--no-new-privs",
             "/usr/bin/python3","-B","-c","import sys; sys.path.insert(0,sys.argv[1]); import "+module+
