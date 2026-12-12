@@ -77,7 +77,10 @@ def observe(pin,command):
                 or (s in ("created","exited","dead","removing") and not d["running"]),
                 "cloud_runtime_state_conflict")
             found[role]=d
-        plan.require(set(command(list(QUERY)).splitlines())==set(ids),"cloud_runtime_inventory_changed")
+        reread=command(list(QUERY))
+        plan.require(isinstance(reread,str) and len(reread)<=1024,"cloud_runtime_inventory_changed")
+        current=reread.splitlines()
+        plan.require(len(current)==len(ROLES) and set(current)==set(ids),"cloud_runtime_inventory_changed")
         return found
     try:
         before=once()

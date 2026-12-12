@@ -51,8 +51,10 @@ def publish(directory=DIRECTORY,node_file=NODE_FILE):
             pass
         raw=(json.dumps(metrics.collect(node),separators=(",",":"))+"\n").encode("ascii")
         require(0<len(raw)<=4096 and node_id(node_file)==node)
-        temp=".sample-"+secrets.token_hex(16)
-        out=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o640,dir_fd=fd)
+        candidate=".sample-"+secrets.token_hex(16)
+        out=os.open(candidate,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o640,dir_fd=fd)
+        # Cleanup owns only a file successfully created by this invocation.
+        temp=candidate
         try:
             os.fchmod(out,0o640)
             with os.fdopen(out,"wb",closefd=False) as f:

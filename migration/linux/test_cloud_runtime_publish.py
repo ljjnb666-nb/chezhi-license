@@ -40,3 +40,15 @@ class CloudRuntimeObservationTests(unittest.TestCase):
         def unavailable(args):
             raise subprocess.CalledProcessError(1,args)
         self.assertEqual(c.observe(self.pin,unavailable),unknown)
+
+    def test_duplicate_on_inventory_reread_denied(self):
+        queries=0
+        def command(args):
+            nonlocal queries
+            result=self.command(args)
+            if args==c.QUERY:
+                queries+=1
+                if queries==2:
+                    return result+"\n"+self.pin["ids"]["origin"]
+            return result
+        self.assertEqual(c.observe(self.pin,command),{r:dict(state="unknown",health="unknown") for r in c.ROLES})

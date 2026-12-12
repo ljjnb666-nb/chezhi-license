@@ -773,8 +773,10 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v runsv >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends runit
+            test -f /etc/apt/sources.list.d/ubuntu.sources
+            apt_source=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_source[@]}" update
+            sudo apt-get "${apt_source[@]}" install -y --no-install-recommends runit
           fi
           timeout 180s bash migration/termux/test-supervisor.sh
           timeout 30s bash migration/termux/test-card-recovery-startup.sh
@@ -944,8 +946,10 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v runsv >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends runit
+            test -f /etc/apt/sources.list.d/ubuntu.sources
+            apt_source=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_source[@]}" update
+            sudo apt-get "${apt_source[@]}" install -y --no-install-recommends runit
           fi
           bash -n migration/termux/gateway-service.sh
           bash -n migration/termux/test-gateway-service.sh

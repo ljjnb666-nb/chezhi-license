@@ -113,3 +113,10 @@
 - 新增独立 scope upgrade_target_only + previous_manifest_sha256，拒绝作为首次安装清单或旧清单的 resume。限定首次监控升级来自已签名 fresh install anchor，同 host/node/deployment/四类 pin，发行物递增且所有已签名宿主侧文件保持不变，沿用 V2 fixed roles/精确镜像替换/配对备份规则。强制 origin 镜像更新以同步不可变监控环境 pin，不支持仅网关升级。新配置的 created 状态只允许显式 upgrade observation，原 V2 gate 保持不变。
 - 新增 reviewed upgrade bridge 接入既有 signed durable driver，重新验双清单/双发行物/历史 install permit、固定角色、实际 Compose render、live trust/fence callback、备份恢复证据；尚无真实 monitored upgrade fixture，生产执行继续 HOLD。只读 pin proposal 在 committed upgrade + running target inventory 后生成待审 controller/runtime pin，明确 activation_required=true/publication_authorized=false；不核准、不写 pin、不代替签名 activation proof，尚未接入升级后生命周期。新旧监控身份不互认，生产旧 pin 必须保持直至独立 activation 审查。
 - 新增真实 Ed25519 合成 release/manifest 矩阵、目标 created/旧 pin 拒绝、pin proposal 负例，CI 待验。未修改实际主机或手机分支。
+
+### U3 升级状态 fixture / CI 软件源 / 快照发布边界修复
+
+- `197187d85cc5ac6580905882af210394236b71af` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48954800958) 核查时 12 success / 2 failure / 1 running。[升级测试](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48954800958/job/150570181689) adoption_container_state：合成 created 状态缺少 Docker sentinel StartedAt=0001-01-01T00:00:00Z。补齐真实结构并增加 previously-started 负例，不放宽 runtime_adoption。
+- [M5/M6](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48954800958/job/150570181773) Ubuntu runner Microsoft apt 源 403 导致 exit 100；两处 runit fixture 使用既有 age fixture 同样的 Ubuntu 官方签名源限定参数，不改全局源、不忽略签名、不跳过回归，手机代码不变。
+- 两种快照发布器修复 O_EXCL 冲突清理归属：仅在实际创建成功后记录 temp，拒绝覆盖且不删除既有临时文件；新增真实临时文件碰撞测试（模拟执行身份，不伪称跨 UID）。运行快照第二次 Docker inventory 检查同样验证字符串长度/数量，拒绝重复 ID。新 CI 待验。
+- 签名激活、监控身份切换和真实 monitored upgrade 尚未完成，待本轮门禁通过，不允许生产执行。无实际主机修改。

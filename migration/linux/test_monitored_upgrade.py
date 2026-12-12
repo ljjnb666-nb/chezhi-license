@@ -87,7 +87,7 @@ class MonitoredUpgradeTests(unittest.TestCase):
         n["Containers"]={}
         origin=c["origin"]
         origin["Id"]="9"*64
-        origin["State"].update(Status="created",Running=False)
+        origin["State"].update(Status="created",Running=False,StartedAt="0001-01-01T00:00:00Z")
         pins=monitoring.expected_env(new.data["node_id"],new.base["deployment_id"],new.manifest_sha256)
         origin["Config"]["Env"] += [k+"="+x for k,x in pins.items()]
         for path in monitoring.DIRECTORIES:
@@ -96,6 +96,12 @@ class MonitoredUpgradeTests(unittest.TestCase):
             BindOptions=dict(Propagation="rprivate")) for x in origin["Mounts"]]
         report=m.verify_inventory(new,c,n,allow_partial=True,allow_upgrade_created=True)
         self.assertEqual(report["states"]["origin"],"created")
+        # Never accept a previously started process masquerading as a
+        # newly created replacement, even inside the upgrade observation.
+        origin["State"]["StartedAt"]="2026-01-01T00:00:00Z"
+        with self.assertRaises(Hold):
+            m.verify_inventory(new,c,n,allow_partial=True,allow_upgrade_created=True)
+        origin["State"]["StartedAt"]="0001-01-01T00:00:00Z"
         with self.assertRaises(Hold):
             m.verify_inventory(new,c,n,allow_partial=True)
         with self.assertRaises(Hold):

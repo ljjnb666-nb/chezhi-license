@@ -81,8 +81,10 @@ def publish_redacted(directory,name,data):
             pass
         raw=(json.dumps(data,separators=(",",":"))+"\n").encode("ascii")
         plan.require(0<len(raw)<=4096,"cloud_status_size")
-        temp=".status-"+secrets.token_hex(16)
-        out=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o640,dir_fd=fd)
+        candidate=".status-"+secrets.token_hex(16)
+        out=os.open(candidate,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o640,dir_fd=fd)
+        # Cleanup owns only a file successfully created by this invocation.
+        temp=candidate
         try:
             os.fchmod(out,0o640)
             with os.fdopen(out,"wb",closefd=False) as f:
