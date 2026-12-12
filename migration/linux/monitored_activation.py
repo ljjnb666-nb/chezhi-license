@@ -895,8 +895,13 @@ def operation_host(raw,sig,key,operator_pin,expected,*,review,anchor,install_per
                    fence_check,resume=False):
     """Fixed same-profile signed start/stop bridge, no CLI."""
     with _host_mutation_fence(fence_check) as check:
+        def unblocked():
+            require(check() is True and controller.require_publication_unblocked() is True
+                    and check() is True,"monitored_operation_publication_blocked")
+            return True
+        unblocked()
         def guard(callback):
-            return _guard_host_callback(check,callback)
+            return _guard_host_callback(unblocked,callback)
         return operations.execute(controller.STATE,raw,sig,key,operator_pin,expected,
             review=review,anchor=anchor,install_permit=install_permit,ids=ids,
             observe_inventory=guard(observe_inventory),action=guard(action),
@@ -906,16 +911,42 @@ def operation_host(raw,sig,key,operator_pin,expected,*,review,anchor,install_per
 def upgrade_host(raw,sig,key,operator_pin,expected,*,old_review,new_review,
                  compatibility_sha256,anchor,install_permit,observe_inventory,
                  render,action,switch,live_trust,healthy,no_writers,pair_capture,
-                 pair_observe,fence_check,resume=False):
-    """Fixed monitored upgrade bridge, no automatic publishing or recovery.
+                 pair_observe,fence_check,isolation_permit,resume=False):
+    """Fixed monitored upgrade bridge; isolate before durable upgrade begins.
 
     The external writer fence must exclude noncooperating Docker/volume
     clients. Persistent isolation is independently required by handoff.
     Do not treat process-local locks as reboot-persistent suspension.
     """
+    expected=copy.deepcopy(expected)
+    permit_raw,permit_sig=isolation_permit
     with _host_mutation_fence(fence_check) as check:
         def guard(callback):
             return _guard_host_callback(check,callback)
+        def signed():
+            require(check() is True,"monitored_preupgrade_fence")
+            _verify_preupgrade_isolation_permit(permit_raw,permit_sig,key,operator_pin,
+                                                expected,int(time.time()))
+            return True
+        signed()
+        def isolation():
+            require(signed() is True and _verify_host_publication_isolation() is True
+                    and signed() is True,"monitored_preupgrade_isolation")
+            return True
+        def before_begin(initial_gate):
+            def authorized():
+                require(signed() is True and initial_gate() is True and signed() is True,
+                        "monitored_preupgrade_initial_gate")
+                return True
+            fd=_open_host_pin_directory()
+            try:
+                require(_persist_publication_inhibitor_at(fd,authorize=authorized) is True,
+                        "monitored_preupgrade_inhibitor")
+                require(_establish_systemd_isolation(authorized) is True,
+                        "monitored_preupgrade_systemd")
+                return isolation()
+            finally:
+                os.close(fd)
         return upgrade.execute(controller.STATE,raw,sig,key,operator_pin,expected,
             old_review=old_review,new_review=new_review,
             compatibility_sha256=compatibility_sha256,anchor=anchor,
@@ -924,15 +955,20 @@ def upgrade_host(raw,sig,key,operator_pin,expected,*,old_review,new_review,
             live_trust=guard(live_trust),healthy=guard(healthy),
             no_writers=guard(no_writers),pair_capture=guard(pair_capture),
             pair_observe=guard(pair_observe),directory_check=guard(m.verify_directories),
-            resume=resume)
+            resume=resume,before_begin=before_begin,isolation_check=isolation)
 
 def activate_host(raw,sig,*,old_review,new_review,compatibility_sha256,expected,
                   activation_id,anchor,install_permit,upgrade_permit,operator_key,
                   ids,review_report_sha256,observe_inventory,live_check,fence_check):
     """Fixed observation-only activation, not permission to change pins."""
     with _host_mutation_fence(fence_check) as check:
+        def isolated():
+            require(check() is True and _verify_host_publication_isolation() is True
+                    and check() is True,"monitored_activation_isolation_lost")
+            return True
+        isolated()
         def guard(callback):
-            return _guard_host_callback(check,callback)
+            return _guard_host_callback(isolated,callback)
         return activate(controller.STATE,raw,sig,old_review=old_review,new_review=new_review,
             compatibility_sha256=compatibility_sha256,expected=expected,
             activation_id=activation_id,anchor=anchor,install_permit=install_permit,
@@ -981,6 +1017,34 @@ def _persist_publication_inhibitor_at(directory,*,authorize):
         require(authorize() is True and _verify_publication_inhibitor_at(directory) is True
                 and os.path.samestat(os.fstat(fd),os.stat(name,dir_fd=directory,follow_symlinks=False)),
                 "monitored_publication_inhibitor_changed")
+        return True
+    finally:
+        os.close(fd)
+
+PREUPGRADE_ISOLATION_SCHEMA="chezhi.monitored.preupgrade-isolation.v1"
+
+def _verify_preupgrade_isolation_permit(raw,sig,key,pin,expected,now):
+    require(isinstance(raw,bytes) and 0<len(raw)<=8192,"monitored_preupgrade_permit_size")
+    m.trust.verify_signature(raw,sig,key,pin)
+    permit=m.v.parse(raw)
+    require(exact_keys(expected,driver.CONTEXT)
+            and exact_keys(permit,("schema",*driver.CONTEXT,"issued_at","expires_at"))
+            and permit["schema"]==PREUPGRADE_ISOLATION_SCHEMA
+            and all(permit[k]==expected[k] for k in driver.CONTEXT),
+            "monitored_preupgrade_permit_binding")
+    issued,expires=permit["issued_at"],permit["expires_at"]
+    require(type(issued) is int and type(expires) is int and type(now) is int
+            and 0<issued<=now<expires<2**63 and expires-issued<=900,
+            "monitored_preupgrade_permit_expiry")
+    return permit
+
+def _verify_host_publication_isolation():
+    fd=_open_host_pin_directory()
+    try:
+        require(_verify_publication_inhibitor_at(fd) is True
+                and verify_systemd_isolation() is True
+                and _verify_publication_inhibitor_at(fd) is True,
+                "monitored_host_publication_isolation")
         return True
     finally:
         os.close(fd)
