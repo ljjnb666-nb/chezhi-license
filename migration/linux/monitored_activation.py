@@ -1,4 +1,4 @@
-"""First monitored upgrade activation. No Docker effects or pin mutation.
+"""First monitored upgrade activation and internal pin persistence. No Docker effects.
 
 An independently reviewed activation commits the new manifest to the existing
 journal. The old installation and upgrade permits are historical evidence only.
@@ -177,7 +177,12 @@ def _read_root_pin_at(directory,name):
         raw=os.read(fd,4097)
         require(len(raw)==s.st_size,"monitored_pin_size")
         data=m.v.parse(raw)
-        require(os.fstat(fd)==s,"monitored_pin_read_changed")
+        # Reading can legitimately update atime; bind identity and write metadata.
+        after=os.fstat(fd)
+        fields=("st_dev","st_ino","st_mode","st_uid","st_gid","st_nlink",
+                "st_size","st_mtime_ns","st_ctime_ns")
+        require(all(getattr(s,k)==getattr(after,k) for k in fields),
+                "monitored_pin_read_changed")
         return data
     finally:
         os.close(fd)
