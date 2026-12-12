@@ -485,6 +485,7 @@ jobs:
           sudo install -d -o root -g 65532 -m 0750 "$work/controller-status"
           python3 -c 'import json; print(json.dumps(dict(deployment_id="d"*32,manifest_sha256="e"*64)))' > "$work/binding-source"
           sudo install -o root -g root -m 0400 "$work/binding-source" "$work/binding"
+          sudo install -o root -g root -m 0400 /dev/null "$work/publication.lock"
           sudo -n /usr/bin/python3 -B -c '
           import sys
           from datetime import datetime,timezone
@@ -498,7 +499,7 @@ jobs:
                   j.advance(*binding,lambda *_:None,lambda *_:"c"*64)
               b.dispatch(j,binding,datetime.now(timezone.utc).date().isoformat(),lambda *_:None,lambda *_:"f"*64)
           ' "$work/code" "$work/controller"
-          sudo -n setpriv --reuid=0 --regid=65532 --clear-groups --no-new-privs /usr/bin/python3 -B -c 'import sys; sys.path.insert(0,sys.argv[1]); import cloud_controller_publish as p; p.publish(*sys.argv[2:])' "$work/code" "$work/controller-status" "$work/controller" "$work/node" "$work/binding"
+          sudo -n setpriv --reuid=0 --regid=65532 --clear-groups --no-new-privs /usr/bin/python3 -B -c 'import sys; sys.path.insert(0,sys.argv[1]); import cloud_controller_publish as p; p.publish(*sys.argv[2:])' "$work/code" "$work/controller-status" "$work/controller" "$work/node" "$work/binding" "$work/publication.lock"
           # TestMain expects a repository root two levels above cwd. Supply a
           # minimal disposable structure rather than granting access to runner home.
           (cd "$work/repo/cmd/chezhi-server" && sudo -n setpriv --reuid=65532 --regid=65532 --clear-groups --no-new-privs /usr/bin/env CHEZHI_CLOUD_RESOURCE_TEST_DIRECTORY="$work/snapshots" CHEZHI_CLOUD_CONTROLLER_TEST_DIRECTORY="$work/controller-status" "$work/reader" -test.run '^TestCloudResourcePublishedFixture$' -test.v)
