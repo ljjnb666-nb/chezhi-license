@@ -87,3 +87,10 @@
 - 新增 monitored_install reviewed bridge：重新核对配置/发行物签名、独立 pin、live custody/host/image/fence callback、目录及实际 Compose 渲染，使用监控 envelope digest 绑定原 install journal，检查空/PG/PG+origin/full-five 精确前缀；复用 pending/no-replay 与签名 permit。原 V2 verifier 不放宽。纳入 V2 signed file inventory；没有通用生产 CLI 或默认信任。
 - 保留旧五角色全生命周期，新增独立冷 clone monitored fixture，使用实际 CI 镜像和三类固定 RO 目录，独立合成签名与本地 tag→ID 绑定，创建 origin 后中断/显式 resume/重复提交无重放，真实 collectors 发布后 owner password+mTLS 请求 /?view=server 校验三类实际数据展示，并验证匿名拒绝。合成发行物 fixture helper、无正式 registry provenance、custody/fence 仍由 hosted callback 模拟。新 CI 待验。
 - 正式 monitored start/stop、upgrade pin 轮换和 lineage、真实 systemd/重启/宿主签名与生产入口仍 HOLD；不得直接将旧部署改成 monitored 或使用旧签名操作。无实际服务器变更。
+
+### U3 真实签名安装通过 / owner HTTP 回归修复
+
+- `8a118403bd4e41c7a352910860ddef2fa5550264` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48941233739) 14/15；[原始日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48941233739/job/150526445628) U3_REAL_MONITORED_SIGNED_INSTALL_RESUME_NO_REPLAY PASS，旧 V2 全生命周期 PASS。唯一失败在 mTLS owner HTTP 最终聚合断言；当时没有逐项状态，不能声称全部失败根因已证实。
+- 源码确认 monitored fixture 的 journal 为 runner UID 0700/0600，而 root publisher 的 ops_status.report 复用 txn.open_directory/private_regular 强制有效 UID 所有者一致，必然 HOLD。仅在 hosted disposable fixture 中持原排他锁检查已提交安装记录、固定两文件、原始摘要与 inode 类型/权限后，将现有 journal custody 交给 root:root；不复制/合成/重写事务记录，不改变生产 txn 权限检查。释放锁后验证 raw bytes 摘要与 owner。
+- 三类真实 publisher 输出逐项核验，owner HTTP 按资源/事务/health/running/cloud UI 分别断言，仅固定错误码进入日志，不打印页面、cookie、密钥或完整数据。新 CI 待验。交接后的 fixture 不再以 runner UID 操作 journal；后续 monitored signed lifecycle 应采用从首次安装到启停统一 root custody 的独立 reviewed fixture，不使用来回 chown 作为生产方案。
+- 仍 HOLD：正式监控签名启停/升级 pin 接续、真实宿主 systemd、生产授权入口；U1 中文文案及高级运维入口待收尾。无实际主机变更。

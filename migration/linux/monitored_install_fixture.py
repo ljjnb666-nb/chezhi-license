@@ -3,7 +3,9 @@
 Locally built image tags and ephemeral signer keys are synthetic provenance.
 Do not run on a real deployment host. No release or custody claim.
 """
+import hashlib
 import json
+import os
 import secrets
 import shutil
 import subprocess
@@ -75,7 +77,69 @@ def prepare_review(root,manifest,images,run,compose,host,operator_pin,settings):
     require(m.verify_rendered(profile,*render()),"monitored_fixture_render")
     return review,profile,render
 
+def transfer_fixture_journal(controller_dir,profile):
+    """Transfer only the actual committed hosted journal to root custody.
+
+    The unprivileged hosted install driver and root publisher otherwise have
+    different owners. Do not relax journal ownership or synthesize a record.
+    This fixture has no later journal mutations and runs on a disposable host.
+    """
+    import deployment_txn as txn
+    require(os.environ.get("GITHUB_ACTIONS")=="true" and
+            os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and
+            controller_dir.name=="monitored-install-controller",
+            "monitored_fixture_custody_scope")
+    with txn.locked(str(controller_dir)) as journal:
+        record=journal.read()
+        require(record["phase"]=="committed" and record["operation"]=="install_preprovisioned"
+                and record["manifest_sha256"]==profile.manifest_sha256
+                and record["deployment_id"]==profile.base["deployment_id"],
+                "monitored_fixture_custody_record")
+        require({p.name for p in controller_dir.iterdir()}=={txn.STATE,txn.LOCK},
+                "monitored_fixture_custody_inventory")
+        before=hashlib.sha256((controller_dir/txn.STATE).read_bytes()).hexdigest()
+        # While holding the existing lock, root checks exact inode types,
+        # ownership and raw record digest before fchown. No content writes.
+        root_command("/usr/bin/python3","-B","-c",'''
+import os,sys,stat,hashlib
+path,owner,digest=sys.argv[1:]
+owner=int(owner)
+directory=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+try:
+    st=os.fstat(directory)
+    assert st.st_uid==owner and stat.S_IMODE(st.st_mode)==0o700
+    assert set(os.listdir(directory))=={"transaction.json","transaction.lock"}
+    files=[]
+    try:
+        for name in ("transaction.json","transaction.lock"):
+            fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+            files.append(fd)
+            st=os.fstat(fd)
+            assert stat.S_ISREG(st.st_mode) and st.st_uid==owner and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600
+            if name=="transaction.json":
+                raw=os.read(fd,16385)
+                assert len(raw)==st.st_size and hashlib.sha256(raw).hexdigest()==digest
+        for fd in files:
+            os.fchown(fd,0,0)
+            os.fsync(fd)
+        os.fchown(directory,0,0)
+        os.fsync(directory)
+    finally:
+        for fd in files:
+            os.close(fd)
+finally:
+    os.close(directory)
+''',controller_dir,os.geteuid(),before)
+    # Lock has now been released. Verify the actual unchanged record under
+    # root custody, rather than copying or fabricating a second journal.
+    actual=hashlib.sha256(root_command("/usr/bin/cat",controller_dir/txn.STATE)).hexdigest()
+    require(actual==before,"monitored_fixture_custody_bytes")
+    require(root_command("/usr/bin/stat","-c","%u:%g:%a",controller_dir).decode().strip()=="0:0:700",
+            "monitored_fixture_custody_owner")
+    print("U3_REAL_INSTALL_JOURNAL_ROOT_CUSTODY_UNCHANGED PASS",flush=True)
+
 def verify_owner_page(root,profile,controller_dir,ids,env,run,here):
+    transfer_fixture_journal(controller_dir,profile)
     # The real collectors publish through the same paths mounted into origin.
     work=root/"monitored-publication"
     work.mkdir(mode=0o700)
@@ -111,6 +175,22 @@ def verify_owner_page(root,profile,controller_dir,ids,env,run,here):
             public,public/"node")
     publish(0,"cloud_controller_publish","p.publish(p.DIRECTORY,*sys.argv[2:])",controller_dir,node,binding)
     publish(0,"cloud_runtime_publish","p.publish(p.DIRECTORY,*sys.argv[2:])",node,pin,binding)
+    # Verify each independent host snapshot before checking the HTML. Only
+    # fixed error codes enter CI; never dump the page, cookies, IDs or secrets.
+    resource=json.loads(root_command("/usr/bin/cat","/run/chezhi-cloud-metrics/host-resources.json"))
+    require(resource["schema"]=="chezhi.cloud.host-resources.v1" and resource["node_id"]==profile.data["node_id"]
+            and resource["memory"] is not None,"monitored_fixture_resource_snapshot")
+    controller=json.loads(root_command("/usr/bin/cat","/run/chezhi-cloud-controller-status/controller-status.json"))
+    require(controller["state"]=="recorded","monitored_fixture_controller_state_"+controller["state"])
+    require(controller["lifecycle"]=="install_recorded" and controller["manifest_sha256"]==profile.manifest_sha256,
+            "monitored_fixture_controller_snapshot")
+    runtime=json.loads(root_command("/usr/bin/cat","/run/chezhi-cloud-runtime-status/runtime-status.json"))
+    require(runtime["manifest_sha256"]==profile.manifest_sha256 and
+            all(x["state"]=="running" for x in runtime["roles"].values()),
+            "monitored_fixture_runtime_snapshot")
+    require(runtime["roles"]["postgres"]["health"]=="healthy","monitored_fixture_pg_health")
+    require(runtime["roles"]["private-unix"]["health"]=="not_configured","monitored_fixture_broker_health")
+    print("U3_REAL_MONITORED_THREE_HOST_PUBLICATIONS_VERIFIED PASS",flush=True)
     class Probe: pass
     f=Probe()
     f.env=env
@@ -130,6 +210,13 @@ def verify_owner_page(root,profile,controller_dir,ids,env,run,here):
     require("__Host-chezhi_admin" in parsed,"monitored_fixture_cookie")
     session=parsed["__Host-chezhi_admin"]
     status,_,body=request("/?view=server",cookie=session.key+"="+session.value)
-    require(status==200 and all(x in body for x in ("宿主资源采样可用","安装已记录","Docker 健康检查通过",
-        "容器运行中","未配置健康检查","云端管理工作台")),"monitored_fixture_real_owner_metrics")
+    require(status==200,"monitored_fixture_owner_http_"+str(status))
+    for label,code in (
+        ("宿主资源采样可用","resource"),("安装已记录","controller"),
+        ("Docker 健康检查通过","health"),("容器运行中","running"),
+        ("未配置健康检查","unconfigured_health"),("云端管理工作台","cloud_ui"),
+    ):
+        require(label in body,"monitored_fixture_owner_missing_"+code)
+    require("云服务器采集器尚未接入" not in body and "云服务器采样已过期" not in body,
+            "monitored_fixture_owner_stale_or_missing")
     print("U3_REAL_MONITORED_ORIGIN_OWNER_MTLS_HTTP_METRICS PASS",flush=True)
