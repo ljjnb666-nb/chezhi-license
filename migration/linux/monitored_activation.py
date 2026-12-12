@@ -120,3 +120,37 @@ def verify_publisher_pins(profile,ids,*,node_file,controller_file,runtime_file):
                 and runtime.read_pin(runtime_file)==runtime_expected,
                 "monitored_activation_publisher_pins")
     return True
+
+
+def observe_handoff(old,new,old_ids,new_ids,*,node_file,controller_file,runtime_file):
+    """Classify only an observed, stable prefix of a runtime-first pin handoff.
+
+    Profiles and container IDs must already be independently verified against
+    signed activation and live inventory. The caller must hold the external
+    fence and suspend/drain both publishers. This is not an authorization,
+    durable recovery receipt, or permission to resume publication. No writes.
+    """
+    old_c=dict(deployment_id=old.base["deployment_id"],manifest_sha256=old.manifest_sha256)
+    new_c=dict(deployment_id=new.base["deployment_id"],manifest_sha256=new.manifest_sha256)
+    require(old_c["deployment_id"]==new_c["deployment_id"] and old_c!=new_c
+            and old.data["node_id"]==new.data["node_id"],"monitored_handoff_identity")
+    old_r=runtime.validate(dict(old_c,ids=dict(old_ids),images=old.images))
+    new_r=runtime.validate(dict(new_c,ids=dict(new_ids),images=new.images))
+    require(all(new_ids[r] not in old_ids.values() if old.images[r]!=new.images[r]
+                else new_ids[r]==old_ids[r] for r in runtime.ROLES),
+            "monitored_handoff_container_lineage")
+    def read():
+        require(controller.resources.node_id(node_file)==old.data["node_id"],
+                "monitored_handoff_node")
+        c=controller.binding(controller_file)
+        r=runtime.read_pin(runtime_file)
+        if c==old_c and r==old_r:
+            return "old"
+        if c==old_c and r==new_r:
+            return "runtime_replaced"
+        if c==new_c and r==new_r:
+            return "new"
+        require(False,"monitored_handoff_unexpected_pair")
+    before=read()
+    require(read()==before,"monitored_handoff_changed")
+    return before
