@@ -43,7 +43,8 @@ def transition(old_review,new_review,compatibility_sha256):
 def execute(state_dir,raw,sig,key,operator_pin,expected,*,old_review,new_review,
             compatibility_sha256,anchor,install_permit,observe_inventory,render,
             action,switch,live_trust,healthy,no_writers,pair_capture,pair_observe,
-            directory_check=m.verify_directories,resume=False,clock=lambda:int(time.time())):
+            directory_check=m.verify_directories,resume=False,clock=lambda:int(time.time()),
+            before_begin=None,isolation_check=None):
     """Only reviewed host callbacks may issue real commands; never a public CLI.
 
     Caller must hold the external writer/Compose fence across this invocation,
@@ -89,7 +90,8 @@ def execute(state_dir,raw,sig,key,operator_pin,expected,*,old_review,new_review,
         snapshot=snapshot,action=action,switch=guarded_switch,verify_trust=live,prior_check=prior_check,
         healthy=healthy,no_writers=no_writers,pair_capture=pair_capture,pair_observe=pair_observe)
     return driver.execute(state_dir,raw,sig,key,operator_pin,expected,adapter,
-        publisher_pin=old_review["publisher_pin"],custody_pin=old_review["custody_pin"],resume=resume,clock=clock)
+        publisher_pin=old_review["publisher_pin"],custody_pin=old_review["custody_pin"],resume=resume,clock=clock,
+        before_begin=before_begin,isolation_check=isolation_check)
 
 def pin_candidate(old,new,old_ids,report,transition_record):
     """Observation-only target pin proposal; not permission to publish.
