@@ -191,13 +191,18 @@ class Adapter:
 
 
 def execute(state_dir,raw,signature,key,pin,expected,adapter,*,publisher_pin,custody_pin,
-            resume=False,clock=lambda:int(time.time())):
+            resume=False,clock=lambda:int(time.time()),before_begin=None,isolation_check=None):
     require(type(resume) is bool and adapter.expected==expected,"private_upgrade_execute_binding")
+    require((before_begin is None and isolation_check is None)
+            or (callable(before_begin) and callable(isolation_check)),"private_upgrade_isolation_hooks")
     require(all(txn.match(HEX,x) and x!="0"*64 for x in (pin,publisher_pin,custody_pin))
             and len({pin,publisher_pin,custody_pin})==3,"private_upgrade_separate_authorities")
     permit=verify(raw,signature,key,pin,expected,clock())
+    isolated=False
     def authorized():
         require(permit["issued_at"]<=clock()<permit["expires_at"],"private_upgrade_permit_expiry")
+        if isolated:
+            require(isolation_check() is True,"private_upgrade_isolation_lost")
         return True
     b=adapter.binding
     with txn.locked(state_dir) as journal:
@@ -211,9 +216,31 @@ def execute(state_dir,raw,signature,key,pin,expected,adapter,*,publisher_pin,cus
             require(adapter.prior_check(journal,current) is True,"private_upgrade_prior")
             adapter.boundary(0,adapter.inventory(0))
             authorized()
+            if before_begin is not None:
+                def initial_gate():
+                    require(journal.read()==current and current["deployment_id"]==b[1]
+                            and current["manifest_sha256"]==b[2],"private_upgrade_isolation_predecessor")
+                    txn.require_backup_clear(journal.directory)
+                    require(txn.archive_record(journal.directory,b[0]) is None,
+                            "private_upgrade_isolation_replay")
+                    prior=txn.archive_record(journal.directory,current["transaction_id"])
+                    require(prior is None or prior==current,"private_upgrade_isolation_archive")
+                    floor=txn.release_floor(journal.directory,current)
+                    require(floor is None or floor==(expected["transition"]["old_sequence"],
+                            expected["transition"]["old_release_sha256"]),"private_upgrade_isolation_floor")
+                    adapter.live(authorized)
+                    require(adapter.prior_check(journal,current) is True,"private_upgrade_isolation_prior")
+                    adapter.boundary(0,adapter.inventory(0))
+                    return authorized()
+                require(initial_gate() is True and before_begin(initial_gate) is True,
+                        "private_upgrade_isolation_establish")
+                isolated=True
+                require(initial_gate() is True,"private_upgrade_isolation_final")
             current=journal.begin_upgrade(expected["previous_transaction_id"],*b,expected["transition"])
         else:
             require(resume or current["phase"]=="committed","private_upgrade_resume_required")
+            isolated=isolation_check is not None
+            authorized()
         adapter.validate(journal,current,authorized)
         if current["phase"]=="pending":
             journal.reconcile(*b,lambda s,x:adapter.observe(journal,s,x,authorized))
