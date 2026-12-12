@@ -1201,7 +1201,8 @@ def restore_publication_host(raw,sig,*,old_review,new_review,compatibility_sha25
     """Separately authorized release after completed handoff, no CLI.
 
     Fixed host locations; marker remains until all unit and live gates pass.
-    No timer start, enable, rollback, or recovery of absent inhibitor.
+    Durable prepared/committed receipt permits observation-only recovery
+    of a visible unlink. No timer start, enable or rollback.
     """
     old_review,new_review=dict(old_review),dict(new_review)
     expected,ids=copy.deepcopy(expected),dict(ids)
@@ -1228,15 +1229,17 @@ def restore_publication_host(raw,sig,*,old_review,new_review,compatibility_sha25
                 require(current==proposed,"monitored_restore_activation_binding")
                 context,_,after=_handoff_context(old,new,expected,current,raw,ids)
                 context["units_sha256"]=txn.record_digest(digests)
-                def authorized():
-                    require(locked() is True and _verify_publication_inhibitor_at(fd) is True,
+                def authorized(*,released=False):
+                    require(locked() is True and (_inhibitor_absent_at(fd) if released
+                            else _verify_publication_inhibitor_at(fd)) is True,
                             "monitored_restore_isolation")
                     _verify_restore_permit(permit_raw,permit_sig,operator_key,
                         old_review["operator_pin"],context,int(time.time()))
                     txn.require_backup_clear(journal.directory)
                     require(journal.read()==current and
                             upgrade.transition(old_review,new_review,compatibility_sha256)[:3]==(old,new,transition)
-                            and m.verify_directories() is True and snapshots_absent() is True,
+                            and m.verify_directories() is True and
+                            (_restored_snapshots_valid(new) if released else snapshots_absent()) is True,
                             "monitored_restore_live_boundary")
                     data=verify_lineage(journal,current,record,raw,sig,old=old,new=new,transition=transition,
                         expected=expected,anchor=anchor,install_permit=install_permit,
@@ -1249,26 +1252,137 @@ def restore_publication_host(raw,sig,*,old_review,new_review,compatibility_sha25
                     candidate=upgrade.pin_candidate(old,new,expected["old_ids"],report,record)
                     require(live_check(copy.deepcopy(data),copy.deepcopy(candidate)) is True
                             and m.verify_inventory(new,*observe_inventory())==report
-                            and journal.read()==current and snapshots_absent() is True
+                            and journal.read()==current
+                            and (_restored_snapshots_valid(new) if released else snapshots_absent()) is True
                             and controller.resources.node_id(controller.resources.NODE_FILE)==new.data["node_id"]
                             and _read_root_pin_at(fd,_PIN_NAMES[0])==after["runtime"]
                             and _read_root_pin_at(fd,_PIN_NAMES[1])==after["controller"]
-                            and locked() is True and _verify_publication_inhibitor_at(fd) is True,
+                            and locked() is True and (_inhibitor_absent_at(fd) if released
+                                else _verify_publication_inhibitor_at(fd)) is True,
                             "monitored_restore_live_changed")
                     _verify_restore_permit(permit_raw,permit_sig,operator_key,
                         old_review["operator_pin"],context,int(time.time()))
                     return True
-                authorized()
-                require(_restore_systemd_units(digests,authorized) is True,"monitored_restore_systemd")
-                def release_gate():
-                    require(authorized() is True and _verify_restored_systemd(digests) is True
-                            and authorized() is True,"monitored_restore_release_gate")
+                def release_gate(*,released=False):
+                    require(authorized(released=released) is True
+                            and _verify_restored_systemd(digests) is True
+                            and authorized(released=released) is True,"monitored_restore_release_gate")
                     return True
-                require(_release_publication_inhibitor_at(fd,authorize=release_gate) is True,
-                        "monitored_restore_release")
+                receipt=_restore_with_receipt(journal.directory,fd,context,
+                    permit_raw=permit_raw,permit_sig=permit_sig,operator_key=operator_key,
+                    operator_pin=old_review["operator_pin"],authorized=authorized,
+                    restore_units=lambda:_restore_systemd_units(digests,authorized),
+                    release_gate=release_gate)
                 require(locked() is True and controller.require_publication_unblocked() is True,
                         "monitored_restore_final")
                 return dict(activation_id=activation_id,manifest_sha256=new.manifest_sha256,
-                            publication_authorized=True,timers_started=False)
+                            publication_authorized=True,timers_started=False,
+                            restore_receipt_sha256=txn.record_digest(receipt))
         finally:
             os.close(fd)
+
+RESTORE_RECEIPT_SCHEMA="chezhi.monitored.publication-restore-receipt.v1"
+
+def _inhibitor_absent_at(directory):
+    try:
+        os.stat(Path(controller.INHIBITOR).name,dir_fd=directory,follow_symlinks=False)
+    except FileNotFoundError:
+        return True
+    return False
+
+def _restored_snapshots_valid(profile):
+    """On observed replay, allow absent or exact target-identity snapshots."""
+    identity=dict(node_id=profile.data["node_id"],deployment_id=profile.base["deployment_id"],
+                  manifest_sha256=profile.manifest_sha256)
+    for path,name,schema in _snapshot_specs():
+        fd=_snapshot_directory(path)
+        try:
+            _old_snapshot_at(fd,name,schema,identity)
+        finally:
+            os.close(fd)
+    return True
+
+def _restore_receipt_name(context):
+    require(m.nonzero(IDENTITY,context["activation_id"]),"monitored_restore_receipt_activation")
+    return "publication-restore-"+context["activation_id"]+".json"
+
+def _read_restore_receipt(directory,context,key,pin):
+    name=_restore_receipt_name(context)
+    try:
+        fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+    except FileNotFoundError:
+        return None
+    try:
+        s=os.fstat(fd)
+        require(txn.private_regular(s) and s.st_gid==0 and 0<s.st_size<=16384,
+                "monitored_restore_receipt_file")
+        raw=os.read(fd,16385)
+        after=os.fstat(fd)
+        require(len(raw)==s.st_size==after.st_size and s.st_mtime_ns==after.st_mtime_ns
+                and s.st_ctime_ns==after.st_ctime_ns
+                and os.path.samestat(after,os.stat(name,dir_fd=directory,follow_symlinks=False)),
+                "monitored_restore_receipt_changed")
+    finally:
+        os.close(fd)
+    data=m.v.parse(raw)
+    require(exact_keys(data,("schema","context","phase","permit_hex","signature_hex"))
+            and data["schema"]==RESTORE_RECEIPT_SCHEMA and data["context"]==context
+            and data["phase"] in ("prepared","committed"),"monitored_restore_receipt_binding")
+    try:
+        permit=bytes.fromhex(data["permit_hex"])
+        signature=bytes.fromhex(data["signature_hex"])
+    except (TypeError,ValueError):
+        require(False,"monitored_restore_receipt_encoding")
+    require(permit.hex()==data["permit_hex"] and signature.hex()==data["signature_hex"],
+            "monitored_restore_receipt_encoding")
+    # Historical signature is evidence, not current authority. Replay still
+    # calls the independently supplied current, short-lived restore gate.
+    historical=m.v.parse(permit)
+    require(isinstance(historical,dict),"monitored_restore_receipt_permit")
+    _verify_restore_permit(permit,signature,key,pin,context,historical.get("issued_at"))
+    return data
+
+def _restore_with_receipt(journal_directory,pin_directory,context,*,permit_raw,permit_sig,
+                          operator_key,operator_pin,authorized,restore_units,release_gate):
+    """Under both host locks and the journal lock; never infer permission.
+
+    Prepared must be durable BEFORE unlink. A visible unlink with prepared
+    receipt is observation-only replay; no unmask or deletion is reissued.
+    A committed receipt plus present inhibitor is an unexpected new hold.
+    """
+    name=_restore_receipt_name(context)
+    def read():
+        return _read_restore_receipt(journal_directory,context,operator_key,operator_pin)
+    def persist(record):
+        txn.save_private_json(journal_directory,record,name)
+        require(read()==record,"monitored_restore_receipt_persist")
+    receipt=read()
+    absent=_inhibitor_absent_at(pin_directory)
+    if absent:
+        require(receipt is not None,"monitored_restore_missing_receipt")
+        require(release_gate(released=True) is True,"monitored_restore_observed_release")
+        # Re-fsync the observed absence before confirming the receipt.
+        os.fsync(pin_directory)
+        require(release_gate(released=True) is True,"monitored_restore_observed_release")
+    else:
+        require(receipt is None or receipt["phase"]=="prepared",
+                "monitored_restore_committed_but_blocked")
+        require(authorized() is True and restore_units() is True
+                and release_gate() is True,"monitored_restore_prepare")
+        if receipt is None:
+            receipt=dict(schema=RESTORE_RECEIPT_SCHEMA,context=copy.deepcopy(context),
+                         phase="prepared",permit_hex=permit_raw.hex(),signature_hex=permit_sig.hex())
+        # Re-fsync even on replay of a visible prepared record.
+        persist(receipt)
+        def gate():
+            require(read()==receipt and release_gate() is True,
+                    "monitored_restore_prepared_gate")
+            return True
+        require(_release_publication_inhibitor_at(pin_directory,authorize=gate) is True,
+                "monitored_restore_release")
+        require(release_gate(released=True) is True,"monitored_restore_observed_release")
+    final=dict(receipt,phase="committed")
+    require(read()==receipt and release_gate(released=True) is True,
+            "monitored_restore_receipt_commit_gate")
+    persist(final)
+    return final
