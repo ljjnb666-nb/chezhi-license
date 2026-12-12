@@ -1,5 +1,6 @@
 import copy
 import json
+import subprocess
 import unittest
 import cloud_runtime_publish as c
 
@@ -36,3 +37,6 @@ class CloudRuntimeObservationTests(unittest.TestCase):
         self.assertEqual(c.observe(self.pin,changed),unknown)
         self.assertEqual(c.observe(self.pin,lambda _:None),unknown)
         self.assertEqual(c.observe(self.pin,lambda _:""),unknown)
+        def unavailable(args):
+            raise subprocess.CalledProcessError(1,args)
+        self.assertEqual(c.observe(self.pin,unavailable),unknown)

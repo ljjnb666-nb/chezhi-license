@@ -8,6 +8,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import time
 
 import cloud_resource_publish as resources
@@ -23,7 +24,7 @@ ROLES=("postgres","origin","license-gateway","admin-gateway","private-unix")
 ID=re.compile(r"[0-9a-f]{64}")
 IMAGE=re.compile(r"sha256:[0-9a-f]{64}")
 QUERY=["ps","-aq","--no-trunc","--filter","label=com.docker.compose.project="+plan.PROJECT]
-FORMAT='{"id":{{json .Id}},"image":{{json .Image}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"role":{{json (index .Config.Labels "com.docker.compose.service")}},"oneoff":{{json (index .Config.Labels "com.docker.compose.oneoff")}},"status":{{json .State.Status}},"running":{{json .State.Running}},"paused":{{json .State.Paused}},"restarting":{{json .State.Restarting}},"oom":{{json .State.OOMKilled}},"dead":{{json .State.Dead}},"exit":{{json .State.ExitCode}},"started":{{json .State.StartedAt}},"finished":{{json .State.FinishedAt}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}}}'
+FORMAT='{"id":{{json .Id}},"image":{{json .Image}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},"role":{{json (index .Config.Labels "com.docker.compose.service")}},"oneoff":{{json (index .Config.Labels "com.docker.compose.oneoff")}},"status":{{json .State.Status}},"running":{{json .State.Running}},"paused":{{json .State.Paused}},"restarting":{{json .State.Restarting}},"oom":{{json .State.OOMKilled}},"dead":{{json .State.Dead}},"exit":{{json .State.ExitCode}},"started":{{json .State.StartedAt}},"finished":{{json .State.FinishedAt}},"health":{{with index .State "Health"}}{{json (index . "Status")}}{{else}}null{{end}}}'
 
 def validate(data):
     plan.require(plan.exact_keys(data,("deployment_id","manifest_sha256","ids","images")),"cloud_runtime_pin_fields")
@@ -88,7 +89,7 @@ def observe(pin,command):
                 s="failed"
             roles[role]={"state":s,"health":(d["health"] or "not_configured") if s=="running" else "not_running"}
         return roles
-    except (plan.Hold, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+    except (plan.Hold, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, subprocess.SubprocessError):
         return {role:{"state":"unknown","health":"unknown"} for role in ROLES}
 
 def sample(node,pin,command):

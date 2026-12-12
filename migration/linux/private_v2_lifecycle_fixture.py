@@ -187,14 +187,29 @@ print("private_helper_digest_verified")
         print("L4_V2_REAL_FIVE_ROLE_COMPOSE_RUNNING PASS",flush=True)
         import cloud_runtime_publish as runtime_status
         pin=dict(deployment_id=identity,manifest_sha256="e"*64,ids=ids,images=image_ids)
+        def observe_command(args):
+            try:
+                return run(args,timeout=10)
+            except subprocess.CalledProcessError as exc:
+                # Do not echo the Docker response or container configuration.
+                # A controlled diagnostic distinguishes format failure from
+                # an otherwise valid but changed inventory.
+                print("U2_RUNTIME_QUERY_FAILED rc="+str(exc.returncode),flush=True)
+                return None
         def observed():
-            return runtime_status.observe(pin,lambda args:run(args,timeout=10))
-        running=observed()
+            return runtime_status.observe(pin,observe_command)
+        deadline=time.monotonic()+20
+        while True:
+            running=observed()
+            if all(x["state"]=="running" for x in running.values()) and running["postgres"]["health"]=="healthy":
+                break
+            require(time.monotonic()<deadline,"u2_real_runtime_running")
+            time.sleep(.25)
         require(all(x["state"]=="running" for x in running.values())
                 and running["postgres"]["health"]=="healthy"
                 and running["private-unix"]["health"]=="not_configured","u2_real_runtime_running")
         wrong=dict(pin,images=dict(image_ids,origin="sha256:"+"f"*64))
-        require(all(x["state"]=="unknown" for x in runtime_status.observe(wrong,lambda args:run(args,timeout=10)).values()),
+        require(all(x["state"]=="unknown" for x in runtime_status.observe(wrong,observe_command).values()),
                 "u2_wrong_image_observation")
         print("U2_REAL_FIVE_PINNED_CONTAINER_STATES_AND_WRONG_IMAGE_DENIAL PASS",flush=True)
         # Stop the broker first; the same socket must disappear naturally.
@@ -206,8 +221,12 @@ print("private_helper_digest_verified")
         require(run(["inspect","--format","{{.State.ExitCode}}",ids["private-unix"]])=="0",
                 "private_v2_broker_graceful_exit")
         print("L4_V2_REAL_ORDERED_STOP_SOCKET_CLEANUP PASS",flush=True)
-        require(all(x==dict(state="exited",health="not_running") for x in observed().values()),
-                "u2_real_runtime_stopped")
+        # Docker may report a nonzero process exit even for an explicitly
+        # stopped image without a graceful SIGTERM handler. Preserve the
+        # actual exit classification; the deployment journal is separate.
+        expected_stopped={r:dict(state="exited" if run(["inspect","--format","{{.State.ExitCode}}",cid])=="0"
+                                        else "failed",health="not_running") for r,cid in ids.items()}
+        require(observed()==expected_stopped,"u2_real_runtime_stopped")
         print("U2_REAL_FIVE_STOPPED_CONTAINER_STATES PASS",flush=True)
         # Reuse exact container IDs, wait for database and origin readiness.
         for role in adoption.ROLES:
@@ -277,6 +296,28 @@ print("private_helper_digest_verified")
                 and all(broken[r]["state"]=="running" for r in adoption.ROLES if r!="private-unix"),
                 "u2_real_runtime_failed")
         print("U2_REAL_CRASHED_BROKER_DISTINCT_FROM_RUNNING PASS",flush=True)
+        # Exercise the real publisher on the isolated live stack. No
+        # production configuration or global /run path is created.
+        runtime_dir=root/"u2-runtime-status"
+        root_command("/usr/bin/install","-d","-o","0","-g","65532","-m","0750",runtime_dir)
+        for name,data,mode in (
+            ("u2-runtime-node-source","b"*32+"\n","0444"),
+            ("u2-runtime-pin-source",json.dumps(pin),"0400"),
+            ("u2-runtime-binding-source",json.dumps({k:pin[k] for k in ("deployment_id","manifest_sha256")}),"0400"),
+        ):
+            (root/name).write_text(data)
+            root_command("/usr/bin/install","-o","0","-g","0","-m",mode,root/name,root/(name+"-root"))
+        root_command("/usr/bin/setpriv","--reuid=0","--regid=65532","--clear-groups","--no-new-privs",
+            "/usr/bin/python3","-B","-c",
+            "import sys; sys.path.insert(0,sys.argv[1]); import cloud_runtime_publish as p; p.publish(*sys.argv[2:])",
+            here,runtime_dir,root/"u2-runtime-node-source-root",root/"u2-runtime-pin-source-root",root/"u2-runtime-binding-source-root")
+        published=json.loads(root_command("/usr/bin/cat",runtime_dir/"runtime-status.json"))
+        require(published["roles"]==broken and published["schema"]==runtime_status.SCHEMA
+                and published["node_id"]=="b"*32 and published["deployment_id"]==identity
+                and published["manifest_sha256"]=="e"*64,"u2_real_runtime_published")
+        require(root_command("/usr/bin/stat","-c","%u:%g:%a",runtime_dir/"runtime-status.json").decode().strip()=="0:65532:640",
+                "u2_real_runtime_publish_permissions")
+        print("U2_REAL_RUNTIME_ATOMIC_PUBLICATION PASS",flush=True)
         try:
             snapshot()
         except Hold as exc:

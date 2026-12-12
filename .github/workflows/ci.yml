@@ -52,6 +52,19 @@ jobs:
           grep -Fx 'ProtectSystem=strict' migration/linux/systemd/chezhi-cloud-controller-publish.service
           systemd-analyze verify migration/linux/systemd/chezhi-cloud-runtime-publish.service migration/linux/systemd/chezhi-cloud-runtime-publish.timer
           grep -Fx 'CapabilityBoundingSet=' migration/linux/systemd/chezhi-cloud-runtime-publish.service
+      - name: Isolated reboot directory provisioning contract
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d /tmp/chezhi-monitoring-tmpfiles.XXXXXXXX)"
+          trap 'sudo rm -rf -- "$work"' EXIT
+          mkdir -p "$work/etc/tmpfiles.d" "$work/run"
+          cp migration/linux/systemd/chezhi-cloud-monitoring.conf "$work/etc/tmpfiles.d/"
+          sudo systemd-tmpfiles --root="$work" --create /etc/tmpfiles.d/chezhi-cloud-monitoring.conf
+          test "$(sudo stat -c '%u:%g:%a' "$work/run/chezhi-cloud-metrics")" = 65530:65532:750
+          test "$(sudo stat -c '%u:%g:%a' "$work/run/chezhi-cloud-controller-status")" = 0:65532:750
+          test "$(sudo stat -c '%u:%g:%a' "$work/run/chezhi-cloud-runtime-status")" = 0:65532:750
+          sudo systemd-tmpfiles --root="$work" --create /etc/tmpfiles.d/chezhi-cloud-monitoring.conf
+          echo 'U2_ISOLATED_TMPFILES_DIRECTORY_PROVISIONING PASS'
       - name: Read-only operational monitoring unit contract
         run: |
           set -euo pipefail

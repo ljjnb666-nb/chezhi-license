@@ -61,3 +61,9 @@
 - `e0f1dc156fef36c575912545995fe12813d6f41b` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48934517577) 15/15 PASS；[跨 UID 日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48934517577/job/150504488353) U2_REAL_PUBLISH_CROSS_UID_READ_RENDER_AND_STALE_DENIAL、U2_REAL_CONTROLLER_RECORDED_STATUS_CROSS_UID_RENDER 实际 PASS。
 - 新增宿主专用 root Docker observer：固定 local daemon、project label、五角色完整容器 ID/image ID 与 root-owned pin、双观察一致及状态枚举、异常退出/未配置 health 区分；仅 ps/inspect 固定投影，不输出 Config/env/log/命令/ID/image；任一身份、缺失、竞态或输入异常整组 unknown。Docker daemon 权限本质高权限，不宣称 API 由只读 ACL 强制；业务 origin 绝不接触 socket。每60秒候选 timer；root-owned 独立目录原子发布与 Go 三 pin/180s 核验；中文核心服务区不将容器 running 或 Docker health 等同业务可用。
 - 实际五角色 Compose fixture 检查 running/PG health/中继无 health、错误镜像 pin 拒绝、正常停止和真实 broker SIGKILL 异常退出。新增 Go/Python 契约回归。CI 待验；尚未实测此新 publisher 的 systemd 运行/跨 UID 文件链路，实际生产 pin 签发、升级后原子更新、只读挂载及宿主初始化仍 HOLD。无生产操作。
+
+### U2 Docker 观测回归修复及 U3 只读挂载候选
+
+- `231d3014b799bd41e5430ccc1541631a8189c65d` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48935480262) 14/15；[失败](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48935480262/job/150507653342) 固定 Docker inspect format 返回 exit 1，stderr 未保留，缺失 State.Health 的模板访问是待证实假设。改用可缺省 map index；subprocess 异常整组 unknown，fixture 输出固定 rc。只读短时观察等待健康稳定，不重试写操作。正常 stop 后按实际退出码显示 exited/failed，不以 stop 请求伪造正常退出。
+- Hosted-only 增加真实异常中继状态的 root 发布证据，检查三 pin、固定 schema、0640 owner；未连接生产 Docker。新增独立第三层 Compose monitoring overlay：仅 origin 三固定目录 RO/rprivate/create_host_path:false 和三个精确监控身份环境变量；真实 Compose 渲染差异及恶意挂载/权限/身份负例。签名 V2 文件库存包含候选，但原 V2 runtime adoption 仍严格拒绝额外 mount/env，不能直接用于原控制器安装/升级。后续需独立版本化监控配置、重新审核部署 lineage，不能绕过冻结 gate。
+- 新增 systemd tmpfiles 候选，使用隔离 root 验证三个 /run 目录 UID/GID/mode 与重复创建，不修改宿主真实 /run；实际重启、真实容器 bind mount 内读取和完整监控 UI 仍待验。新 CI 待验。
