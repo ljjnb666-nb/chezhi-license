@@ -141,3 +141,11 @@
 - 新增独立短时效 handoff permit，绑定主机、数据库、节点、激活事务及证据摘要和新旧 pin 集合摘要；历史安装/升级许可不作为当前写入权限。持有原 journal 锁，重验已提交激活、历史签名链、实时 inventory 和外部隔离/快照检查，按 runtime-first 持久化并允许目标重放；返回值不授予发布权限。
 - 测试真实 Ed25519、实际 journal，模拟 pin 写入中断、过期/签名错误、隔离/快照门禁和反向状态拒绝。前轮已有单文件真实 fsync 故障注入测试；本轮不是实际 systemd 隔离或真实容器升级验证。
 - 仍须实现可跨重启的真实发布隔离、旧快照清理与 root host adapter，复核外部 fence；真实升级及配对恢复、升级后签名启停尚未完成。无生产入口，禁止生产执行，手机代码不变。新 CI 待验。
+
+### U3 持久化发布隔离与旧快照清理候选
+
+- `c581ff9` [CI #685](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48962440761) 15/15 PASS。
+- 新增固定四个 systemd 发布 service/timer 的持久化 mask 与 drain 只读验证：检查 /etc/systemd/system 持久 root mask、loaded/installed mask、inactive/dead、无 pending job、无 daemon reload，双读；不执行 mask/unmask 或启停命令。仍须独立 host fence 防止直接调用发布器。
+- 新增旧 controller/runtime 快照内部清理底层：固定文件、目录/文件属主权限、旧节点/部署/manifest/schema 精确匹配、先校验两份再删除、每次效果前重新授权/隔离、目录 fsync 及缺失重放，host metrics 保持不变。未接入真实 host adapter，不能作为独立生产执行入口。
+- 新增模拟 systemd 状态拒绝及真实临时文件删除、fsync 中断重放、符号链接拒绝测试（属主检查模拟）。真实 systemd mask/drain 及跨重启仍需实机 fixture。新 CI 待验。
+- 下一步：完整授权 host adapter 建立/持有持久化隔离、签名清理/交接接线、受控恢复发布、真实升级/配对恢复、升级后签名启停；禁止生产执行，手机代码不变。
