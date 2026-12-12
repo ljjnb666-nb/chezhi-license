@@ -23,6 +23,7 @@ STATE="/var/lib/chezhi/controller"
 BINDING="/etc/chezhi/cloud-controller-binding.json"
 NAME="controller-status.json"
 FENCE="/etc/chezhi/cloud-publication.lock"
+INHIBITOR=FENCE+".blocked"
 FIELDS={
     "state":{"hold","busy","uninitialized","recorded","maintenance"},
     "lifecycle":{"unknown","start_recorded","stop_recorded","install_recorded","activation_recorded","upgrade_recorded","pending","ready"},
@@ -66,6 +67,19 @@ def publication_fence(path=FENCE,*,exclusive=False):
         active=False
         os.close(fd)
 
+def require_publication_unblocked(fence_file=FENCE):
+    """Any marker inode (even malformed or a symlink) inhibits publication.
+
+    Check while holding the shared publication lock. The production marker
+    has a fixed path; non-default fence paths are disposable fixtures only.
+    Arbitrary root or callers of low-level write primitives are not fenced.
+    """
+    try:
+        os.stat(os.fspath(fence_file)+".blocked",follow_symlinks=False)
+    except FileNotFoundError:
+        return True
+    raise plan.Hold("cloud_publication_inhibited")
+
 def binding(path):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
     try:
@@ -98,14 +112,17 @@ def sample(state_dir,node,approved):
 def publish(directory=DIRECTORY,state_dir=STATE,node_file=resources.NODE_FILE,binding_file=BINDING,fence_file=FENCE):
     plan.require(os.geteuid()==0 and os.getegid()==resources.READER_GROUP,"cloud_controller_publisher_identity")
     with publication_fence(fence_file) as locked:
+        require_publication_unblocked(fence_file)
         node=resources.node_id(node_file)
         approved=binding(binding_file)
         data=sample(state_dir,node,approved)
         plan.require(binding(binding_file)==approved and resources.node_id(node_file)==node,
                      "cloud_controller_binding_changed")
         locked()
+        require_publication_unblocked(fence_file)
         publish_redacted(directory,NAME,data)
         locked()
+        require_publication_unblocked(fence_file)
 
 def publish_redacted(directory,name,data):
     plan.require(os.geteuid()==0 and os.getegid()==resources.READER_GROUP
