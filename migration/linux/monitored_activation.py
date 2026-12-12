@@ -851,13 +851,86 @@ def install_host(raw,sig,key,operator_pin,expected,*,review,observe_inventory,re
     install execution. No automatic lock creation, timer enable or shell.
     """
     import monitored_install
-    with host_operation_fence(fence_check) as operation_locked, \
-         controller.publication_fence(exclusive=True) as publication_locked:
-        def live(ctx,profile):
-            require(operation_locked() is True and publication_locked() is True
-                    and live_trust(ctx,profile) is True and operation_locked() is True
-                    and publication_locked() is True,"monitored_host_install_fence")
-            return True
+    with _host_mutation_fence(fence_check) as check:
+        def guard(callback):
+            return _guard_host_callback(check,callback)
         return monitored_install.execute(controller.STATE,raw,sig,key,operator_pin,expected,
-            review=review,observe_inventory=observe_inventory,render=render,create=create,
-            live_trust=live,preprovisioned=preprovisioned,healthy=healthy,resume=resume)
+            review=review,observe_inventory=guard(observe_inventory),render=guard(render),
+            create=guard(create),live_trust=guard(live_trust),preprovisioned=guard(preprovisioned),
+            healthy=guard(healthy),directory_check=guard(m.verify_directories),resume=resume)
+
+@contextmanager
+def _host_mutation_fence(external_check):
+    """One lock order for all fixed host adapters, never acquire in reverse.
+
+    This is an in-process cooperative exclusion boundary. It does not
+    survive process exit or replace persistent systemd isolation, nor does
+    it deny Docker clients that ignore the external deployment fence.
+    """
+    with host_operation_fence(external_check) as operation_locked, \
+         controller.publication_fence(exclusive=True) as publication_locked:
+        def check():
+            require(operation_locked() is True and publication_locked() is True,
+                    "monitored_host_mutation_fence")
+            return True
+        check()
+        yield check
+
+def _guard_host_callback(check,callback):
+    require(callable(callback),"monitored_host_callback")
+    def guarded(*args,**kwargs):
+        require(check() is True,"monitored_host_callback_before")
+        result=callback(*args,**kwargs)
+        require(check() is True,"monitored_host_callback_after")
+        return result
+    return guarded
+
+def operation_host(raw,sig,key,operator_pin,expected,*,review,anchor,install_permit,
+                   ids,observe_inventory,action,observe_boundary,live_trust,
+                   fence_check,resume=False):
+    """Fixed same-profile signed start/stop bridge, no CLI."""
+    with _host_mutation_fence(fence_check) as check:
+        def guard(callback):
+            return _guard_host_callback(check,callback)
+        return operations.execute(controller.STATE,raw,sig,key,operator_pin,expected,
+            review=review,anchor=anchor,install_permit=install_permit,ids=ids,
+            observe_inventory=guard(observe_inventory),action=guard(action),
+            observe_boundary=guard(observe_boundary),live_trust=guard(live_trust),
+            directory_check=guard(m.verify_directories),resume=resume)
+
+def upgrade_host(raw,sig,key,operator_pin,expected,*,old_review,new_review,
+                 compatibility_sha256,anchor,install_permit,observe_inventory,
+                 render,action,switch,live_trust,healthy,no_writers,pair_capture,
+                 pair_observe,fence_check,resume=False):
+    """Fixed monitored upgrade bridge, no automatic publishing or recovery.
+
+    The external writer fence must exclude noncooperating Docker/volume
+    clients. Persistent isolation is independently required by handoff.
+    Do not treat process-local locks as reboot-persistent suspension.
+    """
+    with _host_mutation_fence(fence_check) as check:
+        def guard(callback):
+            return _guard_host_callback(check,callback)
+        return upgrade.execute(controller.STATE,raw,sig,key,operator_pin,expected,
+            old_review=old_review,new_review=new_review,
+            compatibility_sha256=compatibility_sha256,anchor=anchor,
+            install_permit=install_permit,observe_inventory=guard(observe_inventory),
+            render=guard(render),action=guard(action),switch=guard(switch),
+            live_trust=guard(live_trust),healthy=guard(healthy),
+            no_writers=guard(no_writers),pair_capture=guard(pair_capture),
+            pair_observe=guard(pair_observe),directory_check=guard(m.verify_directories),
+            resume=resume)
+
+def activate_host(raw,sig,*,old_review,new_review,compatibility_sha256,expected,
+                  activation_id,anchor,install_permit,upgrade_permit,operator_key,
+                  ids,review_report_sha256,observe_inventory,live_check,fence_check):
+    """Fixed observation-only activation, not permission to change pins."""
+    with _host_mutation_fence(fence_check) as check:
+        def guard(callback):
+            return _guard_host_callback(check,callback)
+        return activate(controller.STATE,raw,sig,old_review=old_review,new_review=new_review,
+            compatibility_sha256=compatibility_sha256,expected=expected,
+            activation_id=activation_id,anchor=anchor,install_permit=install_permit,
+            upgrade_permit=upgrade_permit,operator_key=operator_key,ids=ids,
+            review_report_sha256=review_report_sha256,observe_inventory=guard(observe_inventory),
+            live_check=guard(live_check),directory_check=guard(m.verify_directories))
