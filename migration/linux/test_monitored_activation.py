@@ -445,7 +445,7 @@ class MonitoredActivationTests(unittest.TestCase):
         with patch.object(a.os,"geteuid",return_value=0), \
              patch.object(a.os,"getegid",return_value=0), \
              patch.object(a,"verify_systemd_isolation",return_value=True), \
-             patch.object(a.controller,"publication_fence",side_effect=lambda **_:nullcontext(lambda:True)), \
+             patch.object(a.controller,"publication_fence",side_effect=lambda *args,**kw:nullcontext(lambda:True)), \
              patch.object(a,"_open_host_pin_directory",return_value=123) as opened, \
              patch.object(a.os,"close") as closed, \
              patch.object(a,"handoff",return_value={"publication_authorized":False}) as run:
@@ -612,3 +612,81 @@ class MonitoredActivationTests(unittest.TestCase):
             self.assertTrue(result["pins_durable"])
             self.assertFalse(result["publication_authorized"])
         print("U3_MONITORED_ISOLATE_SCOPE_BEFORE_CLEANUP_AND_PIN_EFFECTS PASS")
+
+    def test_initial_lock_provision_signed_scope_and_empty_journal(self):
+        import os
+        ctx=self.install_ctx
+        permit=self.sign(dict(schema=a.PROVISION_SCHEMA,**ctx,issued_at=100,expires_at=200),self.keyfile)
+        effects=[]
+        def provision(fd,*,authorize,name):
+            self.assertTrue(authorize())
+            effects.append(name)
+            return True
+        with tempfile.TemporaryDirectory() as initial, \
+             patch.object(a.os,"geteuid",return_value=0), \
+             patch.object(a.os,"getegid",return_value=0), \
+             patch.object(a.m,"verify_rendered",return_value=True), \
+             patch.object(a,"_provision_publication_fence_at",side_effect=provision):
+            def run(**kw):
+                args=dict(provision_permit=permit,review=self.old_review,
+                    observe_inventory=lambda roles:({},None),render=lambda:({},{}),
+                    live_trust=lambda c,p:c==ctx and p==self.old,
+                    preprovisioned=lambda:True,fence_check=lambda:True,
+                    directory_check=lambda:True,clock=lambda:150)
+                return a._provision_initial_locks(initial,123,*self.install_permit,self.key,
+                    self.old_review["operator_pin"],ctx,**(args|kw))
+            for bad in (dict(provision_permit=self.install_permit),dict(clock=lambda:200),
+                        dict(fence_check=lambda:False),dict(preprovisioned=lambda:False),
+                        dict(observe_inventory=lambda _:({"origin":{}},None))):
+                with self.assertRaises(Hold):
+                    run(**bad)
+            self.assertEqual(effects,[])
+            result=run()
+            self.assertEqual(effects,[Path(a.OPERATION_FENCE).name,Path(a.controller.FENCE).name])
+            self.assertTrue(result["locks_provisioned"])
+            self.assertFalse(result["installation_authorized"])
+            self.assertFalse(result["publication_authorized"])
+            with txn.locked(initial) as journal:
+                journal.begin(self.anchor,self.dep,self.old.manifest_sha256,"install_preprovisioned")
+            count=len(effects)
+            with self.assertRaises(Hold):
+                run()
+            self.assertEqual(len(effects),count)
+        print("U3_MONITORED_INITIAL_LOCK_PROVISION_SCOPE_AND_JOURNAL_DENIAL PASS")
+
+    def test_install_host_operation_publication_lock_order(self):
+        from contextlib import contextmanager
+        import monitored_install
+        events=[]
+        active=[]
+        external=[True]
+        @contextmanager
+        def fence(path=a.controller.FENCE,*,exclusive=False):
+            self.assertTrue(exclusive)
+            events.append(("acquire",path))
+            active.append(path)
+            try:
+                yield lambda:path in active
+            finally:
+                self.assertEqual(active.pop(),path)
+                events.append(("release",path))
+        def execute(state_dir,*args,**kw):
+            self.assertEqual(state_dir,a.controller.STATE)
+            self.assertEqual(active,[a.OPERATION_FENCE,a.controller.FENCE])
+            self.assertTrue(kw["live_trust"](self.install_ctx,self.old))
+            external[0]=False
+            with self.assertRaises(Hold):
+                kw["live_trust"](self.install_ctx,self.old)
+            return "fixture"
+        with patch.object(a.os,"geteuid",return_value=0), \
+             patch.object(a.os,"getegid",return_value=0), \
+             patch.object(a.controller,"publication_fence",side_effect=fence), \
+             patch.object(monitored_install,"execute",side_effect=execute):
+            result=a.install_host(*self.install_permit,self.key,self.old_review["operator_pin"],
+                self.install_ctx,review=self.old_review,observe_inventory=lambda *_:None,
+                render=lambda:None,create=lambda _:None,live_trust=lambda *_:True,
+                preprovisioned=lambda:True,healthy=lambda _:True,fence_check=lambda:external[0])
+            self.assertEqual(result,"fixture")
+        self.assertEqual(events,[("acquire",a.OPERATION_FENCE),("acquire",a.controller.FENCE),
+            ("release",a.controller.FENCE),("release",a.OPERATION_FENCE)])
+        print("U3_MONITORED_HOST_INSTALL_LOCK_ORDER_AND_LOST_FENCE PASS")
