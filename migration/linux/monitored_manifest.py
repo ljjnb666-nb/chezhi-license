@@ -1,6 +1,6 @@
 """Reviewed monitored-manifest v1, distinct from the frozen V2 deployment.
 
-Fresh-install configuration only; no mutation, upgrade, or automatic adoption.
+Fresh-install and separately scoped upgrade-target configuration; no mutation.
 The envelope digest, NOT the nested V2 digest, must be the transaction's
 manifest_sha256. No self-referential digest is embedded in the envelope.
 """
@@ -20,6 +20,7 @@ from compose_plan import require, exact_keys, HEX, IDENTITY
 
 SCHEMA="chezhi.compose.monitored-manifest.v1"
 SCOPE="fresh_install_only"
+UPGRADE_SCOPE="upgrade_target_only"
 FIELDS=("schema","scope","base_manifest","node_id","host_sha256","release_sha256")
 OVERLAY="migration/linux/compose.cloud-monitoring-candidate.yml"
 
@@ -29,7 +30,10 @@ def nonzero(pattern,value):
 def validate(raw):
     require(isinstance(raw,bytes) and 0<len(raw)<=32768,"monitored_manifest_size")
     data=v.parse(raw)
-    require(exact_keys(data,FIELDS) and data["schema"]==SCHEMA and data["scope"]==SCOPE,
+    require(isinstance(data,dict) and data.get("schema")==SCHEMA and
+            ((data.get("scope")==SCOPE and exact_keys(data,FIELDS)) or
+             (data.get("scope")==UPGRADE_SCOPE and exact_keys(data,FIELDS+("previous_manifest_sha256",))
+              and nonzero(HEX,data["previous_manifest_sha256"]))),
             "monitored_manifest_schema")
     require(nonzero(IDENTITY,data["node_id"]) and all(nonzero(HEX,data[k]) for k in
             ("host_sha256","release_sha256")),"monitored_manifest_binding")
@@ -96,7 +100,7 @@ def verify(raw,signature,key,review_pin,*,expected_digest,expected_host,expected
 def install_context(profile,expected):
     """Require an exact existing operation permit context, not an approval."""
     d=profile.data
-    require(exact_keys(expected,authorization.CONTEXT) and expected["operation"]=="install_preprovisioned"
+    require(d["scope"]==SCOPE and exact_keys(expected,authorization.CONTEXT) and expected["operation"]=="install_preprovisioned"
             and expected["previous_transaction_id"] is None
             and nonzero(IDENTITY,expected["transaction_id"])
             and nonzero(HEX,expected["database_sha256"])
@@ -168,11 +172,12 @@ def _project_origin(profile,containers):
     origin["Mounts"]=retained
     return projected
 
-def verify_inventory(profile,containers,network,*,allow_partial=False):
-    require(type(allow_partial) is bool and set(containers)==set(adoption.ROLES),
-            "monitored_inventory_roles")
+def verify_inventory(profile,containers,network,*,allow_partial=False,allow_upgrade_created=False):
+    require(type(allow_partial) is bool and type(allow_upgrade_created) is bool and
+            (not allow_upgrade_created or allow_partial and profile.data["scope"]==UPGRADE_SCOPE)
+            and set(containers)==set(adoption.ROLES),"monitored_inventory_roles")
     projected=_project_origin(profile,containers)
-    return dict(adoption.verify_inventory(profile.base,profile.images,projected,network,allow_partial=allow_partial),
+    return dict(adoption.verify_inventory(profile.base,profile.images,projected,network,allow_partial=allow_partial,allow_upgrade_created=allow_upgrade_created),
                 monitored_manifest_sha256=profile.manifest_sha256,
                 deployment_authorized=False,production_ready=False)
 
