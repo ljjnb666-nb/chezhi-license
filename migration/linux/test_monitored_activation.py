@@ -282,3 +282,88 @@ class MonitoredActivationTests(unittest.TestCase):
                 handoff()
             self.assertEqual(len(writes),count)
         print("U3_MONITORED_SIGNED_HANDOFF_RESUME_AND_DENIAL PASS")
+
+
+    def test_persistent_systemd_isolation_requires_all_four_units(self):
+        def show(unit):
+            return ("Id="+unit+"\nLoadState=masked\nUnitFileState=masked\n"
+                    "ActiveState=inactive\nSubState=dead\nNeedDaemonReload=no\nJob=\n")
+        with patch.object(a.os,"geteuid",return_value=0), \
+             patch.object(a,"_persistent_masks",return_value=((1,2,3),)*4), \
+             patch.object(a,"_systemd_show",side_effect=show) as reader:
+            self.assertTrue(a.verify_systemd_isolation())
+            self.assertEqual([c.args[0] for c in reader.call_args_list],list(a.PUBLISH_UNITS)*2)
+            for old,new in (("UnitFileState=masked","UnitFileState=masked-runtime"),
+                            ("ActiveState=inactive","ActiveState=active"),
+                            ("NeedDaemonReload=no","NeedDaemonReload=yes"),
+                            ("Job=\n","Job=8\n"),("SubState=dead","SubState=running")):
+                with patch.object(a,"_systemd_show",side_effect=lambda unit:show(unit).replace(old,new)), \
+                     self.assertRaises(Hold):
+                    a.verify_systemd_isolation()
+            with patch.object(a,"_persistent_masks",side_effect=[((1,2,3),)*4,((1,2,4),)*4]), \
+                 self.assertRaises(Hold):
+                a.verify_systemd_isolation()
+        print("U3_MONITORED_PERSISTENT_SYSTEMD_MASK_AND_DRAIN_DENIAL PASS")
+
+    def test_old_snapshot_cleanup_real_files_and_fail_closed(self):
+        import os
+        from types import SimpleNamespace
+        from contextlib import ExitStack
+        identity=dict(node_id=self.old.data["node_id"],deployment_id=self.dep,
+                      manifest_sha256=self.old.manifest_sha256)
+        real_stat=os.fstat
+        real_sync=os.fsync
+        def metadata(fd):
+            s=real_stat(fd)
+            # Fixture uses real files but simulates root/reader-group ownership.
+            return SimpleNamespace(**{k:getattr(s,k) for k in
+                ("st_mode","st_nlink","st_size","st_ino","st_dev","st_mtime_ns","st_ctime_ns")},
+                st_uid=0,st_gid=a.controller.resources.READER_GROUP)
+        with tempfile.TemporaryDirectory() as tmp:
+            dirs=[Path(tmp)/role for role in ("controller","runtime")]
+            for p in dirs:
+                p.mkdir(mode=0o750)
+                p.chmod(0o750)
+            names=[a.controller.NAME,a.runtime.NAME]
+            schemas=[a.controller.SCHEMA,a.runtime.SCHEMA]
+            specs=tuple((str(p),n,s) for p,n,s in zip(dirs,names,schemas))
+            paths=[p/n for p,n in zip(dirs,names)]
+            def populate():
+                for p,schema in zip(paths,schemas):
+                    p.write_text(json.dumps(dict(schema=schema,**identity)))
+                    p.chmod(0o640)
+            populate()
+            with ExitStack() as stack:
+                stack.enter_context(patch.object(a.os,"geteuid",return_value=0))
+                stack.enter_context(patch.object(a.os,"getegid",return_value=0))
+                stack.enter_context(patch.object(a.os,"fstat",side_effect=metadata))
+                stack.enter_context(patch.object(a,"_snapshot_specs",return_value=specs))
+                def cleanup(**kw):
+                    return a._clear_old_snapshots(self.old,**(dict(authorize=lambda:True,
+                        isolated=lambda:True)|kw))
+                with self.assertRaises(Hold):
+                    cleanup(authorize=lambda:False)
+                self.assertTrue(all(p.exists() for p in paths))
+                paths[1].write_text(json.dumps(dict(schema=schemas[1],**(identity|{
+                    "manifest_sha256":self.new.manifest_sha256}))))
+                with self.assertRaises(Hold):
+                    cleanup()
+                self.assertTrue(all(p.exists() for p in paths))
+                populate()
+                def fail_sync(fd):
+                    if not paths[0].exists() and paths[1].exists():
+                        raise OSError("injected directory fsync interruption")
+                    return real_sync(fd)
+                with patch.object(a.os,"fsync",side_effect=fail_sync),self.assertRaises(OSError):
+                    cleanup()
+                self.assertFalse(paths[0].exists())
+                self.assertTrue(paths[1].exists())
+                self.assertTrue(cleanup())
+                self.assertTrue(a.snapshots_absent())
+                self.assertTrue(cleanup())
+                paths[0].symlink_to(paths[1])
+                self.assertFalse(a.snapshots_absent())
+                with self.assertRaises(OSError):
+                    cleanup()
+                self.assertTrue(paths[0].is_symlink())
+        print("U3_MONITORED_OLD_SNAPSHOT_CLEANUP_AND_FSYNC_REPLAY PASS")
