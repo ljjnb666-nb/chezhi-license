@@ -333,6 +333,7 @@ print("private_helper_digest_verified")
         root_command("/usr/bin/install","-d","-o","0","-g","65532","-m","0750",runtime_dir)
         for name,data,mode in (
             ("u2-runtime-node-source","b"*32+"\n","0444"),
+            ("u2-publication-fence-source","","0400"),
             ("u2-runtime-pin-source",json.dumps(pin),"0400"),
             ("u2-runtime-binding-source",json.dumps({k:pin[k] for k in ("deployment_id","manifest_sha256")}),"0400"),
         ):
@@ -341,7 +342,7 @@ print("private_helper_digest_verified")
         root_command("/usr/bin/setpriv","--reuid=0","--regid=65532","--clear-groups","--no-new-privs",
             "/usr/bin/python3","-B","-c",
             "import sys; sys.path.insert(0,sys.argv[1]); import cloud_runtime_publish as p; p.publish(*sys.argv[2:])",
-            here,runtime_dir,root/"u2-runtime-node-source-root",root/"u2-runtime-pin-source-root",root/"u2-runtime-binding-source-root")
+            here,runtime_dir,root/"u2-runtime-node-source-root",root/"u2-runtime-pin-source-root",root/"u2-runtime-binding-source-root",root/"u2-publication-fence-source-root")
         published=json.loads(root_command("/usr/bin/cat",runtime_dir/"runtime-status.json"))
         require(published["roles"]==broken and published["schema"]==runtime_status.SCHEMA
                 and published["node_id"]=="b"*32 and published["deployment_id"]==identity
