@@ -157,3 +157,10 @@
 - 固定 root host adapter 仅接受已经持久 mask/drain 的主机，固定 /etc/chezhi pin 目录、node、controller state 与真实快照路径，检查外部 fence 并持有目录描述符。未提供自动建立/撤销 mask、生产 CLI 或真实 host fence 实现。
 - 新增真实签名和 journal + 模拟清理/写入的跨步骤中断重放、旧 schema 拒绝、过期、混代残留快照拒绝、固定路径/外部 fence 测试。真实文件和 fsync 底层已有前轮测试。新 CI 待验。
 - 仍需真实隔离建立/受控恢复发布、独立 host fence、真实 monitored upgrade + paired restore、post-activation 签名启停。无实际主机变更，手机代码不变，禁止生产执行。
+
+### U3 发布器共享互斥候选
+
+- `726f4cd` [CI #691](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48967099007) 15/15 PASS。
+- 两个实际 publisher 持同一预置 root:root 0400 空文件的共享 flock，覆盖采样及原子发布；handoff_host 持独占 flock 并保持原外部 Compose fence 与持久 mask/drain 门禁。锁文件固定 /etc/chezhi/cloud-publication.lock，缺失、权限错误、竞争或 inode 替换即 HOLD，不自动创建或清理。root 预置与安装验收仍需接线，不得在已运行主机直接替换签名 host 文件。
+- Linux 真实内核 flock 回归：共享并行、排斥独占、独占拒绝共享、关闭后失效、inode 更换拒绝。非 root 测试模拟属主；CI 中原真实容器和跨 UID 发布 fixture 显式预置独立测试锁。新 CI 待验。
+- 这是合作式发布锁，不阻止任意 root 或未接入锁的 Docker/Compose 调用；外部 host fence 仍必须独立验证。实际 mask 建立/恢复、锁预置生产契约、真实升级+配对恢复及升级后签名启停尚未完成；无生产执行，手机代码不变。
