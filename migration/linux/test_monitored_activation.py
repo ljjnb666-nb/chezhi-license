@@ -513,3 +513,102 @@ class MonitoredActivationTests(unittest.TestCase):
                 with a.controller.publication_fence(path):
                     self.fail("missing fence admitted")
         print("U3_MONITORED_PUBLICATION_REAL_FLOCK_AND_INODE_DENIAL PASS")
+
+    def test_persistent_mask_prefix_and_provision_no_overwrite(self):
+        import os
+        from types import SimpleNamespace
+        from contextlib import ExitStack
+        real_fstat,real_stat=os.fstat,os.stat
+        def root_metadata(s):
+            return SimpleNamespace(st_mode=s.st_mode,st_uid=0,st_gid=0,
+                st_nlink=s.st_nlink,st_size=s.st_size,st_dev=s.st_dev,st_ino=s.st_ino,
+                st_ctime_ns=s.st_ctime_ns)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                with ExitStack() as stack:
+                    if os.geteuid()!=0 or os.getegid()!=0:
+                        stack.enter_context(patch.object(a.os,"geteuid",return_value=0))
+                        stack.enter_context(patch.object(a.os,"getegid",return_value=0))
+                        stack.enter_context(patch.object(a.os,"fstat",side_effect=lambda fd:root_metadata(real_fstat(fd))))
+                        stack.enter_context(patch.object(a.os,"stat",side_effect=lambda *args,**kw:root_metadata(real_stat(*args,**kw))))
+                    yes=lambda:True
+                    name=Path(a.controller.FENCE).name
+                    with self.assertRaises(Hold):
+                        a._provision_publication_fence_at(fd,authorize=lambda:False)
+                    self.assertTrue(a._provision_publication_fence_at(fd,authorize=yes))
+                    inode=real_stat(path/name).st_ino
+                    self.assertTrue(a._provision_publication_fence_at(fd,authorize=yes))
+                    self.assertEqual(real_stat(path/name).st_ino,inode)
+                    bad=path/a.PUBLISH_UNITS[-1]
+                    bad.write_text("existing unit")
+                    with self.assertRaises(Hold):
+                        a._persist_masks_at(fd,authorize=yes)
+                    self.assertEqual(bad.read_text(),"existing unit")
+                    self.assertEqual(set(os.listdir(fd)),{name,bad.name})
+                    bad.unlink()
+                    real_sync=os.fsync
+                    def interrupt(directory):
+                        raise OSError("injected mask fsync failure")
+                    with patch.object(a.os,"fsync",side_effect=interrupt),self.assertRaises(OSError):
+                        a._persist_masks_at(fd,authorize=yes)
+                    first=[u for u in a.PUBLISH_UNITS if u in os.listdir(fd)]
+                    self.assertEqual(len(first),1)
+                    self.assertTrue(first[0].endswith(".timer"))
+                    self.assertEqual(os.readlink(first[0],dir_fd=fd),"/dev/null")
+                    before=real_stat(first[0],dir_fd=fd,follow_symlinks=False).st_ino
+                    self.assertTrue(a._persist_masks_at(fd,authorize=yes))
+                    self.assertEqual(real_stat(first[0],dir_fd=fd,follow_symlinks=False).st_ino,before)
+                    self.assertTrue(all(os.readlink(u,dir_fd=fd)=="/dev/null" for u in a.PUBLISH_UNITS))
+                    self.assertTrue(a._persist_masks_at(fd,authorize=yes))
+            finally:
+                os.close(fd)
+        print("U3_MONITORED_PERSISTENT_MASK_PREFIX_AND_FENCE_PROVISION PASS")
+
+    def test_isolation_scope_does_not_reuse_cleanup_permit(self):
+        activated=self.activate()
+        ctx,before,after=a._handoff_context(self.old,self.new,self.expected,activated,self.raw,self.ids)
+        def permit(schema):
+            return self.sign(dict(schema=schema,**ctx,issued_at=400,expires_at=500),self.keyfile)
+        state={a._PIN_NAMES[0]:before["runtime"],a._PIN_NAMES[1]:before["controller"]}
+        isolated=[False]
+        effects=[]
+        def establish(authorize):
+            self.assertTrue(authorize())
+            isolated[0]=True
+            effects.append("isolate")
+            return True
+        def cleanup(*args,**kw):
+            self.assertTrue(kw["authorize"]())
+            self.assertTrue(kw["isolated"]())
+            effects.append("cleanup")
+            return True
+        def write(_,name,old,new):
+            effects.append(name)
+            state[name]=new
+        def run(**kw):
+            args=dict(raw=self.raw,sig=self.sig,old_review=self.old_review,new_review=self.new_review,
+                compatibility_sha256="f"*64,expected=self.expected,activation_id=self.aid,
+                anchor=self.anchor,install_permit=self.install_permit,upgrade_permit=self.upgrade_permit,
+                operator_key=self.key,ids=self.ids,review_report_sha256=self.report,
+                handoff_permit=permit(a.ISOLATE_HANDOFF_SCHEMA),directory=123,node_file="node",
+                cleanup_old=True,establish_isolation=True,establish=establish,external_check=lambda:True,
+                observe_inventory=lambda:(self.c,self.n),directory_check=lambda:True,
+                live_check=lambda data,pins:data==self.data and not pins["publication_authorized"],
+                isolation_check=lambda:isolated[0],snapshots_absent=lambda:True,clock=lambda:450)
+            return a.handoff(self.path,**(args|kw))
+        with patch.object(a.controller.resources,"node_id",return_value=self.new.data["node_id"]), \
+             patch.object(a,"_read_root_pin_at",side_effect=lambda _,name:copy.deepcopy(state[name])), \
+             patch.object(a,"_replace_root_pin",side_effect=write), \
+             patch.object(a,"_clear_old_snapshots",side_effect=cleanup):
+            for bad in (dict(handoff_permit=permit(a.CLEANUP_HANDOFF_SCHEMA)),
+                        dict(external_check=lambda:False),dict(clock=lambda:500)):
+                with self.assertRaises(Hold):
+                    run(**bad)
+            self.assertEqual(effects,[])
+            result=run()
+            self.assertEqual(effects,["isolate","cleanup",*a._PIN_NAMES])
+            self.assertTrue(result["pins_durable"])
+            self.assertFalse(result["publication_authorized"])
+        print("U3_MONITORED_ISOLATE_SCOPE_BEFORE_CLEANUP_AND_PIN_EFFECTS PASS")
