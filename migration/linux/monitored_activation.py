@@ -6,6 +6,10 @@ The caller must independently retain both signed profiles, approval evidence
 and enforce the actual host/DB/backup/fence boundary. No production CLI.
 """
 import copy
+import json
+import os
+import secrets
+import stat
 
 import monitored_upgrade as upgrade
 import monitored_operation as operations
@@ -154,3 +158,87 @@ def observe_handoff(old,new,old_ids,new_ids,*,node_file,controller_file,runtime_
     before=read()
     require(read()==before,"monitored_handoff_changed")
     return before
+
+
+# Internal persistence primitive only. No production caller is wired.
+_PIN_NAMES=("cloud-runtime-binding.json","cloud-controller-binding.json")
+
+def _root_pin_metadata(s):
+    return (stat.S_ISREG(s.st_mode) and s.st_uid==s.st_gid==0
+            and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==0o400
+            and 0<s.st_size<=4096)
+
+def _read_root_pin_at(directory,name):
+    fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,
+               dir_fd=directory)
+    try:
+        s=os.fstat(fd)
+        require(_root_pin_metadata(s),"monitored_pin_file")
+        raw=os.read(fd,4097)
+        require(len(raw)==s.st_size,"monitored_pin_size")
+        data=m.v.parse(raw)
+        require(os.fstat(fd)==s,"monitored_pin_read_changed")
+        return data
+    finally:
+        os.close(fd)
+
+def _validate_pin(name,data):
+    require(name in _PIN_NAMES,"monitored_pin_name")
+    if name==_PIN_NAMES[0]:
+        runtime.validate(data)
+    else:
+        require(exact_keys(data,("deployment_id","manifest_sha256"))
+                and m.nonzero(IDENTITY,data["deployment_id"])
+                and m.nonzero(HEX,data["manifest_sha256"]),"monitored_pin_controller")
+    return data
+
+def _replace_root_pin(directory,name,previous,target):
+    """Persist one existing pin, or confirm its already durable target.
+
+    directory is a trusted, already opened root-owned directory descriptor.
+    Caller must hold the external exclusive fence, verify live signed
+    activation and suspend/drain publishers. This primitive is NOT that gate.
+    It never creates missing pins, changes node identity, or enables publishers.
+    A failed fsync or unexpected file propagates HOLD/error; no rollback.
+    """
+    require(os.geteuid()==0 and os.getegid()==0,"monitored_pin_root")
+    s=os.fstat(directory)
+    require(stat.S_ISDIR(s.st_mode) and s.st_uid==s.st_gid==0
+            and not (stat.S_IMODE(s.st_mode)&0o022),"monitored_pin_directory")
+    previous=_validate_pin(name,copy.deepcopy(previous))
+    target=_validate_pin(name,copy.deepcopy(target))
+    require(previous["deployment_id"]==target["deployment_id"]
+            and previous["manifest_sha256"]!=target["manifest_sha256"],"monitored_pin_transition")
+    current=_read_root_pin_at(directory,name)
+    require(current in (previous,target),"monitored_pin_unexpected")
+    if current==target:
+        # A prior rename may have become visible before directory fsync failed.
+        os.fsync(directory)
+        require(_read_root_pin_at(directory,name)==target,"monitored_pin_replay_changed")
+        return
+    raw=(json.dumps(target,separators=(",",":"),sort_keys=True)+"\n").encode("ascii")
+    require(0<len(raw)<=4096,"monitored_pin_serialized_size")
+    temp=None
+    try:
+        candidate=".pin-"+secrets.token_hex(16)
+        fd=os.open(candidate,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,
+                   0o400,dir_fd=directory)
+        temp=candidate
+        try:
+            os.fchown(fd,0,0)
+            os.fchmod(fd,0o400)
+            with os.fdopen(fd,"wb",closefd=False) as stream:
+                stream.write(raw)
+                stream.flush()
+            os.fsync(fd)
+            require(_root_pin_metadata(os.fstat(fd)),"monitored_pin_temp_metadata")
+        finally:
+            os.close(fd)
+        require(_read_root_pin_at(directory,name)==previous,"monitored_pin_before_replace")
+        os.replace(temp,name,src_dir_fd=directory,dst_dir_fd=directory)
+        temp=None
+        os.fsync(directory)
+        require(_read_root_pin_at(directory,name)==target,"monitored_pin_after_replace")
+    finally:
+        if temp is not None:
+            os.unlink(temp,dir_fd=directory)
