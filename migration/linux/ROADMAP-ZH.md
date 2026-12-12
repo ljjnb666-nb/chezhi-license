@@ -205,3 +205,10 @@
 - 新增 root 持久空 0400 标记，签名 isolate-cleanup handoff scope 内先 fsync 标记，再建立 systemd mask/drain；固定 host handoff 必须同时确认规范标记及持久 mask。中断保留标记、授权重放只 fsync 不替换，无自动解除/恢复接口。
 - 新增真实临时文件 fsync 中断、inode 重放、悬空 symlink 拒绝测试；原真实 monitored 安装 fixture 增加释放独占锁后两真实 publisher 仍拒绝的回归（仅 disposable marker cleanup）。
 - 标记从已签名 handoff 建立开始保护，不涵盖此前 upgrade/activation 间隙；仍需升级前独立隔离授权、绑定恢复签名/已安装 unit 摘要、恢复前缀及实机跨重启。任意 root 或直接调用底层写入函数不在合作式边界。新 CI 待验，手机和实际主机不变。
+
+### U3-B 升级前持久隔离候选
+
+- `409099f` [CI #719](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48985221863) 15/15 PASS；291 项 Linux 回归运行成功，真实两 publisher 在释放独占锁后仍拒绝持久禁止标记 PASS。
+- 固定 upgrade_host 新增独立短时 preupgrade-isolation 签名，绑定完整 upgrade context；普通 upgrade permit 不可代用。driver 可选成对隔离 hook：旧事务、历史、release floor、备份门禁、真实运行边界验证后，begin_upgrade 前在 journal 与双 host 锁下持久标记及 systemd mask/drain。每次效果重验初始 gate；续接只验证已有隔离，不静默补建。原 V2 不传 hook 时维持原流程。
+- 升级期间授权检查须同时验证已有隔离；固定 activation_host 必须保持标记和 mask，普通同版本 stop/start 入口拒绝处于禁止状态。新增签名 scope/错误上下文/过期和 activation denial 回归；完整 driver hook 真实容器验收及故障注入仍需补足。
+- 无恢复发布、无自动 unmask、无生产 CLI；标记本身为空的全局 deny，未提供跨事务可审计持久恢复收据。真实 systemd 安装布局、跨重启及独立外部 Docker/volume fence 尚未实证。新 CI 待验，手机和生产主机不变。
