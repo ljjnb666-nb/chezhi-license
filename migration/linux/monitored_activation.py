@@ -254,6 +254,7 @@ def _replace_root_pin(directory,name,previous,target):
 
 HANDOFF_SCHEMA="chezhi.monitored.pin-handoff.v1"
 CLEANUP_HANDOFF_SCHEMA="chezhi.monitored.pin-handoff-cleanup.v1"
+ISOLATE_HANDOFF_SCHEMA="chezhi.monitored.pin-handoff-isolate-cleanup.v1"
 HANDOFF_FIELDS=("host_sha256","database_sha256","node_id","deployment_id",
                 "activation_id","activation_record_sha256","proof_sha256",
                 "old_pins_sha256","new_pins_sha256")
@@ -272,14 +273,16 @@ def _handoff_context(old,new,expected,activation,raw,ids):
         new_pins_sha256=txn.record_digest(after))
     return context,before,after
 
-def verify_handoff_permit(raw,sig,key,pin,context,now,*,cleanup_old=False):
-    require(type(cleanup_old) is bool,"monitored_handoff_scope")
+def verify_handoff_permit(raw,sig,key,pin,context,now,*,cleanup_old=False,establish_isolation=False):
+    require(type(cleanup_old) is bool and type(establish_isolation) is bool
+            and (not establish_isolation or cleanup_old),"monitored_handoff_scope")
+    schema=ISOLATE_HANDOFF_SCHEMA if establish_isolation else (CLEANUP_HANDOFF_SCHEMA if cleanup_old else HANDOFF_SCHEMA)
     require(isinstance(raw,bytes) and 0<len(raw)<=4096,"monitored_handoff_permit_size")
     m.trust.verify_signature(raw,sig,key,pin)
     permit=m.v.parse(raw)
     require(exact_keys(context,HANDOFF_FIELDS)
             and exact_keys(permit,("schema",*HANDOFF_FIELDS,"issued_at","expires_at"))
-            and permit["schema"]==(CLEANUP_HANDOFF_SCHEMA if cleanup_old else HANDOFF_SCHEMA)
+            and permit["schema"]==schema
             and all(permit[k]==context[k] for k in HANDOFF_FIELDS),"monitored_handoff_permit_binding")
     issued,expires=permit["issued_at"],permit["expires_at"]
     require(type(issued) is int and type(expires) is int and type(now) is int
@@ -292,8 +295,8 @@ def handoff(state_dir,raw,sig,*,old_review,new_review,compatibility_sha256,
             ids,review_report_sha256,handoff_permit,directory,node_file,
             observe_inventory,live_check,isolation_check,snapshots_absent,
             directory_check=m.verify_directories,clock=lambda:int(time.time()),
-            cleanup_old=False):
-    """Reviewed adapter only; no CLI, systemd changes or publication enable.
+            cleanup_old=False,establish_isolation=False,establish=None,external_check=None):
+    """Reviewed adapter only; no CLI or publication enable.
 
     The independently trusted directory fd and node file must be held under
     the external host fence for the entire call. isolation_check must attest
@@ -309,7 +312,9 @@ def handoff(state_dir,raw,sig,*,old_review,new_review,compatibility_sha256,
     require(exact_keys(expected,driver.CONTEXT) and m.nonzero(IDENTITY,activation_id)
             and all(callable(x) for x in (observe_inventory,live_check,isolation_check,
                 snapshots_absent,directory_check,clock)),"monitored_handoff_parameters")
-    require(type(cleanup_old) is bool,"monitored_handoff_scope")
+    require(type(cleanup_old) is bool and type(establish_isolation) is bool
+            and (not establish_isolation or (cleanup_old and callable(establish) and callable(external_check))),
+            "monitored_handoff_scope")
     permit_raw,permit_sig=handoff_permit
     with txn.locked(state_dir) as journal:
         current=journal.read()
@@ -325,13 +330,14 @@ def handoff(state_dir,raw,sig,*,old_review,new_review,compatibility_sha256,
                 [record,activation_id,new.manifest_sha256,m.trust.sha(raw)]))])
         require(current==proposed,"monitored_handoff_activation_binding")
         context,before,after=_handoff_context(old,new,expected,current,raw,ids)
-        def authorized(*,require_absent=True):
+        def authorized(*,require_absent=True,require_isolated=True):
             verify_handoff_permit(permit_raw,permit_sig,operator_key,
-                old_review["operator_pin"],context,clock(),cleanup_old=cleanup_old)
+                old_review["operator_pin"],context,clock(),cleanup_old=cleanup_old,establish_isolation=establish_isolation)
             txn.require_backup_clear(journal.directory)
             require(journal.read()==current and
                     upgrade.transition(old_review,new_review,compatibility_sha256)[:3]==(old,new,t)
-                    and directory_check() is True and isolation_check() is True
+                    and directory_check() is True and (not establish_isolation or external_check() is True)
+                    and (not require_isolated or isolation_check() is True)
                     and (not require_absent or snapshots_absent() is True)
                     and controller.resources.node_id(node_file)==new.data["node_id"],
                     "monitored_handoff_live_boundary")
@@ -346,12 +352,13 @@ def handoff(state_dir,raw,sig,*,old_review,new_review,compatibility_sha256,
             candidate=upgrade.pin_candidate(old,new,expected["old_ids"],report,record)
             require(live_check(copy.deepcopy(data),copy.deepcopy(candidate)) is True
                     and m.verify_inventory(new,*observe_inventory())==report
-                    and journal.read()==current and isolation_check() is True
+                    and journal.read()==current and (not establish_isolation or external_check() is True)
+                    and (not require_isolated or isolation_check() is True)
                     and (not require_absent or snapshots_absent() is True)
                     and controller.resources.node_id(node_file)==new.data["node_id"],
                     "monitored_handoff_live_changed")
             verify_handoff_permit(permit_raw,permit_sig,operator_key,
-                old_review["operator_pin"],context,clock(),cleanup_old=cleanup_old)
+                old_review["operator_pin"],context,clock(),cleanup_old=cleanup_old,establish_isolation=establish_isolation)
             return True
         def prefix():
             c=_read_root_pin_at(directory,_PIN_NAMES[1])
@@ -363,9 +370,17 @@ def handoff(state_dir,raw,sig,*,old_review,new_review,compatibility_sha256,
             if c==after["controller"] and r==after["runtime"]:
                 return "new"
             require(False,"monitored_handoff_unexpected_pair")
-        authorized(require_absent=not cleanup_old)
+        authorized(require_absent=not cleanup_old,require_isolated=not establish_isolation)
         initial=prefix()
         require(prefix()==initial,"monitored_handoff_changed")
+        if establish_isolation:
+            def authorize_isolation():
+                require(authorized(require_absent=False,require_isolated=False) is True
+                        and prefix()==initial and prefix()==initial,"monitored_handoff_isolate_changed")
+                return True
+            require(establish(authorize_isolation) is True,"monitored_handoff_isolate")
+            authorized(require_absent=initial!="old")
+            require(prefix()==initial,"monitored_handoff_isolate_prefix")
         if cleanup_old and initial=="old":
             def cleanup_authorized():
                 require(authorized(require_absent=False) is True and prefix()=="old"
@@ -566,15 +581,17 @@ def _open_host_pin_directory():
 def handoff_host(raw,sig,*,old_review,new_review,compatibility_sha256,
                  expected,activation_id,anchor,install_permit,upgrade_permit,
                  operator_key,ids,review_report_sha256,handoff_permit,
-                 observe_inventory,live_check,fence_check):
-    """Root host adapter for an already isolated host, no production CLI.
+                 observe_inventory,live_check,fence_check,establish_isolation=False):
+    """Root host adapter; optional separately signed persistent isolation, no CLI.
 
     A reviewed caller holds the independent exclusive host fence throughout.
     fence_check must prove it remains held and excludes direct publishers.
     Real systemd masks, node, fixed pin/snapshot paths and state directory
-    cannot be substituted by the caller. No unit mask creation or release.
+    cannot be substituted by the caller. New isolation scope allows masks;
+    no mask release, publisher enable or production CLI.
     """
-    require(os.geteuid()==0 and os.getegid()==0 and callable(fence_check),
+    require(os.geteuid()==0 and os.getegid()==0 and callable(fence_check)
+            and type(establish_isolation) is bool,
             "monitored_host_handoff_root")
     require(fence_check() is True,"monitored_host_handoff_external_fence")
     with controller.publication_fence(exclusive=True) as publication_locked:
@@ -583,18 +600,25 @@ def handoff_host(raw,sig,*,old_review,new_review,compatibility_sha256,
             anchor=anchor,install_permit=install_permit,upgrade_permit=upgrade_permit,
             operator_key=operator_key,ids=ids,review_report_sha256=review_report_sha256,
             handoff_permit=handoff_permit,observe_inventory=observe_inventory,live_check=live_check,
-            fence_check=fence_check,publication_locked=publication_locked)
+            fence_check=fence_check,publication_locked=publication_locked,
+            establish_isolation=establish_isolation)
 
 def _handoff_host_locked(raw,sig,*,old_review,new_review,compatibility_sha256,
                          expected,activation_id,anchor,install_permit,upgrade_permit,
                          operator_key,ids,review_report_sha256,handoff_permit,
-                         observe_inventory,live_check,fence_check,publication_locked):
+                         observe_inventory,live_check,fence_check,publication_locked,establish_isolation):
+    def external():
+        require(publication_locked() is True and fence_check() is True,
+                "monitored_host_handoff_external_fence")
+        return True
     def isolated():
         require(publication_locked() is True and fence_check() is True
                 and verify_systemd_isolation() is True and fence_check() is True
                 and publication_locked() is True,"monitored_host_handoff_fence")
         return True
-    require(isolated() is True,"monitored_host_handoff_isolation")
+    require(external() is True,"monitored_host_handoff_external_fence")
+    if not establish_isolation:
+        require(isolated() is True,"monitored_host_handoff_isolation")
     fd=_open_host_pin_directory()
     try:
         return handoff(controller.STATE,raw,sig,old_review=old_review,new_review=new_review,
@@ -604,6 +628,123 @@ def _handoff_host_locked(raw,sig,*,old_review,new_review,compatibility_sha256,
             review_report_sha256=review_report_sha256,handoff_permit=handoff_permit,
             directory=fd,node_file=controller.resources.NODE_FILE,
             observe_inventory=observe_inventory,live_check=live_check,
-            isolation_check=isolated,snapshots_absent=snapshots_absent,cleanup_old=True)
+            isolation_check=isolated,snapshots_absent=snapshots_absent,cleanup_old=True,
+            establish_isolation=establish_isolation,establish=_establish_systemd_isolation,
+            external_check=external)
+    finally:
+        os.close(fd)
+
+def _trusted_root_directory(path):
+    s=os.fstat(path)
+    require(stat.S_ISDIR(s.st_mode) and s.st_uid==s.st_gid==0
+            and not s.st_mode&0o022,"monitored_host_root_directory")
+
+def _provision_publication_fence_at(directory,*,authorize):
+    """Installer primitive; caller separately authorizes initial provisioning.
+
+    Never truncate, replace or unlink a lock, including after an uncertain
+    fsync. A reviewed installer holds exclusive initial host custody; this
+    is not an automatic repair of a running installation.
+    """
+    require(os.geteuid()==0 and os.getegid()==0 and callable(authorize),
+            "monitored_fence_provision_root")
+    _trusted_root_directory(directory)
+    name=Path(controller.FENCE).name
+    require(authorize() is True,"monitored_fence_provision_authority")
+    try:
+        fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,
+                   0o400,dir_fd=directory)
+    except FileExistsError:
+        fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,
+                   dir_fd=directory)
+    try:
+        s=os.fstat(fd)
+        require(stat.S_ISREG(s.st_mode) and s.st_uid==s.st_gid==0
+                and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==0o400 and s.st_size==0
+                and os.path.samestat(s,os.stat(name,dir_fd=directory,follow_symlinks=False)),
+                "monitored_fence_provision_file")
+        os.fsync(fd)
+        os.fsync(directory)
+        require(authorize() is True and os.path.samestat(s,os.stat(name,dir_fd=directory,
+                    follow_symlinks=False)),"monitored_fence_provision_changed")
+        return True
+    finally:
+        os.close(fd)
+
+def _mask_state_at(directory,unit):
+    require(unit in PUBLISH_UNITS,"monitored_isolation_unit")
+    try:
+        info=os.stat(unit,dir_fd=directory,follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    require(stat.S_ISLNK(info.st_mode) and info.st_uid==info.st_gid==0
+            and os.readlink(unit,dir_fd=directory)=="/dev/null",
+            "monitored_isolation_mask_conflict")
+    return (info.st_dev,info.st_ino,info.st_ctime_ns)
+
+def _persist_masks_at(directory,*,authorize):
+    """Persist all four masks or an observable forward-only prefix.
+
+    A pre-existing non-mask unit at this path is a hard conflict, not a
+    file to rename or overwrite. No implicit unmask or rollback.
+    """
+    require(os.geteuid()==0 and os.getegid()==0 and callable(authorize),
+            "monitored_isolation_root")
+    _trusted_root_directory(directory)
+    require(authorize() is True,"monitored_isolation_authority")
+    before={unit:_mask_state_at(directory,unit) for unit in PUBLISH_UNITS}
+    # Timers first, then services. All conflicts checked before first write.
+    ordered=sorted(PUBLISH_UNITS,key=lambda unit:not unit.endswith(".timer"))
+    for unit in ordered:
+        require(authorize() is True and _mask_state_at(directory,unit)==before[unit],
+                "monitored_isolation_mask_changed")
+        if before[unit] is None:
+            os.symlink("/dev/null",unit,dir_fd=directory)
+        os.fsync(directory)
+        require(_mask_state_at(directory,unit) is not None,"monitored_isolation_mask_missing")
+    require(authorize() is True and all(_mask_state_at(directory,u) is not None for u in PUBLISH_UNITS),
+            "monitored_isolation_mask_final")
+    return True
+
+def _fixed_systemd_effect(operation,units=()):
+    require((operation=="daemon-reload" and not units) or
+            (operation=="stop" and tuple(units) in (
+                tuple(u for u in PUBLISH_UNITS if u.endswith(".timer")),
+                tuple(u for u in PUBLISH_UNITS if u.endswith(".service")))),
+            "monitored_isolation_effect")
+    subprocess.run(["/usr/bin/systemctl","--system",operation,*units],
+        env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LC_ALL":"C"},
+        stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+        timeout=45,check=True)
+
+def _establish_systemd_isolation(authorize):
+    """Only called by the separate signed isolate/cleanup handoff scope.
+
+    No unit file replacement, no arbitrary commands, no unmask. Persistent
+    masks are fsynced before manager reload/stop. An interruption leaves
+    masks intact and requires fresh authorization for forward completion.
+    """
+    require(os.geteuid()==0 and os.getegid()==0 and callable(authorize),
+            "monitored_isolation_root")
+    path=Path(_MASK_ROOT)
+    require(path.resolve(strict=True)==path,"monitored_isolation_mask_path")
+    for parent in (path,*path.parents):
+        info=parent.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid==info.st_gid==0
+                and not info.st_mode&0o022,"monitored_isolation_mask_directory")
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        require(os.path.samestat(os.fstat(fd),path.lstat()),"monitored_isolation_mask_open")
+        _persist_masks_at(fd,authorize=authorize)
+        for operation,units in (("daemon-reload",()),
+                ("stop",tuple(u for u in PUBLISH_UNITS if u.endswith(".timer"))),
+                ("stop",tuple(u for u in PUBLISH_UNITS if u.endswith(".service")))):
+            require(authorize() is True and os.path.samestat(os.fstat(fd),path.lstat()),
+                    "monitored_isolation_effect_gate")
+            _persistent_masks(_MASK_ROOT)
+            _fixed_systemd_effect(operation,units)
+        require(authorize() is True and verify_systemd_isolation() is True,
+                "monitored_isolation_final")
+        return True
     finally:
         os.close(fd)
