@@ -615,14 +615,19 @@ def _handoff_host_locked(raw,sig,*,old_review,new_review,compatibility_sha256,
         return True
     def isolated():
         require(publication_locked() is True and fence_check() is True
+                and _verify_publication_inhibitor_at(fd) is True
                 and verify_systemd_isolation() is True and fence_check() is True
                 and publication_locked() is True,"monitored_host_handoff_fence")
         return True
     require(external() is True,"monitored_host_handoff_external_fence")
-    if not establish_isolation:
-        require(isolated() is True,"monitored_host_handoff_isolation")
     fd=_open_host_pin_directory()
     try:
+        if not establish_isolation:
+            require(isolated() is True,"monitored_host_handoff_isolation")
+        def establish(authorize):
+            require(_persist_publication_inhibitor_at(fd,authorize=authorize) is True,
+                    "monitored_host_handoff_inhibitor")
+            return _establish_systemd_isolation(authorize)
         return handoff(controller.STATE,raw,sig,old_review=old_review,new_review=new_review,
             compatibility_sha256=compatibility_sha256,expected=expected,
             activation_id=activation_id,anchor=anchor,install_permit=install_permit,
@@ -631,7 +636,7 @@ def _handoff_host_locked(raw,sig,*,old_review,new_review,compatibility_sha256,
             directory=fd,node_file=controller.resources.NODE_FILE,
             observe_inventory=observe_inventory,live_check=live_check,
             isolation_check=isolated,snapshots_absent=snapshots_absent,cleanup_old=True,
-            establish_isolation=establish_isolation,establish=_establish_systemd_isolation,
+            establish_isolation=establish_isolation,establish=establish,
             external_check=external)
     finally:
         os.close(fd)
@@ -934,3 +939,48 @@ def activate_host(raw,sig,*,old_review,new_review,compatibility_sha256,expected,
             upgrade_permit=upgrade_permit,operator_key=operator_key,ids=ids,
             review_report_sha256=review_report_sha256,observe_inventory=guard(observe_inventory),
             live_check=guard(live_check),directory_check=guard(m.verify_directories))
+
+def _verify_publication_inhibitor_at(directory):
+    """Verify a canonical empty root marker; malformed markers still block readers."""
+    _trusted_root_directory(directory)
+    name=Path(controller.INHIBITOR).name
+    fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+    try:
+        s=os.fstat(fd)
+        require(stat.S_ISREG(s.st_mode) and s.st_uid==s.st_gid==0
+                and stat.S_IMODE(s.st_mode)==0o400 and s.st_nlink==1 and s.st_size==0
+                and os.path.samestat(s,os.stat(name,dir_fd=directory,follow_symlinks=False)),
+                "monitored_publication_inhibitor_file")
+        return True
+    finally:
+        os.close(fd)
+
+def _persist_publication_inhibitor_at(directory,*,authorize):
+    """Create only under signed scope and exclusive publication fence.
+
+    Empty file creation is itself the deny state. If fsync is interrupted,
+    leave the visible marker in place and re-fsync it on authorized replay.
+    Never unlink, truncate or repair an unexpected existing marker.
+    """
+    require(os.geteuid()==0 and os.getegid()==0 and callable(authorize),
+            "monitored_publication_inhibitor_root")
+    _trusted_root_directory(directory)
+    name=Path(controller.INHIBITOR).name
+    require(authorize() is True,"monitored_publication_inhibitor_authority")
+    try:
+        fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,
+                   0o400,dir_fd=directory)
+    except FileExistsError:
+        fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory)
+    try:
+        require(_verify_publication_inhibitor_at(directory) is True
+                and os.path.samestat(os.fstat(fd),os.stat(name,dir_fd=directory,follow_symlinks=False)),
+                "monitored_publication_inhibitor_identity")
+        os.fsync(fd)
+        os.fsync(directory)
+        require(authorize() is True and _verify_publication_inhibitor_at(directory) is True
+                and os.path.samestat(os.fstat(fd),os.stat(name,dir_fd=directory,follow_symlinks=False)),
+                "monitored_publication_inhibitor_changed")
+        return True
+    finally:
+        os.close(fd)
