@@ -55,3 +55,9 @@
 - `096f5d25897b651db5f68bb9875227f5d8e10156` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48933151619) 14/15；[唯一失败](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48933151619/job/150500061907) 原浏览器矩阵、Go 数据契约、实际两次资源发布已执行，切换 UID 后 TestMain 试图访问 runner home 外层 go.mod 而失败。CI 改为临时目录内的最小 go.mod + 两级 cwd 结构，不修改 TestMain、生产权限或 runner home ACL。
 - 新增独立 root:65532 0750 发布目录 /run/chezhi-cloud-controller-status、0640 原子快照；root-owned 0400 binding JSON 精确 deployment_id/manifest_sha256，复用 ops_status.report 独占事务的共享只读锁与配对备份记录核验；只发布固定枚举与 node/deployment/manifest/time，不输出 journal、receipt、日志、密钥或任意命令。独立每60秒 systemd 候选，禁止 Docker socket/网络，无 capabilities；不修改原 controller journal。Go 严格验证预置 node/deployment/manifest 三 pin、schema/枚举/时间/权限，过期隐藏；手机端不变。
 - CI 用合成隔离 install journal 与 daily backup receipt 测试状态投影、busy、binding HOLD、跨 UID 只读发布/读取/实际 HTML、旧快照及错误绑定拒绝；这是事务记录证据，不是 live service 或真实备份恢复证明。真实 systemd timer、启动预置、只读 Compose mount、签名配置绑定、五角色实时观测及实际主机仍待验收，不开放生产管理命令。
+
+### U2 原子发布冻结与五角色运行状态候选
+
+- `e0f1dc156fef36c575912545995fe12813d6f41b` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48934517577) 15/15 PASS；[跨 UID 日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48934517577/job/150504488353) U2_REAL_PUBLISH_CROSS_UID_READ_RENDER_AND_STALE_DENIAL、U2_REAL_CONTROLLER_RECORDED_STATUS_CROSS_UID_RENDER 实际 PASS。
+- 新增宿主专用 root Docker observer：固定 local daemon、project label、五角色完整容器 ID/image ID 与 root-owned pin、双观察一致及状态枚举、异常退出/未配置 health 区分；仅 ps/inspect 固定投影，不输出 Config/env/log/命令/ID/image；任一身份、缺失、竞态或输入异常整组 unknown。Docker daemon 权限本质高权限，不宣称 API 由只读 ACL 强制；业务 origin 绝不接触 socket。每60秒候选 timer；root-owned 独立目录原子发布与 Go 三 pin/180s 核验；中文核心服务区不将容器 running 或 Docker health 等同业务可用。
+- 实际五角色 Compose fixture 检查 running/PG health/中继无 health、错误镜像 pin 拒绝、正常停止和真实 broker SIGKILL 异常退出。新增 Go/Python 契约回归。CI 待验；尚未实测此新 publisher 的 systemd 运行/跨 UID 文件链路，实际生产 pin 签发、升级后原子更新、只读挂载及宿主初始化仍 HOLD。无生产操作。

@@ -87,6 +87,7 @@ type opsSummary struct { Name, Value, Detail, Tone, Target string }
 type opsView struct {
     Cloud *cloudResourceView
     CloudController *cloudControllerView
+    CloudRuntime *cloudRuntimeView
 	Freshness, Age string
 	BackupMode string
 	Summary []opsSummary
@@ -212,6 +213,7 @@ func (w Web) serveOps(rw http.ResponseWriter, r *http.Request, v View, authentic
         now:=time.Now()
         v.Ops.Cloud=loadCloudResources(now)
         v.Ops.CloudController=loadCloudController(now)
+        v.Ops.CloudRuntime=loadCloudRuntime(now)
     }
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Content-Security-Policy", adminWorkspaceOpsCSP)

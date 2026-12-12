@@ -59,6 +59,14 @@ def publish(directory=DIRECTORY,state_dir=STATE,node_file=resources.NODE_FILE,bi
     plan.require(os.geteuid()==0 and os.getegid()==resources.READER_GROUP,"cloud_controller_publisher_identity")
     node=resources.node_id(node_file)
     approved=binding(binding_file)
+    data=sample(state_dir,node,approved)
+    plan.require(binding(binding_file)==approved and resources.node_id(node_file)==node,
+                 "cloud_controller_binding_changed")
+    publish_redacted(directory,NAME,data)
+
+def publish_redacted(directory,name,data):
+    plan.require(os.geteuid()==0 and os.getegid()==resources.READER_GROUP
+                 and name in ("controller-status.json","runtime-status.json"),"cloud_status_publisher")
     fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
     temp=None
     try:
@@ -66,14 +74,13 @@ def publish(directory=DIRECTORY,state_dir=STATE,node_file=resources.NODE_FILE,bi
         plan.require(s.st_uid==0 and s.st_gid==resources.READER_GROUP and stat.S_IMODE(s.st_mode)==0o750,
                      "cloud_controller_directory")
         try:
-            old=os.stat(NAME,dir_fd=fd,follow_symlinks=False)
+            old=os.stat(name,dir_fd=fd,follow_symlinks=False)
             plan.require(stat.S_ISREG(old.st_mode) and old.st_uid==0 and old.st_gid==resources.READER_GROUP
                          and old.st_nlink==1 and stat.S_IMODE(old.st_mode)==0o640,"cloud_controller_existing_file")
         except FileNotFoundError:
             pass
-        raw=(json.dumps(sample(state_dir,node,approved),separators=(",",":"))+"\n").encode("ascii")
-        plan.require(len(raw)<=4096 and binding(binding_file)==approved and resources.node_id(node_file)==node,
-                     "cloud_controller_binding_changed")
+        raw=(json.dumps(data,separators=(",",":"))+"\n").encode("ascii")
+        plan.require(0<len(raw)<=4096,"cloud_status_size")
         temp=".status-"+secrets.token_hex(16)
         out=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o640,dir_fd=fd)
         try:
@@ -84,7 +91,7 @@ def publish(directory=DIRECTORY,state_dir=STATE,node_file=resources.NODE_FILE,bi
             os.fsync(out)
         finally:
             os.close(out)
-        os.replace(temp,NAME,src_dir_fd=fd,dst_dir_fd=fd)
+        os.replace(temp,name,src_dir_fd=fd,dst_dir_fd=fd)
         temp=None
         os.fsync(fd)
     finally:

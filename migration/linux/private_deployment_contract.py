@@ -39,7 +39,10 @@ EXTRA_FILES = ("migration/linux/compose.private-admin-candidate.yml",
                "migration/linux/systemd/chezhi-cloud-resources.timer",
                "migration/linux/cloud_controller_publish.py",
                "migration/linux/systemd/chezhi-cloud-controller-publish.service",
-               "migration/linux/systemd/chezhi-cloud-controller-publish.timer", HELPER)
+               "migration/linux/systemd/chezhi-cloud-controller-publish.timer",
+               "migration/linux/cloud_runtime_publish.py",
+               "migration/linux/systemd/chezhi-cloud-runtime-publish.service",
+               "migration/linux/systemd/chezhi-cloud-runtime-publish.timer", HELPER)
 FILES = r.FILES + EXTRA_FILES
 PHONE_HOST = "admin.082515.online"
 SAFE_PATH = re.compile(r"/[A-Za-z0-9._/-]+")

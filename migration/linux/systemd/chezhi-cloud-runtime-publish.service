@@ -1,0 +1,25 @@
+[Unit]
+Description=CheZhi cloud pinned Docker runtime observation
+# Host-only root candidate: Docker API privilege is NOT read-only by ACL.
+[Service]
+Type=oneshot
+User=root
+Group=65532
+UMask=0027
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/chezhi/controller/cloud_runtime_publish.py
+TimeoutStartSec=30s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/chezhi-cloud-runtime-status
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+StandardOutput=null
+StandardError=journal

@@ -50,6 +50,8 @@ jobs:
           grep -Fx 'OnUnitActiveSec=60s' migration/linux/systemd/chezhi-cloud-resources.timer
           systemd-analyze verify migration/linux/systemd/chezhi-cloud-controller-publish.service migration/linux/systemd/chezhi-cloud-controller-publish.timer
           grep -Fx 'ProtectSystem=strict' migration/linux/systemd/chezhi-cloud-controller-publish.service
+          systemd-analyze verify migration/linux/systemd/chezhi-cloud-runtime-publish.service migration/linux/systemd/chezhi-cloud-runtime-publish.timer
+          grep -Fx 'CapabilityBoundingSet=' migration/linux/systemd/chezhi-cloud-runtime-publish.service
       - name: Read-only operational monitoring unit contract
         run: |
           set -euo pipefail

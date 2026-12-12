@@ -48,3 +48,8 @@ func loadCloudController(now time.Time)*cloudControllerView{
 func loadCloudResources(now time.Time)*cloudResourceView{
     return readCloudResources(cloudMetricsDirectory,os.Getenv("CHEZHI_CLOUD_OPS_NODE_ID"),now)
 }
+func loadCloudRuntime(now time.Time)*cloudRuntimeView{
+    return parseCloudRuntime(readCloudSnapshot("/run/chezhi-cloud-runtime-status","runtime-status.json",0),
+        os.Getenv("CHEZHI_CLOUD_OPS_NODE_ID"),os.Getenv("CHEZHI_CLOUD_OPS_DEPLOYMENT_ID"),
+        os.Getenv("CHEZHI_CLOUD_OPS_MANIFEST_SHA256"),now)
+}

@@ -1,0 +1,9 @@
+[Unit]
+Description=Observe pinned CheZhi cloud containers every minute
+[Timer]
+OnBootSec=25s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=chezhi-cloud-runtime-publish.service
+[Install]
+WantedBy=timers.target

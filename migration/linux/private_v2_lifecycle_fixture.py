@@ -185,6 +185,18 @@ print("private_helper_digest_verified")
         ready(ids)
         request(ids)
         print("L4_V2_REAL_FIVE_ROLE_COMPOSE_RUNNING PASS",flush=True)
+        import cloud_runtime_publish as runtime_status
+        pin=dict(deployment_id=identity,manifest_sha256="e"*64,ids=ids,images=image_ids)
+        def observed():
+            return runtime_status.observe(pin,lambda args:run(args,timeout=10))
+        running=observed()
+        require(all(x["state"]=="running" for x in running.values())
+                and running["postgres"]["health"]=="healthy"
+                and running["private-unix"]["health"]=="not_configured","u2_real_runtime_running")
+        wrong=dict(pin,images=dict(image_ids,origin="sha256:"+"f"*64))
+        require(all(x["state"]=="unknown" for x in runtime_status.observe(wrong,lambda args:run(args,timeout=10)).values()),
+                "u2_wrong_image_observation")
+        print("U2_REAL_FIVE_PINNED_CONTAINER_STATES_AND_WRONG_IMAGE_DENIAL PASS",flush=True)
         # Stop the broker first; the same socket must disappear naturally.
         for role in reversed(adoption.ROLES):
             run(["stop",ids[role]],timeout=45)
@@ -194,6 +206,9 @@ print("private_helper_digest_verified")
         require(run(["inspect","--format","{{.State.ExitCode}}",ids["private-unix"]])=="0",
                 "private_v2_broker_graceful_exit")
         print("L4_V2_REAL_ORDERED_STOP_SOCKET_CLEANUP PASS",flush=True)
+        require(all(x==dict(state="exited",health="not_running") for x in observed().values()),
+                "u2_real_runtime_stopped")
+        print("U2_REAL_FIVE_STOPPED_CONTAINER_STATES PASS",flush=True)
         # Reuse exact container IDs, wait for database and origin readiness.
         for role in adoption.ROLES:
             run(["start",ids[role]])
@@ -257,6 +272,11 @@ print("private_helper_digest_verified")
         broker=ids["private-unix"]
         run(["kill","--signal","KILL",broker])
         require(run(["wait",broker])=="137","private_v2_crash_exit")
+        broken=observed()
+        require(broken["private-unix"]==dict(state="failed",health="not_running")
+                and all(broken[r]["state"]=="running" for r in adoption.ROLES if r!="private-unix"),
+                "u2_real_runtime_failed")
+        print("U2_REAL_CRASHED_BROKER_DISTINCT_FROM_RUNNING PASS",flush=True)
         try:
             snapshot()
         except Hold as exc:
