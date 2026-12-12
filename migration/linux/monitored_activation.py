@@ -116,8 +116,8 @@ def activate(state_dir,raw,sig,*,old_review,new_review,compatibility_sha256,
 def verify_publisher_pins(profile,ids,*,node_file,controller_file,runtime_file):
     """Read-only gate for new lifecycle callers after independent activation.
 
-    Existing publishers fail closed when the two pin files disagree. The
-    node identifier remains unchanged. No provision, repair or auto-rotation.
+    Runtime publisher checks both pins; the controller checks its own pin.
+    Both publishers reject the persistent inhibitor. The node remains unchanged. No provision, repair or auto-rotation.
     Callers must also verify the active journal and hold the external fence.
     """
     expected=dict(deployment_id=profile.base["deployment_id"],manifest_sha256=profile.manifest_sha256)
@@ -1048,3 +1048,227 @@ def _verify_host_publication_isolation():
         return True
     finally:
         os.close(fd)
+
+RESTORE_PUBLICATION_SCHEMA="chezhi.monitored.restore-publication.v1"
+_UNIT_INSTALL_ROOT="/usr/local/lib/systemd/system"
+_RESTORE_PROPERTIES=("Id","LoadState","UnitFileState","ActiveState","SubState",
+                     "NeedDaemonReload","Job","FragmentPath","DropInPaths")
+
+def _reviewed_unit_digests(profile):
+    files=m.v.parse(profile.release_raw)["files"]
+    result={u:files["migration/linux/systemd/"+u] for u in PUBLISH_UNITS}
+    require(all(m.nonzero(HEX,x) for x in result.values()),"monitored_restore_unit_digests")
+    return result
+
+def _verify_restore_permit(raw,sig,key,pin,context,now):
+    require(isinstance(raw,bytes) and 0<len(raw)<=4096,"monitored_restore_permit_size")
+    m.trust.verify_signature(raw,sig,key,pin)
+    data=m.v.parse(raw)
+    fields=(*HANDOFF_FIELDS,"units_sha256")
+    require(exact_keys(context,fields)
+            and exact_keys(data,("schema",*fields,"issued_at","expires_at"))
+            and data["schema"]==RESTORE_PUBLICATION_SCHEMA
+            and all(data[k]==context[k] for k in fields),"monitored_restore_permit_binding")
+    issued,expires=data["issued_at"],data["expires_at"]
+    require(type(issued) is int and type(expires) is int and type(now) is int
+            and 0<issued<=now<expires<2**63 and expires-issued<=900,"monitored_restore_permit_time")
+    return data
+
+def _verify_installed_units(root,digests):
+    require(exact_keys(digests,PUBLISH_UNITS),"monitored_restore_unit_set")
+    path=Path(root)
+    require(path.resolve(strict=True)==path,"monitored_restore_unit_path")
+    for parent in (path,*path.parents):
+        s=parent.lstat()
+        require(stat.S_ISDIR(s.st_mode) and s.st_uid==s.st_gid==0
+                and not s.st_mode&0o022,"monitored_restore_unit_directory")
+    for unit in PUBLISH_UNITS:
+        target=path/unit
+        raw=m.trust.read_regular(target,65536)
+        s=target.lstat()
+        require(stat.S_ISREG(s.st_mode) and s.st_uid==s.st_gid==0
+                and stat.S_IMODE(s.st_mode)==0o644 and s.st_nlink==1
+                and m.trust.sha(raw)==digests[unit],"monitored_restore_unit_bytes")
+    return True
+
+def _restore_unit_show(unit):
+    require(unit in PUBLISH_UNITS,"monitored_restore_unit_name")
+    result=subprocess.run(["/usr/bin/systemctl","--system","show","--all",
+        "--property="+",".join(_RESTORE_PROPERTIES),"--",unit],
+        env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LC_ALL":"C"},
+        stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+        timeout=10,check=True)
+    require(len(result.stdout)<=4096,"monitored_restore_show_size")
+    return result.stdout.decode("utf-8")
+
+def _verify_restored_unit(unit,raw):
+    require(unit in PUBLISH_UNITS and isinstance(raw,str) and len(raw)<=4096,
+            "monitored_restore_show")
+    data={}
+    for line in raw.splitlines():
+        key,sep,value=line.partition("=")
+        require(sep=="=" and key in _RESTORE_PROPERTIES and key not in data,
+                "monitored_restore_show_properties")
+        data[key]=value
+    require(exact_keys(data,_RESTORE_PROPERTIES) and data["Id"]==unit
+            and data["LoadState"]=="loaded"
+            and data["FragmentPath"]==str(Path(_UNIT_INSTALL_ROOT)/unit)
+            and data["DropInPaths"]=="" and data["NeedDaemonReload"]=="no"
+            and data["Job"] in ("","0")
+            and data["UnitFileState"] in ("static","disabled","enabled")
+            and data["ActiveState"]=="inactive" and data["SubState"]=="dead",
+            "monitored_restore_unit_not_reviewed_or_inactive")
+    return True
+
+def _remove_masks_at(directory,*,authorize):
+    """Forward-only unmask of exact root masks. Inhibitor stays in place."""
+    _trusted_root_directory(directory)
+    require(os.geteuid()==0 and os.getegid()==0 and authorize() is True,
+            "monitored_restore_mask_authority")
+    before={u:_mask_state_at(directory,u) for u in PUBLISH_UNITS}
+    # Services first. Timers remain masked as long as possible.
+    for unit in sorted(PUBLISH_UNITS,key=lambda u:u.endswith(".timer")):
+        require(authorize() is True and _mask_state_at(directory,unit)==before[unit],
+                "monitored_restore_mask_changed")
+        if before[unit] is not None:
+            os.unlink(unit,dir_fd=directory)
+        os.fsync(directory)
+        require(_mask_state_at(directory,unit) is None,"monitored_restore_mask_present")
+    require(authorize() is True and all(_mask_state_at(directory,u) is None for u in PUBLISH_UNITS),
+            "monitored_restore_masks_final")
+    return True
+
+def _restore_systemd_units(digests,authorize):
+    """Restore loaded reviewed units, not enable or start timers."""
+    path=Path(_MASK_ROOT)
+    require(path.resolve(strict=True)==path,"monitored_restore_mask_path")
+    for parent in (path,*path.parents):
+        s=parent.lstat()
+        require(stat.S_ISDIR(s.st_mode) and s.st_uid==s.st_gid==0
+                and not s.st_mode&0o022,"monitored_restore_mask_directory")
+    fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        def gate():
+            require(authorize() is True and os.path.samestat(os.fstat(fd),path.lstat())
+                    and _verify_installed_units(_UNIT_INSTALL_ROOT,digests) is True,
+                    "monitored_restore_units_gate")
+            return True
+        gate()
+        _remove_masks_at(fd,authorize=gate)
+        gate()
+        _fixed_systemd_effect("daemon-reload")
+        for _ in range(2):
+            gate()
+            require(all(_mask_state_at(fd,u) is None for u in PUBLISH_UNITS),
+                    "monitored_restore_mask_reappeared")
+            for unit in PUBLISH_UNITS:
+                _verify_restored_unit(unit,_restore_unit_show(unit))
+        return gate()
+    finally:
+        os.close(fd)
+
+def _verify_restored_systemd(digests):
+    for _ in range(2):
+        require(_verify_installed_units(_UNIT_INSTALL_ROOT,digests) is True,
+                "monitored_restore_installed_units")
+        for unit in PUBLISH_UNITS:
+            _verify_restored_unit(unit,_restore_unit_show(unit))
+    return True
+
+def _release_publication_inhibitor_at(directory,*,authorize):
+    """Last effect only. No implicit recreation or retry after visible unlink."""
+    _trusted_root_directory(directory)
+    require(os.geteuid()==0 and os.getegid()==0 and authorize() is True
+            and _verify_publication_inhibitor_at(directory) is True,
+            "monitored_restore_release_authority")
+    name=Path(controller.INHIBITOR).name
+    s=os.stat(name,dir_fd=directory,follow_symlinks=False)
+    require(authorize() is True and _verify_publication_inhibitor_at(directory) is True
+            and os.path.samestat(s,os.stat(name,dir_fd=directory,follow_symlinks=False)),
+            "monitored_restore_inhibitor_changed")
+    os.unlink(name,dir_fd=directory)
+    os.fsync(directory)
+    try:
+        os.stat(name,dir_fd=directory,follow_symlinks=False)
+    except FileNotFoundError:
+        return True
+    require(False,"monitored_restore_inhibitor_present")
+
+def restore_publication_host(raw,sig,*,old_review,new_review,compatibility_sha256,
+                             expected,activation_id,anchor,install_permit,upgrade_permit,
+                             operator_key,ids,review_report_sha256,restore_permit,
+                             observe_inventory,live_check,fence_check):
+    """Separately authorized release after completed handoff, no CLI.
+
+    Fixed host locations; marker remains until all unit and live gates pass.
+    No timer start, enable, rollback, or recovery of absent inhibitor.
+    """
+    old_review,new_review=dict(old_review),dict(new_review)
+    expected,ids=copy.deepcopy(expected),dict(ids)
+    old,new,transition,_=upgrade.transition(old_review,new_review,compatibility_sha256)
+    require(exact_keys(expected,driver.CONTEXT) and m.nonzero(IDENTITY,activation_id)
+            and callable(observe_inventory) and callable(live_check),"monitored_restore_parameters")
+    digests=_reviewed_unit_digests(new)
+    permit_raw,permit_sig=restore_permit
+    with _host_mutation_fence(fence_check) as locked:
+        fd=_open_host_pin_directory()
+        try:
+            with txn.locked(controller.STATE) as journal:
+                current=journal.read()
+                uid=expected["transaction_id"]
+                record=txn.archive_record(journal.directory,uid)
+                require(current is not None and record is not None
+                        and record["phase"]=="committed" and record["operation"]=="upgrade",
+                        "monitored_restore_activation_required")
+                proposed=dict(schema=txn.SCHEMA,transaction_id=activation_id,
+                    deployment_id=new.base["deployment_id"],manifest_sha256=new.manifest_sha256,
+                    operation="activate_upgrade",phase="committed",previous_transaction_id=uid,
+                    receipts=[dict(step="verify_active_release",evidence_sha256=txn.record_digest(
+                        [record,activation_id,new.manifest_sha256,m.trust.sha(raw)]))])
+                require(current==proposed,"monitored_restore_activation_binding")
+                context,_,after=_handoff_context(old,new,expected,current,raw,ids)
+                context["units_sha256"]=txn.record_digest(digests)
+                def authorized():
+                    require(locked() is True and _verify_publication_inhibitor_at(fd) is True,
+                            "monitored_restore_isolation")
+                    _verify_restore_permit(permit_raw,permit_sig,operator_key,
+                        old_review["operator_pin"],context,int(time.time()))
+                    txn.require_backup_clear(journal.directory)
+                    require(journal.read()==current and
+                            upgrade.transition(old_review,new_review,compatibility_sha256)[:3]==(old,new,transition)
+                            and m.verify_directories() is True and snapshots_absent() is True,
+                            "monitored_restore_live_boundary")
+                    data=verify_lineage(journal,current,record,raw,sig,old=old,new=new,transition=transition,
+                        expected=expected,anchor=anchor,install_permit=install_permit,
+                        upgrade_permit=upgrade_permit,operator_key=operator_key,
+                        operator_pin=old_review["operator_pin"],review_key=new_review["key"],
+                        review_pin=new_review["review_pin"],ids=ids,review_report_sha256=review_report_sha256)
+                    report=m.verify_inventory(new,*observe_inventory())
+                    require(report["lifecycle"]=="running" and report["container_ids"]==ids,
+                            "monitored_restore_inventory")
+                    candidate=upgrade.pin_candidate(old,new,expected["old_ids"],report,record)
+                    require(live_check(copy.deepcopy(data),copy.deepcopy(candidate)) is True
+                            and m.verify_inventory(new,*observe_inventory())==report
+                            and journal.read()==current and snapshots_absent() is True
+                            and controller.resources.node_id(controller.resources.NODE_FILE)==new.data["node_id"]
+                            and _read_root_pin_at(fd,_PIN_NAMES[0])==after["runtime"]
+                            and _read_root_pin_at(fd,_PIN_NAMES[1])==after["controller"]
+                            and locked() is True and _verify_publication_inhibitor_at(fd) is True,
+                            "monitored_restore_live_changed")
+                    _verify_restore_permit(permit_raw,permit_sig,operator_key,
+                        old_review["operator_pin"],context,int(time.time()))
+                    return True
+                authorized()
+                require(_restore_systemd_units(digests,authorized) is True,"monitored_restore_systemd")
+                def release_gate():
+                    require(authorized() is True and _verify_restored_systemd(digests) is True
+                            and authorized() is True,"monitored_restore_release_gate")
+                    return True
+                require(_release_publication_inhibitor_at(fd,authorize=release_gate) is True,
+                        "monitored_restore_release")
+                require(locked() is True and controller.require_publication_unblocked() is True,
+                        "monitored_restore_final")
+                return dict(activation_id=activation_id,manifest_sha256=new.manifest_sha256,
+                            publication_authorized=True,timers_started=False)
+        finally:
+            os.close(fd)
