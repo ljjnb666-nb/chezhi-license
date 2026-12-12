@@ -576,9 +576,23 @@ def handoff_host(raw,sig,*,old_review,new_review,compatibility_sha256,
     """
     require(os.geteuid()==0 and os.getegid()==0 and callable(fence_check),
             "monitored_host_handoff_root")
+    require(fence_check() is True,"monitored_host_handoff_external_fence")
+    with controller.publication_fence(exclusive=True) as publication_locked:
+        return _handoff_host_locked(raw,sig,old_review=old_review,new_review=new_review,
+            compatibility_sha256=compatibility_sha256,expected=expected,activation_id=activation_id,
+            anchor=anchor,install_permit=install_permit,upgrade_permit=upgrade_permit,
+            operator_key=operator_key,ids=ids,review_report_sha256=review_report_sha256,
+            handoff_permit=handoff_permit,observe_inventory=observe_inventory,live_check=live_check,
+            fence_check=fence_check,publication_locked=publication_locked)
+
+def _handoff_host_locked(raw,sig,*,old_review,new_review,compatibility_sha256,
+                         expected,activation_id,anchor,install_permit,upgrade_permit,
+                         operator_key,ids,review_report_sha256,handoff_permit,
+                         observe_inventory,live_check,fence_check,publication_locked):
     def isolated():
-        require(fence_check() is True and verify_systemd_isolation() is True
-                and fence_check() is True,"monitored_host_handoff_fence")
+        require(publication_locked() is True and fence_check() is True
+                and verify_systemd_isolation() is True and fence_check() is True
+                and publication_locked() is True,"monitored_host_handoff_fence")
         return True
     require(isolated() is True,"monitored_host_handoff_isolation")
     fd=_open_host_pin_directory()
