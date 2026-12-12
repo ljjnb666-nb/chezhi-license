@@ -693,3 +693,70 @@ class MonitoredActivationTests(unittest.TestCase):
         self.assertEqual(events,[("acquire",a.OPERATION_FENCE),("acquire",a.controller.FENCE),
             ("release",a.controller.FENCE),("release",a.OPERATION_FENCE)])
         print("U3_MONITORED_HOST_INSTALL_LOCK_ORDER_AND_LOST_FENCE PASS")
+
+    def test_fixed_host_operation_upgrade_activation_fence_and_callbacks(self):
+        from contextlib import contextmanager
+        active=[]
+        external=[True]
+        effects=[]
+        @contextmanager
+        def fence(path=a.controller.FENCE,*,exclusive=False):
+            self.assertTrue(exclusive)
+            active.append(path)
+            try:
+                yield lambda:path in active
+            finally:
+                self.assertEqual(active.pop(),path)
+        def callback(*args,**kwargs):
+            self.assertEqual(active,[a.OPERATION_FENCE,a.controller.FENCE])
+            effects.append("callback")
+            return "result"
+        def loses_fence(*args):
+            external[0]=False
+            effects.append("lost")
+            return True
+        def exercise(state_dir,*args,**kw):
+            self.assertEqual(state_dir,a.controller.STATE)
+            self.assertEqual(active,[a.OPERATION_FENCE,a.controller.FENCE])
+            self.assertEqual(kw["observe_inventory"](),"result")
+            self.assertEqual(kw["directory_check"](),True)
+            check_name="live_check" if "live_check" in kw else "live_trust"
+            with self.assertRaises(Hold):
+                kw[check_name]()
+            with self.assertRaises(Hold):
+                kw["observe_inventory"]()
+            return "fixture"
+        common=dict(observe_inventory=callback,fence_check=lambda:external[0])
+        with patch.object(a.os,"geteuid",return_value=0), \
+             patch.object(a.os,"getegid",return_value=0), \
+             patch.object(a.controller,"publication_fence",side_effect=fence), \
+             patch.object(a.m,"verify_directories",return_value=True), \
+             patch.object(a.operations,"execute",side_effect=exercise) as run_op, \
+             patch.object(a.upgrade,"execute",side_effect=exercise) as run_up, \
+             patch.object(a,"activate",side_effect=exercise) as run_act:
+            self.assertEqual(a.operation_host(*self.install_permit,self.key,self.old_review["operator_pin"],
+                self.install_ctx,review=self.old_review,anchor=self.anchor,install_permit=self.install_permit,
+                ids=self.old_ids,action=callback,observe_boundary=callback,live_trust=loses_fence,
+                resume=True,**common),"fixture")
+            self.assertTrue(run_op.call_args.kwargs["resume"])
+            self.assertEqual(active,[])
+            external[0]=True
+            self.assertEqual(a.upgrade_host(*self.upgrade_permit,self.key,self.old_review["operator_pin"],
+                self.expected,old_review=self.old_review,new_review=self.new_review,
+                compatibility_sha256="f"*64,anchor=self.anchor,install_permit=self.install_permit,
+                render=callback,action=callback,switch=callback,live_trust=loses_fence,
+                healthy=callback,no_writers=callback,pair_capture=callback,pair_observe=callback,
+                resume=True,**common),"fixture")
+            self.assertTrue(run_up.call_args.kwargs["resume"])
+            self.assertEqual(active,[])
+            external[0]=True
+            self.assertEqual(a.activate_host(self.raw,self.sig,old_review=self.old_review,
+                new_review=self.new_review,compatibility_sha256="f"*64,expected=self.expected,
+                activation_id=self.aid,anchor=self.anchor,install_permit=self.install_permit,
+                upgrade_permit=self.upgrade_permit,operator_key=self.key,ids=self.ids,
+                review_report_sha256=self.report,live_check=loses_fence,**common),"fixture")
+            self.assertEqual(active,[])
+            self.assertEqual(effects,["callback","lost"]*3)
+            for call in (run_op,run_up,run_act):
+                self.assertEqual(call.call_count,1)
+        print("U3_MONITORED_FIXED_HOST_MUTATION_BRIDGES_AND_LOST_FENCE PASS")
