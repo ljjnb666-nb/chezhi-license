@@ -141,3 +141,28 @@ class MonitoredActivationTests(unittest.TestCase):
                     a.verify_publisher_pins(self.new,self.ids,node_file="node",
                         controller_file="controller",runtime_file="runtime")
         print("U3_MONITORED_ACTIVATION_MIXED_PUBLISHER_PIN_DENIAL PASS")
+
+    def test_runtime_first_handoff_prefixes(self):
+        old=dict(deployment_id=self.dep,manifest_sha256=self.old.manifest_sha256)
+        new=dict(deployment_id=self.dep,manifest_sha256=self.new.manifest_sha256)
+        old_r=dict(old,ids=self.old_ids,images=self.old.images)
+        new_r=dict(new,ids=self.ids,images=self.new.images)
+        def observe():
+            return a.observe_handoff(self.old,self.new,self.old_ids,self.ids,
+                node_file="node",controller_file="controller",runtime_file="runtime")
+        with patch.object(a.controller.resources,"node_id",return_value=self.old.data["node_id"]):
+            for c,r,state in ((old,old_r,"old"),(old,new_r,"runtime_replaced"),(new,new_r,"new")):
+                with patch.object(a.controller,"binding",return_value=c), \
+                     patch.object(a.runtime,"read_pin",return_value=r):
+                    self.assertEqual(observe(),state)
+            for c,r in ((new,old_r),(new,dict(new_r,ids=self.old_ids)),
+                        (old,dict(new_r,images=self.old.images))):
+                with patch.object(a.controller,"binding",return_value=c), \
+                     patch.object(a.runtime,"read_pin",return_value=r),self.assertRaises(Hold):
+                    observe()
+            with patch.object(a.controller,"binding",return_value=old), \
+                 patch.object(a.runtime,"read_pin",side_effect=[old_r,new_r]),self.assertRaises(Hold):
+                observe()
+        with patch.object(a.controller.resources,"node_id",return_value="wrong"),self.assertRaises(Hold):
+            observe()
+        print("U3_MONITORED_HANDOFF_PREFIX_AND_CHANGED_READ_DENIAL PASS")
