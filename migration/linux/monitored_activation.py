@@ -1441,10 +1441,22 @@ def _timer_state(unit,raw):
                     ("active","waiting"),("active","running"),("active","elapsed")),
                 "monitored_timer_state")
         return data["UnitFileState"],data["ActiveState"]
-    require(data["UnitFileState"]=="static" and
-            (data["ActiveState"],data["SubState"]) in (("inactive","dead"),("activating","start")),
+    require(data["UnitFileState"]=="static","monitored_timer_service_state")
+    state=(data["ActiveState"],data["SubState"])
+    if state==("inactive","dead") and data["Job"] in ("","0"):
+        return None
+    # An immediately triggered Type=oneshot service can be starting or
+    # finishing when StartUnit(timer) returns. Observe these finite
+    # transitions without treating them as completion. Failed, killed,
+    # masked, unexpected persistent active states are not accepted.
+    require(state in (("inactive","dead"),("activating","start-pre"),
+                      ("activating","start"),("activating","start-post"),
+                      ("deactivating","stop"),("deactivating","stop-sigterm"),
+                      ("deactivating","stop-post"),("deactivating","final-sigterm"))
+            and (data["Job"] in ("","0") or
+                 (data["Job"].isascii() and data["Job"].isdigit())),
             "monitored_timer_service_state")
-    return None
+    return "settling"
 
 def _timer_effect(operation,unit):
     require(operation in ("enable","start") and unit in _TIMER_UNITS,"monitored_timer_effect_scope")
@@ -1458,13 +1470,22 @@ def _resume_timers(digests,*,authorize,show=_restore_unit_show,effect=_timer_eff
     def snapshot():
         require(authorize() is True and _verify_installed_units(_UNIT_INSTALL_ROOT,digests) is True,
                 "monitored_timer_live_gate")
-        result={}
-        for unit in PUBLISH_UNITS:
-            state=_timer_state(unit,show(unit))
-            if unit in _TIMER_UNITS:
-                result[unit]=state
-        require(authorize() is True,"monitored_timer_live_changed")
-        return result
+        deadline=time.monotonic()+35
+        while True:
+            result={}
+            settling=False
+            for unit in PUBLISH_UNITS:
+                state=_timer_state(unit,show(unit))
+                if unit in _TIMER_UNITS:
+                    result[unit]=state
+                elif state=="settling":
+                    settling=True
+            require(authorize() is True and _verify_installed_units(_UNIT_INSTALL_ROOT,digests) is True,
+                    "monitored_timer_live_changed")
+            if not settling:
+                return result
+            require(time.monotonic()<deadline,"monitored_timer_service_settle_timeout")
+            time.sleep(.2)
     for unit in _TIMER_UNITS:
         before=snapshot()
         if before[unit][0]=="disabled":

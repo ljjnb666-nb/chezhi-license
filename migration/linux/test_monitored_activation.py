@@ -1012,3 +1012,45 @@ class MonitoredActivationTests(unittest.TestCase):
             self.assertTrue(op.verify_history(j,activated,self.new,ctx,self.ids,self.anchor,
                 activation_check=lambda journal,record:record==activated))
         print("U3_MONITORED_POST_ACTIVATION_HISTORY_REQUIRED_BEFORE_EFFECT PASS")
+
+    def test_timer_service_transitions_are_bounded_and_not_completion(self):
+        states=dict.fromkeys(a._TIMER_UNITS,("enabled","inactive"))
+        service=next(u for u in a.PUBLISH_UNITS if u.endswith(".service"))
+        sequence=[]
+        effects=[]
+        def props(unit,enabled,active,sub,job=""):
+            values=dict(Id=unit,LoadState="loaded",UnitFileState=enabled,
+                ActiveState=active,SubState=sub,NeedDaemonReload="no",Job=job,
+                FragmentPath=str(Path(a._UNIT_INSTALL_ROOT)/unit),DropInPaths="")
+            return "\n".join(k+"="+v for k,v in values.items())
+        def show(unit):
+            if unit in states:
+                enabled,active=states[unit]
+                return props(unit,enabled,active,"waiting" if active=="active" else "dead")
+            if unit==service and sequence:
+                active,sub,job=sequence.pop(0)
+                return props(unit,"static",active,sub,job)
+            return props(unit,"static","inactive","dead")
+        def effect(operation,unit):
+            self.assertEqual(operation,"start")
+            self.assertFalse(sequence)
+            effects.append(unit)
+            states[unit]=("enabled","active")
+            sequence.extend([("inactive","dead","12"),("activating","start","12"),
+                             ("deactivating","stop-sigterm","12"),("inactive","dead","")])
+        with patch.object(a,"_verify_installed_units",return_value=True), \
+             patch.object(a.time,"sleep"):
+            self.assertTrue(a._resume_timers({},authorize=lambda:True,show=show,effect=effect))
+            self.assertEqual(effects,list(a._TIMER_UNITS))
+            self.assertFalse(sequence)
+            def stuck(unit):
+                return props(unit,"static","activating","start","12") if unit==service else show(unit)
+            with patch.object(a.time,"monotonic",side_effect=[0,36]):
+                with self.assertRaisesRegex(Hold,"monitored_timer_service_settle_timeout"):
+                    a._resume_timers({},authorize=lambda:True,show=stuck,effect=effect)
+            self.assertEqual(effects,list(a._TIMER_UNITS))
+        for active,sub in (("failed","failed"),("active","exited"),("deactivating","stop-sigkill")):
+            with self.assertRaisesRegex(Hold,"monitored_timer_service_state"):
+                a._timer_state(service,props(service,"static",active,sub))
+        self.assertIsNone(a._timer_state(service,props(service,"static","inactive","dead")))
+        print("U3_MONITORED_TIMER_TRANSIENT_SETTLE_TIMEOUT_AND_FAILURE_DENIAL PASS")

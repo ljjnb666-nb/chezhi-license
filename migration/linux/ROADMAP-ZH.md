@@ -257,3 +257,10 @@
 - `74674be` CI #741 14/15；唯一失败 compose-service-images，实际 traceback 为 `hosted_systemd_unit_parent`。Ubuntu runner 缺 /usr/local/lib/systemd，尚未进入真实 systemd 升级流程；之前真实 monitored 安装、发布器及 mTLS 通过。
 - 只在原 GitHub-hosted 隔离夹具内，经 root:root、非组/其他用户可写、无符号链接路径核验，逐级补建固定 /usr/local/lib/systemd 和 system。已存在目录只验证不修改，新增目录记录并逆序清理。不改变生产固定路径或签名、安全校验。
 - 失败时保留受限 PASS 标记和有界 traceback，便于定位后续真实门禁；不跳过测试或降低 CI 标准。新批次 CI 待验。
+
+### CI #742 定时器真实启动观测修正
+
+- `3a4c9b4` CI #742 14/15；真实固定目录、signed unit install/load、mask/drain、PG18 pair/rehearsal、lost switch/no replay、signed restore/committed receipt 已出现 PASS。失败发生于启动 timer 后的 `monitored_timer_service_state`，原日志未保存具体 unit 属性，不能断定是瞬时状态还是实际 service failure。
+- 对已签名 static oneshot，允许观察有限启动/正常退出过渡态（含尚在排队的 inactive），最多 35 秒等待 inactive/dead 且无 job；反复验证授权和签名配置，未完成不得继续下一个 timer 操作。failed、异常持久 active、kill 状态继续 HOLD，不把过渡态当作成功，不重放 enable/start。新增状态前缀、超时及明确失败回归。
+- hosted fixture 在 cleanup 前打印四个固定 unit 的脱敏 manager 属性、Result/ExecMainStatus 与受限 Python 错误代码；不打印 journal 原文、环境、命令行或密钥。实际服务执行失败若仍出现，继续据诊断定位，不放宽配置、身份或发布验收。
+- 新批次待 CI。真实 timer-driven publication 尚未通过，不能宣布第 14 项完成；生产服务器、手机、客户端及 main 未修改。

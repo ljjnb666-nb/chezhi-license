@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+import sys
+import re
 import time
 
 import cloud_controller_publish as ctl
@@ -164,6 +166,10 @@ def hosted_systemd(root,review,profile,journal,pins):
             _systemctl("stop",*_TIMERS)
             _systemctl("stop",*(u for u in a.PUBLISH_UNITS if u.endswith(".service")))
         yield fence,drain_timers
+    except Exception:
+        if manager_touched:
+            _diagnose_units()
+        raise
     finally:
         # Never silently erase an unexpected mask or override. All fixed
         # paths were proven absent before creation on this disposable VM.
@@ -231,3 +237,42 @@ def verify_timer_publication(profile):
     for unit in a.PUBLISH_UNITS:
         print(a._restore_unit_show(unit),flush=True)
     require(False,"hosted_systemd_timer_publication_timeout")
+
+def _diagnose_units():
+    """Report fixed unit properties before fixture cleanup changes them.
+
+    Never dump environment, command-line arguments, journal payloads or
+    secrets. Only recognized Python exception codes are retained.
+    """
+    properties=("Id","LoadState","UnitFileState","ActiveState","SubState",
+                "NeedDaemonReload","Job","FragmentPath","DropInPaths",
+                "Result","ExecMainCode","ExecMainStatus")
+    for unit in a.PUBLISH_UNITS:
+        try:
+            values=_systemctl("show","--all","--property="+",".join(properties),"--",unit)
+            for line in values.splitlines():
+                key,sep,value=line.partition("=")
+                if sep=="=" and key in properties:
+                    # Paths and job IDs here are only fixed manager metadata;
+                    # redact unknown values rather than echo arbitrary text.
+                    if key in ("FragmentPath","DropInPaths"):
+                        value="empty" if not value else ("reviewed" if key=="FragmentPath"
+                            and value==str(_UNIT/unit) else "unexpected")
+                    elif not re.fullmatch(r"[a-zA-Z0-9_. -]{0,160}",value):
+                        value="unexpected"
+                    print("U3_SYSTEMD_DIAG "+unit+" "+key+"="+value,file=sys.stderr,flush=True)
+            if unit.endswith(".service"):
+                result=subprocess.run(["/usr/bin/journalctl","--boot","--unit="+unit,
+                    "--no-pager","--output=cat","--lines=40"],env=_ENV,
+                    stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                    timeout=10,check=False)
+                if len(result.stdout)<=32768:
+                    for line in result.stdout.decode(errors="replace").splitlines():
+                        match=re.fullmatch(r"(?:compose_plan\\.Hold: ([a-z0-9_]+)|"
+                            r"(PermissionError|FileNotFoundError|OSError): \\[Errno ([0-9]+)\\].*|"
+                            r"ModuleNotFoundError: No module named '([a-zA-Z0-9_.]+)')",line)
+                        if match:
+                            print("U3_SYSTEMD_DIAG "+unit+" python_error="+
+                                  " ".join(x for x in match.groups() if x),file=sys.stderr,flush=True)
+        except (OSError,ValueError,subprocess.SubprocessError):
+            print("U3_SYSTEMD_DIAG "+unit+" unavailable",file=sys.stderr,flush=True)
