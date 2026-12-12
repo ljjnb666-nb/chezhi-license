@@ -164,3 +164,9 @@
 - 两个实际 publisher 持同一预置 root:root 0400 空文件的共享 flock，覆盖采样及原子发布；handoff_host 持独占 flock 并保持原外部 Compose fence 与持久 mask/drain 门禁。锁文件固定 /etc/chezhi/cloud-publication.lock，缺失、权限错误、竞争或 inode 替换即 HOLD，不自动创建或清理。root 预置与安装验收仍需接线，不得在已运行主机直接替换签名 host 文件。
 - Linux 真实内核 flock 回归：共享并行、排斥独占、独占拒绝共享、关闭后失效、inode 更换拒绝。非 root 测试模拟属主；CI 中原真实容器和跨 UID 发布 fixture 显式预置独立测试锁。新 CI 待验。
 - 这是合作式发布锁，不阻止任意 root 或未接入锁的 Docker/Compose 调用；外部 host fence 仍必须独立验证。实际 mask 建立/恢复、锁预置生产契约、真实升级+配对恢复及升级后签名启停尚未完成；无生产执行，手机代码不变。
+
+### U3 共享互斥回归修复
+
+- `2be8cf0` [CI #698](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48970526468) 13/15，compose-loopback-contract 在测试结束后脱离模拟 root 身份，触发正确的 identity HOLD 而非测试期待的缺失文件错误；compose-service-images 的 monitored_install_fixture 遗漏新预置锁参数，真实签名安装后 owner page 发布失败。
+- 修复测试：分别验证非 root 拒绝和 root 视角缺失文件拒绝；修复真实 monitored 安装 fixture 显式预置 root:root 0400 空锁并传给两种发布器。新增实际 root 持独占锁时两个真实 publisher 入口均须因竞争拒绝的测试，之后继续原真实容器和 mTLS 页面验收。生产权限检查、签名、性能门禁不变；不创建生产锁路径。
+- 本轮优先修复 CI，不进入新的生产运维能力。新 CI 待验；生产锁预置及实际隔离/恢复仍待开发。手机及实际主机不变。
