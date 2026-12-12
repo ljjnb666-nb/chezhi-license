@@ -38,7 +38,7 @@ def verify_operations(root,settings,installation,ids,source,env,here):
     # Inputs only to the isolated root test subprocess; private key is never
     # serialized or logged. The original ephemeral key remains in the fixture.
     result=subprocess.run(["/usr/bin/sudo","-n","/usr/bin/python3","-B",str(here/"monitored_operation_fixture.py"),str(root)],
-        input=json.dumps(config).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=210)
+        input=json.dumps(config).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=540)
     if result.returncode:
         print(result.stderr.decode(errors="replace")[-2000:],flush=True)
         require(False,"monitored_operation_fixture_rc_"+str(result.returncode))
@@ -242,9 +242,9 @@ def run_operations(root,cfg,review,profile):
         previous=expected["transaction_id"]
         # Real root publisher observes the SAME journal without a second chown.
         node=root/"monitored-publication/node"
-        binding=root/"monitored-publication/binding"
-        pin=root/"monitored-publication/pin"
-        fence=root/"monitored-publication/publication.lock"
+        binding=root/"monitored-publication/cloud-controller-binding.json"
+        pin=root/"monitored-publication/cloud-runtime-binding.json"
+        fence=root/"monitored-publication/cloud-publication.lock"
         # Reuse the exact lock provisioned by the installation fixture;
         # never fall back to the production path or recreate the inode.
         with ctl.publication_fence(fence,exclusive=True) as locked:
@@ -265,6 +265,8 @@ def run_operations(root,cfg,review,profile):
                 for x in state["roles"].values()),"monitored_operation_fixture_publication")
         print("U3_REAL_MONITORED_SIGNED_"+operation.upper()+"_SAME_IDS_NO_REPLAY_AND_PUBLICATION PASS",flush=True)
         print("U3_REAL_MONITORED_SIGNED_"+operation.upper()+"_LOST_EFFECT_EXPLICIT_RESUME PASS",flush=True)
+    from monitored_upgrade_fixture import verify_upgrade
+    verify_upgrade(root,cfg,review,profile,previous,system_id,run)
 
 if __name__=="__main__":
     require(len(sys.argv)==2,"monitored_operation_fixture_args")
