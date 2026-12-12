@@ -85,6 +85,7 @@ type opsDisplayEvent struct{ Time, Service, Category, Advice string }
 type opsResource struct { Name, Value string; Percent int; Known bool }
 type opsSummary struct { Name, Value, Detail, Tone, Target string }
 type opsView struct {
+    Cloud *cloudResourceView
 	Freshness, Age string
 	BackupMode string
 	Summary []opsSummary
@@ -206,6 +207,9 @@ func (w Web) serveOps(rw http.ResponseWriter, r *http.Request, v View, authentic
 	v.LeaseHistoryEnabled = w.leaseHistoryEnabled(r)
 	v.OfflineIssuance = w.offlineIssuanceNav(r,v.Principal.Role)
 	v.Ops = opsPresentation(snapshot, v.Now, hours, kind)
+    if web.CloudAdminUI {
+        v.Ops.Cloud=loadCloudResources(time.Now())
+    }
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Content-Security-Policy", adminWorkspaceOpsCSP)
 	if err := page.Execute(rw, v); err != nil {

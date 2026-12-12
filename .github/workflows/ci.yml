@@ -42,6 +42,12 @@ jobs:
           CHEZHI_REQUIRE_REAL_HOST_METRICS=1 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/linux -p test_cloud_host_resources.py -v
           PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/cloud_host_resources.py --node-id bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb > "$RUNNER_TEMP/cloud-host-sample.json"
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schema"]=="chezhi.cloud.host-resources.v1" and d["node_id"]=="b"*32' "$RUNNER_TEMP/cloud-host-sample.json"
+      - name: Cloud resource timer candidate contract
+        run: |
+          systemd-analyze verify migration/linux/systemd/chezhi-cloud-resources.service migration/linux/systemd/chezhi-cloud-resources.timer
+          grep -Fx 'User=65530' migration/linux/systemd/chezhi-cloud-resources.service
+          grep -Fx 'Group=65532' migration/linux/systemd/chezhi-cloud-resources.service
+          grep -Fx 'OnUnitActiveSec=60s' migration/linux/systemd/chezhi-cloud-resources.timer
       - name: Read-only operational monitoring unit contract
         run: |
           set -euo pipefail
@@ -420,6 +426,33 @@ jobs:
           CGO_ENABLED=0 go build -tags cloud_admin_ui -trimpath -o bin/chezhi-cloud-ui-linux-amd64 ./cmd/chezhi-server
           CHEZHI_UI_FIXTURE_DIR="$RUNNER_TEMP/cloud-ui-fixtures" go test -tags cloud_admin_ui -run '^(TestAdminUIAcceptanceFixtures|TestCloudAdminUIEdition|TestOpsOwnerSessionBoundary|TestAdminSectionsAndIssuedKeyIsolation|TestOperationalUIMode)$' -count=1 ./cmd/chezhi-server
           timeout 300s .ci-venv/bin/python tests/http/admin_ui_acceptance.py ./bin/chezhi-cloud-ui-linux-amd64 "$RUNNER_TEMP/cloud-ui-fixtures" "$RUNNER_TEMP/cloud-ui-evidence" --cloud
+      - name: Actual host resource publish and non-writable Go reader
+        run: |
+          set -euo pipefail
+          go test -tags cloud_admin_ui -run '^TestCloudResourceContract$' -count=1 ./cmd/chezhi-server
+          work="$(mktemp -d /tmp/chezhi-cloud-metrics-ci.XXXXXXXX)"
+          trap 'sudo rm -rf -- "$work"' EXIT
+          chmod 0755 "$work"
+          mkdir "$work/code"
+          cp migration/linux/cloud_host_resources.py migration/linux/cloud_resource_publish.py "$work/code/"
+          chmod 0755 "$work/code"
+          chmod 0644 "$work/code/"*.py
+          sudo install -d -o 65530 -g 65532 -m 0750 "$work/snapshots"
+          printf '%s\n' bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb > "$work/node-source"
+          sudo install -o root -g root -m 0444 "$work/node-source" "$work/node"
+          go test -tags cloud_admin_ui -c -o "$work/reader" ./cmd/chezhi-server
+          chmod 0755 "$work/reader"
+          publish() {
+            sudo -n setpriv --reuid=65530 --regid=65532 --clear-groups --no-new-privs /usr/bin/python3 -B -c 'import sys; sys.path.insert(0,sys.argv[1]); import cloud_resource_publish as p; p.publish(sys.argv[2],sys.argv[3])' "$work/code" "$work/snapshots" "$work/node"
+          }
+          publish
+          first="$(sudo stat -c %i "$work/snapshots/host-resources.json")"
+          publish
+          second="$(sudo stat -c %i "$work/snapshots/host-resources.json")"
+          test "$first" != "$second"
+          sudo -n setpriv --reuid=65532 --regid=65532 --clear-groups --no-new-privs /usr/bin/env CHEZHI_CLOUD_RESOURCE_TEST_DIRECTORY="$work/snapshots" "$work/reader" -test.run '^TestCloudResourcePublishedFixture$' -test.v
+          sudo chmod 0660 "$work/snapshots/host-resources.json"
+          if publish; then echo 'unsafe existing file accepted'; exit 1; fi
       - name: Upload cloud synthetic UI screenshot evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

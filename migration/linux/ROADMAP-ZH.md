@@ -42,3 +42,10 @@
 - `0675275f7f0143f6dc3446c30fe3c3ddfad2e36d` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48827688285) 15/15 PASS；[Chromium](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48827688285/job/150133297516) 两套页面矩阵合计 334 条 PASS UI / PASS secondary tab，云端独立截图 artifact 16546660863。真实五容器安装/升级/激活回归 PASS。U1 隔离基础工程通过，动态业务文案仍待审查。
 - 新增 `cloud_host_resources.py`，在 Linux 宿主非 root 运行，不执行子进程、不访问 Docker/DB/网络，不读取 machine-id/hostname、密钥、环境或业务日志。只输出固定 `chezhi.cloud.host-resources.v1` JSON：独立预置非零 32hex 节点标识、UTC Unix 采样时间、CPU busy basis points（250ms 两次 /proc/stat，guest 不重复计数）、MemAvailable/total、根文件系统可用/总字节、uptime、非回环接口合计收发字节每秒（接口变化、单接口计数回退或窗口异常返回 null）。非回环合计包括虚拟接口，不等同公网流量或账单；根盘不代表独立数据卷；节点 ID 不证明宿主真实性。异常/缺失以 null 区别真实 0。
 - 仅 stdout，尚无定时任务、原子发布/只读 mount、Go 严格消费及新鲜度核验、Docker 服务状态或真实备份状态接续。当前 UI 继续显示未接入，未将 runner 采样当作生产指标。新 CI 真实非 root Linux 采样与异常输入回归待验；未配置生产主机。
+
+### U2 宿主采集冻结与原子发布/后台读取候选
+
+- `5a49d368504c7d97285123b00c97adaf0ecbba87` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48829391275) 15/15 PASS；[宿主采样](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48829391275/job/150139355069) 261 项 Python 回归、专项 5/5、实际非 root U2_REAL_UNPRIVILEGED_HOST_RESOURCE_SAMPLE PASS。
+- 预置 root-owned /etc/chezhi/cloud-ops-node（0444，32hex+LF），专用 UID65530/GID65532 采集者，/run/chezhi-cloud-metrics 0750，原子替换 host-resources.json（0640，fsync file+directory）。不自动创建目录/账号，不碰 Docker/DB。systemd 候选每60秒，无网络 socket/无 capabilities；不隔离网络 namespace，以读取宿主 /proc/net/dev。宿主重启后 /run 目录必须由后续 reviewed provisioning 创建。签名 V2 清单纳入 publisher 与 units。
+- Go Linux 固定路径+独立环境配置 CHEZHI_CLOUD_OPS_NODE_ID，只接受专用 UID/GID/mode/普通单链接文件，openat nofollow/nonblock、有界读取、检查 inode/mtime/ctime，严格 schema/字段/重复键/数字/节点/时间；超过180秒隐藏指标，缺失/无效视为未接入；真实0保留。云端模板显示资源而不使用手机数据，服务/备份仍未知。UTC 采样时间明确标注；不引入公开 API、写操作。
+- CI 实际两个 UID 采样/发布两次验证不同 inode、只读 Go reader/HTML、错误节点/过期/不安全文件拒绝；units 静态核验，不在 runner 启动 timer。新 CI 待验。暂不修改已冻结 Compose mount/adoption 契约；生产目录只读 bind mount、独立 node pin 配置及启动/重启部署、实际服务/备份采集仍 HOLD。未执行真实主机安装。
