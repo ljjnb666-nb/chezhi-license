@@ -43,7 +43,13 @@ def verify_operations(root,settings,installation,ids,source,env,here):
     result=subprocess.run(["/usr/bin/sudo","-n","/usr/bin/python3","-B",str(here/"monitored_operation_fixture.py"),str(root)],
         input=json.dumps(config).encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=780)
     if result.returncode:
-        print(result.stderr.decode(errors="replace")[-2000:],flush=True)
+        # Preserve only bounded, fixed PASS markers from the root fixture,
+        # so a late failure does not hide which actual gates completed.
+        import re
+        for line in result.stdout.decode(errors="replace").splitlines():
+            if re.fullmatch(r"(?:U3|L4)_[A-Z0-9_]+ PASS",line):
+                print(line,flush=True)
+        print(result.stderr.decode(errors="replace")[-6000:],flush=True)
         require(False,"monitored_operation_fixture_rc_"+str(result.returncode))
     print(result.stdout.decode(),end="",flush=True)
 

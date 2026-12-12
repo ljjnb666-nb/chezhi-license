@@ -251,3 +251,9 @@
 - 真实服务可能在 journal lock 下先发布 busy；允许等待下一个定时周期，但不得把 busy 当成功。为增加的真实 systemd 与 timer 验证预算提高仅 compose-service-images 的 job timeout 15→25min、root fixture timeout 540→780s，不降低任何业务、安全或恢复验收条件。
 - 本批次尚待 CI 真实执行；无真实服务器 reboot、外部 Docker writer fence、生产密钥或实际云部署声明。固定 unit 安装布局仍需本轮 CI 验证。手机部署、客户端、main 不变。
 - 批量提交约定：基于已核验 HEAD 的 Git tree 生成完整变更 commit，仅一次非强制更新开发分支；保留 concurrency cancel-in-progress，减少重复 CI。
+
+### CI #741 真实 systemd 初始化修复
+
+- `74674be` CI #741 14/15；唯一失败 compose-service-images，实际 traceback 为 `hosted_systemd_unit_parent`。Ubuntu runner 缺 /usr/local/lib/systemd，尚未进入真实 systemd 升级流程；之前真实 monitored 安装、发布器及 mTLS 通过。
+- 只在原 GitHub-hosted 隔离夹具内，经 root:root、非组/其他用户可写、无符号链接路径核验，逐级补建固定 /usr/local/lib/systemd 和 system。已存在目录只验证不修改，新增目录记录并逆序清理。不改变生产固定路径或签名、安全校验。
+- 失败时保留受限 PASS 标记和有界 traceback，便于定位后续真实门禁；不跳过测试或降低 CI 标准。新批次 CI 待验。

@@ -46,6 +46,12 @@ def _mkdir(path,mode,owned):
     require(path.resolve(strict=True)==path and path.stat().st_uid==path.stat().st_gid==0,
             "hosted_systemd_directory_custody")
 
+def _verify_directory_custody(path):
+    info=path.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid==info.st_gid==0
+            and not info.st_mode&0o022 and path.resolve(strict=True)==path,
+            "hosted_systemd_unit_directory")
+
 def _write(path,data,mode,owned):
     fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,mode)
     owned.append(path)
@@ -97,7 +103,6 @@ def hosted_systemd(root,review,profile,journal,pins):
     mounted=[]
     staged_units=[]
     source_files=[]
-    enabled=False
     manager_touched=False
     try:
         _mkdir(_ETC,0o700,owned_dirs)
@@ -106,12 +111,18 @@ def hosted_systemd(root,review,profile,journal,pins):
         _mkdir(_OPT,0o755,owned_dirs)
         _mkdir(_OPT/"controller",0o755,owned_dirs)
         _mkdir(_OPT/"termux",0o755,owned_dirs)
-        if not _UNIT.exists():
-            # Only the final fixed directory may be absent on Ubuntu.
-            require(_UNIT.parent.is_dir(),"hosted_systemd_unit_parent")
-            _mkdir(_UNIT,0o755,owned_dirs)
-        require(_UNIT.resolve(strict=True)==_UNIT and _UNIT.stat().st_uid==_UNIT.stat().st_gid==0
-                and not _UNIT.stat().st_mode&0o022,"hosted_systemd_unit_directory")
+        # A fresh Ubuntu runner may lack BOTH systemd and system below
+        # /usr/local/lib. Only create these two fixed components; never
+        # use recursive mkdir through an unverified existing directory.
+        require(_UNIT==Path("/usr/local/lib/systemd/system"),"hosted_systemd_unit_fixed_path")
+        for parent in reversed(_UNIT.parent.parent.parents):
+            _verify_directory_custody(parent)
+        _verify_directory_custody(_UNIT.parent.parent)
+        for path in (_UNIT.parent,_UNIT):
+            if _absent(path):
+                _mkdir(path,0o755,owned_dirs)
+            _verify_directory_custody(path)
+        print("U3_REAL_SYSTEMD_FIXED_UNIT_DIRECTORY_CUSTODY PASS",flush=True)
         # New fixture-owned names only, not an installer API.
         _write(pins/Path(ctl.resources.NODE_FILE).name,
                (profile.data["node_id"]+"\n").encode("ascii"),0o444,source_files)
