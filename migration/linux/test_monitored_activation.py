@@ -226,3 +226,59 @@ class MonitoredActivationTests(unittest.TestCase):
             finally:
                 os.close(directory)
         print("U3_MONITORED_PIN_ATOMIC_REPLACE_AND_FSYNC_REPLAY PASS")
+
+
+    def test_signed_handoff_resume_and_fail_closed(self):
+        activated=self.activate()
+        context,before,after=a._handoff_context(self.old,self.new,self.expected,activated,self.raw,self.ids)
+        permit=self.sign(dict(schema=a.HANDOFF_SCHEMA,**context,issued_at=400,expires_at=500),self.keyfile)
+        state={a._PIN_NAMES[0]:before["runtime"],a._PIN_NAMES[1]:before["controller"]}
+        writes=[]
+        isolated=[True]
+        absent=[True]
+        interrupted=[True]
+        def write(directory,name,previous,target):
+            self.assertIn(state[name],(previous,target))
+            writes.append(name)
+            state[name]=target
+            if name==a._PIN_NAMES[0] and interrupted[0]:
+                raise OSError("injected after visible runtime replacement")
+        def handoff(**kw):
+            args=dict(raw=self.raw,sig=self.sig,old_review=self.old_review,new_review=self.new_review,
+                compatibility_sha256="f"*64,expected=self.expected,activation_id=self.aid,
+                anchor=self.anchor,install_permit=self.install_permit,upgrade_permit=self.upgrade_permit,
+                operator_key=self.key,ids=self.ids,review_report_sha256=self.report,
+                handoff_permit=permit,directory=123,node_file="node",
+                observe_inventory=lambda:(self.c,self.n),directory_check=lambda:True,
+                live_check=lambda data,pins:data==self.data and not pins["publication_authorized"],
+                isolation_check=lambda:isolated[0],snapshots_absent=lambda:absent[0],clock=lambda:450)
+            return a.handoff(self.path,**(args|kw))
+        with patch.object(a.controller.resources,"node_id",return_value=self.new.data["node_id"]), \
+             patch.object(a,"_read_root_pin_at",side_effect=lambda _,name:copy.deepcopy(state[name])), \
+             patch.object(a,"_replace_root_pin",side_effect=write):
+            for bad in (dict(clock=lambda:500),dict(handoff_permit=(permit[0],b"\0"*64)),
+                        dict(isolation_check=lambda:False),dict(snapshots_absent=lambda:False)):
+                with self.assertRaises(Hold):
+                    handoff(**bad)
+            self.assertEqual(writes,[])
+            with self.assertRaises(OSError):
+                handoff()
+            self.assertEqual(state[a._PIN_NAMES[0]],after["runtime"])
+            self.assertEqual(state[a._PIN_NAMES[1]],before["controller"])
+            interrupted[0]=False
+            isolated[0]=False
+            with self.assertRaises(Hold):
+                handoff()
+            self.assertEqual(writes,[a._PIN_NAMES[0]])
+            isolated[0]=True
+            result=handoff()
+            self.assertTrue(result["pins_durable"])
+            self.assertFalse(result["publication_authorized"])
+            self.assertEqual(state[a._PIN_NAMES[1]],after["controller"])
+            self.assertEqual(handoff(),result)
+            state[a._PIN_NAMES[0]]=before["runtime"]
+            count=len(writes)
+            with self.assertRaises(Hold):
+                handoff()
+            self.assertEqual(len(writes),count)
+        print("U3_MONITORED_SIGNED_HANDOFF_RESUME_AND_DENIAL PASS")
