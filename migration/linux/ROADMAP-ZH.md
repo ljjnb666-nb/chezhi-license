@@ -170,3 +170,9 @@
 - `2be8cf0` [CI #698](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48970526468) 13/15，compose-loopback-contract 在测试结束后脱离模拟 root 身份，触发正确的 identity HOLD 而非测试期待的缺失文件错误；compose-service-images 的 monitored_install_fixture 遗漏新预置锁参数，真实签名安装后 owner page 发布失败。
 - 修复测试：分别验证非 root 拒绝和 root 视角缺失文件拒绝；修复真实 monitored 安装 fixture 显式预置 root:root 0400 空锁并传给两种发布器。新增实际 root 持独占锁时两个真实 publisher 入口均须因竞争拒绝的测试，之后继续原真实容器和 mTLS 页面验收。生产权限检查、签名、性能门禁不变；不创建生产锁路径。
 - 本轮优先修复 CI，不进入新的生产运维能力。新 CI 待验；生产锁预置及实际隔离/恢复仍待开发。手机及实际主机不变。
+
+### U3 真实监控启停发布回归修复
+
+- `aff75a9` [CI #701](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48971766218) 14/15，compose-loopback-contract 执行 285 项测试并通过（含 kernel flock 回归）；compose-service-images 已通过 U3_REAL_MONITORED_BOTH_PUBLISHERS_EXCLUSIVE_FENCE_DENIAL、三类真实快照及 owner mTLS 页面，但后续 monitored_operation_fixture 启停阶段两处调用遗漏 fixture 锁参数，尝试读取未预置的生产路径而正确拒绝。
+- 签名启停 fixture 复用 monitored_install_fixture 已预置的同一 root:root 0400 锁文件，先确认独占可取得，再将同一锁路径传入两个发布器。不重新创建或更换 inode，不修改生产权限/签名契约；保留完整真实签名启停及丢失效果恢复门禁。
+- 本轮仅修复测试接线。生产锁预置、实际隔离建立与恢复、真实 monitored upgrade+paired restore 仍待开发；新 CI 待验，手机与实际主机不变。
