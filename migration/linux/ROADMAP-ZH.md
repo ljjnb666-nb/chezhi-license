@@ -100,3 +100,9 @@
 - `6aff980e6ca855764c1a8d4a1cfb30772d50331f` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48942199378) 15/15 PASS；[真实 Compose](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48942199378/job/150529583251) U3_REAL_MONITORED_SIGNED_INSTALL_RESUME_NO_REPLAY、U3_REAL_INSTALL_JOURNAL_ROOT_CUSTODY_UNCHANGED、U3_REAL_MONITORED_THREE_HOST_PUBLICATIONS_VERIFIED、U3_REAL_MONITORED_ORIGIN_OWNER_MTLS_HTTP_METRICS 全部 PASS。
 - 新增 monitored_operation：仅同一已审核 profile start/stop；原始签名 install permit 历史核验（签发时间仅作为证据，不是当前授权），当前短时 permit、四独立 pin、每边界签名/文件/目录/live trust、精确五角色 inventory；严格追溯真实 install anchor，拒绝无安装历史的 synthetic stop 或 activation，沿用原 durable journal/pending/no replay。不能升级或替代实际主机外部 fence。
 - Hosted fixture 在实际 HTTP 验收后，以 root 在已交接的原 journal 中执行签名 stop/start，沿用原 operator key、安装 permit、review/release、数据库和容器 ID；旧清单签名/错签/安装证据错签拒绝，5个精确操作和提交重放不执行，再用实际 publisher 检查启停状态。不是从安装开始统一 root 的生产流程，后续仍需正式宿主入口与独立凭证保管。新 CI 待验，未修改实际主机。
+
+### U3 签名启停发行物保管修复与中断接续验收加强
+
+- `fe336e1362a19b183586ddb87d0b8418cec58ff8` [CI](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48943159337) 14/15；[真实 Compose 日志](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/48943159337/job/150532702928) 原 V2 全生命周期、实际监控安装、root journal custody、三类真实发布和 mTLS owner HTTP 再次 PASS。新增 root 启停 fixture 在首次 m.verify 被 release_file_permissions_or_size 拒绝，尚未执行启停；源码确认 release_trust.read_regular 要求 root 或当前 EUID 所有者，而原 bundle 归 runner。
+- 仅修改 hosted fixture：先验 publisher 签名及完整发行物文件索引，逐文件严格校验来源、owner、regular/single-link、大小、前后 stat 和 SHA256，写入隔离 root-owned 0700 临时树 / 0400 文件，然后用未修改的完整 m.verify 再次验签。不会 chown 或修改已签名原 bundle，也不转移私钥；临时树自动清理。真实发布密钥、宿主 custody 和安装时统一 root 控制器仍 HOLD。
+- 新增 stop_origin / start_database 已执行但丢失回执场景：检查实际 pending step，非 resume 拒绝且零新增副作用，显式 resume 只观察并接续，最终各 5 次精确 ID 操作且无重复，提交重放无副作用，真实 publisher 状态对应。新 CI 待验；未修改业务、原 V2 安全门禁、手机或实际云主机。
