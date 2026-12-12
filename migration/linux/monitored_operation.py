@@ -24,7 +24,7 @@ def verify_anchor_permit(profile,expected,anchor,operator_key,operator_pin,insta
     m.install_context(profile,ctx)
     return auth.verify(raw,sig,operator_key,operator_pin,ctx,data.get("issued_at"))
 
-def verify_history(journal,record,profile,expected,ids,anchor):
+def verify_history(journal,record,profile,expected,ids,anchor,*,activation_check=None):
     seen=set()
     while True:
         require(record is not None,"monitored_operation_history_missing")
@@ -35,8 +35,12 @@ def verify_history(journal,record,profile,expected,ids,anchor):
                 record["deployment_id"]==profile.base["deployment_id"],
                 "monitored_operation_history_binding")
         seen.add(tid)
+        if record["operation"]=="activate_upgrade":
+            require(profile.data["scope"]==m.UPGRADE_SCOPE and callable(activation_check)
+                    and activation_check(journal,record) is True,"monitored_operation_activation_anchor")
+            return True
         if record["operation"]==install.OP:
-            require(tid==anchor,"monitored_operation_wrong_anchor")
+            require(profile.data["scope"]==m.SCOPE and tid==anchor,"monitored_operation_wrong_anchor")
             return install.verify_anchor(record,ids,profile.images,
                         expected["database_sha256"],expected["release_sha256"])
         require(record["operation"] in lifecycle.POST,"monitored_operation_history_type")
@@ -53,7 +57,7 @@ def verify_history(journal,record,profile,expected,ids,anchor):
 
 def execute(state_dir,raw,sig,key,operator_pin,expected,*,review,anchor,install_permit,
             ids,observe_inventory,action,observe_boundary,live_trust,
-            directory_check=m.verify_directories,resume=False,clock=lambda:int(time.time())):
+            directory_check=m.verify_directories,resume=False,clock=lambda:int(time.time()),activation_check=None):
     review=dict(review)
     expected=copy.deepcopy(expected)
     ids=dict(ids)
@@ -68,7 +72,11 @@ def execute(state_dir,raw,sig,key,operator_pin,expected,*,review,anchor,install_
             expected["host_sha256"]==d["host_sha256"] and expected["release_sha256"]==d["release_sha256"]
             and expected["deployment_id"]==profile.base["deployment_id"],
             "monitored_operation_profile")
-    verify_anchor_permit(profile,expected,anchor,key,operator_pin,install_permit)
+    if activation_check is None:
+        verify_anchor_permit(profile,expected,anchor,key,operator_pin,install_permit)
+    else:
+        require(profile.data["scope"]==m.UPGRADE_SCOPE and callable(activation_check),
+                "monitored_operation_activation_scope")
     permit=auth.verify(raw,sig,key,operator_pin,expected,clock())
     require(all(callable(x) for x in (observe_inventory,action,observe_boundary,live_trust,directory_check)),
             "monitored_operation_callbacks")
@@ -94,15 +102,17 @@ def execute(state_dir,raw,sig,key,operator_pin,expected,*,review,anchor,install_
         require(record is not None,"monitored_operation_missing_record")
         if record["transaction_id"]==b[0]:
             adapter.validate_context(record)
-        elif record["operation"]==install.OP:
-            require(record["transaction_id"]==anchor and record["phase"]=="committed"
+        elif record["operation"] in (install.OP,"activate_upgrade"):
+            require((record["operation"]=="activate_upgrade" and callable(activation_check)
+                     or record["operation"]==install.OP and activation_check is None
+                     and record["transaction_id"]==anchor) and record["phase"]=="committed"
                 and adapter.observed_states()==lifecycle.states(lifecycle.ROLES)
                 and observe_boundary("verify_gateways") is True,"monitored_operation_install_boundary")
         else:
             old=tuple(record[k] for k in ("transaction_id","deployment_id","manifest_sha256"))
             worker(old,record["operation"]).validate_context(record)
     def locked_context(journal,p,record):
-        verify_history(journal,record,profile,expected,ids,anchor)
+        verify_history(journal,record,profile,expected,ids,anchor,activation_check=activation_check)
     def apply(step,binding):
         live()
         adapter.apply(step,binding)
