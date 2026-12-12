@@ -1386,3 +1386,184 @@ def _restore_with_receipt(journal_directory,pin_directory,context,*,permit_raw,p
             "monitored_restore_receipt_commit_gate")
     persist(final)
     return final
+
+TIMER_RESTORE_SCHEMA="chezhi.monitored.resume-timers.v1"
+_TIMER_UNITS=tuple(u for u in PUBLISH_UNITS if u.endswith(".timer"))
+
+def _verified_activation_receipt(journal,activation,raw,sig,*,old,new,transition,
+                                 expected,anchor,install_permit,upgrade_permit,
+                                 operator_key,operator_pin,review_key,review_pin,ids,
+                                 review_report_sha256,activation_id):
+    """Historical activation and committed publication receipt, never a permit."""
+    require(activation["operation"]=="activate_upgrade" and activation["phase"]=="committed"
+            and activation["transaction_id"]==activation_id,
+            "monitored_post_activation_anchor")
+    record=txn.archive_record(journal.directory,expected["transaction_id"])
+    require(record is not None,"monitored_post_activation_upgrade_missing")
+    verify_lineage(journal,activation,record,raw,sig,old=old,new=new,transition=transition,
+        expected=expected,anchor=anchor,install_permit=install_permit,upgrade_permit=upgrade_permit,
+        operator_key=operator_key,operator_pin=operator_pin,review_key=review_key,review_pin=review_pin,
+        ids=ids,review_report_sha256=review_report_sha256)
+    context,_,_=_handoff_context(old,new,expected,activation,raw,ids)
+    context["units_sha256"]=txn.record_digest(_reviewed_unit_digests(new))
+    receipt=_read_restore_receipt(journal.directory,context,operator_key,operator_pin)
+    require(receipt is not None and receipt["phase"]=="committed","monitored_post_restore_receipt")
+    return context,receipt
+
+def _verify_timer_permit(raw,sig,key,pin,context,now):
+    require(isinstance(raw,bytes) and 0<len(raw)<=4096,"monitored_timer_permit_size")
+    m.trust.verify_signature(raw,sig,key,pin)
+    data=m.v.parse(raw)
+    fields=(*HANDOFF_FIELDS,"units_sha256","restore_receipt_sha256")
+    require(exact_keys(context,fields) and exact_keys(data,("schema",*fields,"issued_at","expires_at"))
+            and data["schema"]==TIMER_RESTORE_SCHEMA
+            and all(data[k]==context[k] for k in fields),"monitored_timer_permit_binding")
+    issued,expires=data["issued_at"],data["expires_at"]
+    require(type(issued) is int and type(expires) is int and type(now) is int
+            and 0<issued<=now<expires<2**63 and expires-issued<=900,"monitored_timer_permit_time")
+    return data
+
+def _timer_state(unit,raw):
+    require(unit in PUBLISH_UNITS and isinstance(raw,str) and len(raw)<=4096,
+            "monitored_timer_show")
+    data={}
+    for line in raw.splitlines():
+        key,sep,value=line.partition("=")
+        require(sep=="=" and key in _RESTORE_PROPERTIES and key not in data,"monitored_timer_properties")
+        data[key]=value
+    require(exact_keys(data,_RESTORE_PROPERTIES) and data["Id"]==unit
+            and data["LoadState"]=="loaded" and data["NeedDaemonReload"]=="no"
+            and data["FragmentPath"]==str(Path(_UNIT_INSTALL_ROOT)/unit)
+            and data["DropInPaths"]=="","monitored_timer_loaded_configuration")
+    if unit in _TIMER_UNITS:
+        require(data["UnitFileState"] in ("enabled","disabled") and data["Job"] in ("","0")
+                and (data["ActiveState"],data["SubState"]) in (("inactive","dead"),
+                    ("active","waiting"),("active","running"),("active","elapsed")),
+                "monitored_timer_state")
+        return data["UnitFileState"],data["ActiveState"]
+    require(data["UnitFileState"]=="static" and
+            (data["ActiveState"],data["SubState"]) in (("inactive","dead"),("activating","start")),
+            "monitored_timer_service_state")
+    return None
+
+def _timer_effect(operation,unit):
+    require(operation in ("enable","start") and unit in _TIMER_UNITS,"monitored_timer_effect_scope")
+    subprocess.run(["/usr/bin/systemctl","--system",operation,"--",unit],
+        env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","LC_ALL":"C"},
+        stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+        timeout=45,check=True)
+
+def _resume_timers(digests,*,authorize,show=_restore_unit_show,effect=_timer_effect):
+    """Forward observable enable/start. No stop, disable or repeated effects."""
+    def snapshot():
+        require(authorize() is True and _verify_installed_units(_UNIT_INSTALL_ROOT,digests) is True,
+                "monitored_timer_live_gate")
+        result={}
+        for unit in PUBLISH_UNITS:
+            state=_timer_state(unit,show(unit))
+            if unit in _TIMER_UNITS:
+                result[unit]=state
+        require(authorize() is True,"monitored_timer_live_changed")
+        return result
+    for unit in _TIMER_UNITS:
+        before=snapshot()
+        if before[unit][0]=="disabled":
+            require(snapshot()==before,"monitored_timer_enable_changed")
+            effect("enable",unit)
+            require(snapshot()[unit][0]=="enabled","monitored_timer_enable_unconfirmed")
+    for unit in _TIMER_UNITS:
+        before=snapshot()
+        require(all(s[0]=="enabled" for s in before.values()),"monitored_timer_not_enabled")
+        if before[unit][1]=="inactive":
+            require(snapshot()==before,"monitored_timer_start_changed")
+            effect("start",unit)
+            require(snapshot()[unit]==("enabled","active"),"monitored_timer_start_unconfirmed")
+    require(snapshot()==dict.fromkeys(_TIMER_UNITS,("enabled","active")),
+            "monitored_timer_final")
+    return True
+
+def resume_publication_timers_host(raw,sig,*,old_review,new_review,compatibility_sha256,
+                                  expected,activation_id,anchor,install_permit,upgrade_permit,
+                                  operator_key,ids,review_report_sha256,timer_permit,
+                                  observe_inventory,live_check,fence_check):
+    """Root-only timer resume after committed restoration; no publication lock.
+
+    Operation and journal locks exclude reviewed mutations. Publishers must
+    remain free to take their shared lock when timers trigger immediately.
+    """
+    expected,ids=copy.deepcopy(expected),dict(ids)
+    old_review,new_review=dict(old_review),dict(new_review)
+    old,new,transition,_=upgrade.transition(old_review,new_review,compatibility_sha256)
+    digests=_reviewed_unit_digests(new)
+    permit_raw,permit_sig=timer_permit
+    with host_operation_fence(fence_check) as locked:
+        with txn.locked(controller.STATE) as journal:
+            activation=journal.read()
+            require(activation is not None,"monitored_timer_activation_missing")
+            def evidence():
+                return _verified_activation_receipt(journal,activation,raw,sig,old=old,new=new,
+                    transition=transition,expected=expected,anchor=anchor,install_permit=install_permit,
+                    upgrade_permit=upgrade_permit,operator_key=operator_key,operator_pin=old_review["operator_pin"],
+                    review_key=new_review["key"],review_pin=new_review["review_pin"],ids=ids,
+                    review_report_sha256=review_report_sha256,activation_id=activation_id)
+            context,receipt=evidence()
+            timer_context=dict(context,restore_receipt_sha256=txn.record_digest(receipt))
+            def authorized():
+                _verify_timer_permit(permit_raw,permit_sig,operator_key,old_review["operator_pin"],
+                                    timer_context,int(time.time()))
+                txn.require_backup_clear(journal.directory)
+                require(locked() is True and controller.require_publication_unblocked() is True
+                        and journal.read()==activation and evidence()==(context,receipt)
+                        and upgrade.transition(old_review,new_review,compatibility_sha256)[:3]==(old,new,transition)
+                        and m.verify_directories() is True and _restored_snapshots_valid(new) is True,
+                        "monitored_timer_boundary")
+                report=m.verify_inventory(new,*observe_inventory())
+                require(report["lifecycle"]=="running" and report["container_ids"]==ids
+                        and live_check(copy.deepcopy(expected),new) is True
+                        and m.verify_inventory(new,*observe_inventory())==report
+                        and verify_publisher_pins(new,ids,node_file=controller.resources.NODE_FILE,
+                            controller_file=controller.BINDING,runtime_file=runtime.PIN) is True
+                        and locked() is True and controller.require_publication_unblocked() is True,
+                        "monitored_timer_live_inventory")
+                _verify_timer_permit(permit_raw,permit_sig,operator_key,old_review["operator_pin"],
+                                    timer_context,int(time.time()))
+                return True
+            require(_resume_timers(digests,authorize=authorized) is True,"monitored_timer_resume")
+            return dict(activation_id=activation_id,manifest_sha256=new.manifest_sha256,
+                        timers_enabled=True,timers_started=True,live_publication_verified=False)
+
+def activated_operation_host(raw,sig,key,operator_pin,expected,*,old_review,new_review,
+                             compatibility_sha256,upgrade_expected,activation_id,anchor,
+                             install_permit,upgrade_permit,activation_proof,ids,
+                             review_report_sha256,observe_inventory,action,observe_boundary,
+                             live_trust,fence_check,resume=False):
+    """Signed post-activation start/stop with exact original lineage and receipt."""
+    old_review,new_review=dict(old_review),dict(new_review)
+    expected,upgrade_expected,ids=copy.deepcopy(expected),copy.deepcopy(upgrade_expected),dict(ids)
+    old,new,transition,_=upgrade.transition(old_review,new_review,compatibility_sha256)
+    require(operator_pin==old_review["operator_pin"] and
+            expected["database_sha256"]==upgrade_expected["database_sha256"] and
+            expected["host_sha256"]==upgrade_expected["host_sha256"],"monitored_post_operation_context")
+    proof_raw,proof_sig=activation_proof
+    with _host_mutation_fence(fence_check) as locked:
+        def check():
+            require(locked() is True and controller.require_publication_unblocked() is True
+                    and verify_publisher_pins(new,ids,node_file=controller.resources.NODE_FILE,
+                        controller_file=controller.BINDING,runtime_file=runtime.PIN) is True
+                    and locked() is True,"monitored_post_operation_pins")
+            return True
+        def history(journal,record):
+            require(check() is True,"monitored_post_operation_history")
+            _verified_activation_receipt(journal,record,proof_raw,proof_sig,old=old,new=new,
+                transition=transition,expected=upgrade_expected,anchor=anchor,install_permit=install_permit,
+                upgrade_permit=upgrade_permit,operator_key=key,operator_pin=operator_pin,
+                review_key=new_review["key"],review_pin=new_review["review_pin"],ids=ids,
+                review_report_sha256=review_report_sha256,activation_id=activation_id)
+            return check()
+        def guard(callback):
+            return _guard_host_callback(check,callback)
+        return operations.execute(controller.STATE,raw,sig,key,operator_pin,expected,
+            review=new_review,anchor=anchor,install_permit=install_permit,ids=ids,
+            observe_inventory=guard(observe_inventory),action=guard(action),
+            observe_boundary=guard(observe_boundary),live_trust=guard(live_trust),
+            directory_check=guard(m.verify_directories),activation_check=history,resume=resume)
