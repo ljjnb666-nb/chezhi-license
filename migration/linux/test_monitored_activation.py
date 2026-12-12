@@ -367,3 +367,96 @@ class MonitoredActivationTests(unittest.TestCase):
                     cleanup()
                 self.assertTrue(paths[0].is_symlink())
         print("U3_MONITORED_OLD_SNAPSHOT_CLEANUP_AND_FSYNC_REPLAY PASS")
+
+    def test_cleanup_scoped_handoff_revalidates_and_resumes(self):
+        activated=self.activate()
+        ctx,before,after=a._handoff_context(self.old,self.new,self.expected,activated,self.raw,self.ids)
+        def permit(schema):
+            return self.sign(dict(schema=schema,**ctx,issued_at=400,expires_at=500),self.keyfile)
+        approved=permit(a.CLEANUP_HANDOFF_SCHEMA)
+        narrow=permit(a.HANDOFF_SCHEMA)
+        state={a._PIN_NAMES[0]:before["runtime"],a._PIN_NAMES[1]:before["controller"]}
+        present=[True,True]
+        effects=[]
+        interrupt=[True]
+        def cleanup(profile,*,authorize,isolated):
+            self.assertEqual(profile,self.old)
+            for i in range(2):
+                self.assertTrue(authorize())
+                self.assertTrue(isolated())
+                if present[i]:
+                    present[i]=False
+                    effects.append("clear"+str(i))
+                    if interrupt[0]:
+                        raise OSError("injected cleanup interruption")
+            return True
+        def write(_,name,previous,target):
+            self.assertFalse(any(present))
+            effects.append(name)
+            state[name]=target
+        def run(**kw):
+            args=dict(raw=self.raw,sig=self.sig,old_review=self.old_review,new_review=self.new_review,
+                compatibility_sha256="f"*64,expected=self.expected,activation_id=self.aid,
+                anchor=self.anchor,install_permit=self.install_permit,upgrade_permit=self.upgrade_permit,
+                operator_key=self.key,ids=self.ids,review_report_sha256=self.report,
+                handoff_permit=approved,directory=123,node_file="node",cleanup_old=True,
+                observe_inventory=lambda:(self.c,self.n),directory_check=lambda:True,
+                live_check=lambda data,pins:data==self.data and not pins["publication_authorized"],
+                isolation_check=lambda:True,snapshots_absent=lambda:not any(present),clock=lambda:450)
+            return a.handoff(self.path,**(args|kw))
+        with patch.object(a.controller.resources,"node_id",return_value=self.new.data["node_id"]), \
+             patch.object(a,"_read_root_pin_at",side_effect=lambda _,name:copy.deepcopy(state[name])), \
+             patch.object(a,"_replace_root_pin",side_effect=write), \
+             patch.object(a,"_clear_old_snapshots",side_effect=cleanup):
+            for bad in (dict(handoff_permit=narrow),dict(clock=lambda:500),
+                        dict(isolation_check=lambda:False),dict(cleanup_old=False)):
+                with self.assertRaises(Hold):
+                    run(**bad)
+            self.assertEqual(effects,[])
+            with self.assertRaises(OSError):
+                run()
+            self.assertEqual(effects,["clear0"])
+            self.assertEqual(state[a._PIN_NAMES[0]],before["runtime"])
+            interrupt[0]=False
+            with self.assertRaises(Hold):
+                run(clock=lambda:500)
+            self.assertEqual(effects,["clear0"])
+            result=run()
+            self.assertEqual(effects,["clear0","clear1",*a._PIN_NAMES])
+            self.assertTrue(result["pins_durable"])
+            self.assertFalse(result["publication_authorized"])
+            self.assertEqual(run(),result)
+            present[0]=True
+            count=len(effects)
+            with self.assertRaises(Hold):
+                run()
+            self.assertEqual(len(effects),count)
+        print("U3_MONITORED_CLEANUP_SCOPE_AND_HANDOFF_REPLAY PASS")
+
+    def test_host_handoff_fixed_paths_and_fence(self):
+        import os
+        kwargs=dict(old_review=self.old_review,new_review=self.new_review,
+            compatibility_sha256="f"*64,expected=self.expected,activation_id=self.aid,
+            anchor=self.anchor,install_permit=self.install_permit,upgrade_permit=self.upgrade_permit,
+            operator_key=self.key,ids=self.ids,review_report_sha256=self.report,
+            handoff_permit=(b"x",b"y"),observe_inventory=lambda:(self.c,self.n),
+            live_check=lambda *_:True,fence_check=lambda:True)
+        with patch.object(a.os,"geteuid",return_value=0), \
+             patch.object(a.os,"getegid",return_value=0), \
+             patch.object(a,"verify_systemd_isolation",return_value=True), \
+             patch.object(a,"_open_host_pin_directory",return_value=123) as opened, \
+             patch.object(a.os,"close") as closed, \
+             patch.object(a,"handoff",return_value={"publication_authorized":False}) as run:
+            with self.assertRaises(Hold):
+                a.handoff_host(self.raw,self.sig,**(kwargs|dict(fence_check=lambda:False)))
+            opened.assert_not_called()
+            self.assertFalse(a.handoff_host(self.raw,self.sig,**kwargs)["publication_authorized"])
+            args,passed=run.call_args
+            self.assertEqual(args[0],a.controller.STATE)
+            self.assertEqual(passed["node_file"],a.controller.resources.NODE_FILE)
+            self.assertEqual(passed["directory"],123)
+            self.assertTrue(passed["cleanup_old"])
+            self.assertIs(passed["snapshots_absent"],a.snapshots_absent)
+            self.assertTrue(passed["isolation_check"]())
+            closed.assert_called_once_with(123)
+        print("U3_MONITORED_FIXED_HOST_ADAPTER_FENCE_GATE PASS")
