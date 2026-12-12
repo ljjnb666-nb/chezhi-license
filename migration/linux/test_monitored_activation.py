@@ -927,8 +927,7 @@ class MonitoredActivationTests(unittest.TestCase):
                 effects.append("unlink")
                 raise OSError("lost inhibitor fsync")
             try:
-                with patch.object(a,"os",wraps=os) as local_os:
-                    local_os.fstat.side_effect=fstat
+                with patch.object(a,"os",SimpleNamespace(**(vars(os)|{"fstat":fstat}))):
                     def run(**kw):
                         args=dict(permit_raw=permit[0],permit_sig=permit[1],operator_key=self.key,
                             operator_pin=self.old_review["operator_pin"],authorized=gate,
@@ -939,7 +938,7 @@ class MonitoredActivationTests(unittest.TestCase):
                     self.assertEqual(effects,[])
                     marker.touch()
                     with patch.object(a,"_release_publication_inhibitor_at",side_effect=lost):
-                        with self.assertRaises(OSError):
+                        with self.assertRaisesRegex(OSError,"lost inhibitor fsync"):
                             run()
                     self.assertEqual(effects,["units","unlink"])
                     with self.assertRaises(Hold):
