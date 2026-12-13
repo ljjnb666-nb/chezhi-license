@@ -87,6 +87,34 @@ jobs:
         run: |
           export CHEZHI_TEST_PASSWORD_FILE="$RUNNER_TEMP/chezhi-l2-fixture-password"
           bash migration/linux/test-compose-loopback.sh
+      - name: Package independent read-only Aliyun host preflight
+        if: github.ref == 'refs/heads/codex/linux-v12-l3-migration' || github.ref == 'refs/heads/deploy/cloud-docker'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/chezhi-cloud-host-preflight"
+          mkdir -m 0755 "$work"
+          install -m 0644 migration/linux/{l4_host_inventory,preflight,compose_preflight}.py "$work/"
+          install -m 0644 migration/linux/L4-HOST-PREFLIGHT.md "$work/README.md"
+          git rev-parse HEAD > "$work/source-commit.txt"
+          printf '%s\n' 'UNSIGNED READ-ONLY PREFLIGHT CANDIDATE; not an installer or deployment approval' > "$work/NOTICE"
+          (cd "$work" && sha256sum NOTICE README.md source-commit.txt l4_host_inventory.py preflight.py compose_preflight.py > SHA256SUMS && sha256sum -c SHA256SUMS)
+          # Run only the copied artifact, without source-tree import paths.
+          set +e
+          (cd "$work" && env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -B l4_host_inventory.py) > "$RUNNER_TEMP/chezhi-host-preflight-smoke.json"
+          rc=$?
+          set -e
+          test "$rc" -le 1
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schema"]=="chezhi.cloud.l4-host-inventory.v1"; assert d["state"] in ("hold","host_preparation_candidate","local_docker_candidate"); assert (d["state"]=="hold")== (int(sys.argv[2])==1); assert all(d[k] is False for k in ("deployment_authorized","production_ready","public_exposure_verified_absent"))' "$RUNNER_TEMP/chezhi-host-preflight-smoke.json" "$rc"
+          test "$(find "$work" -maxdepth 1 -type f | wc -l)" = 7
+          echo 'L4_STANDALONE_READONLY_PREFLIGHT_ARTIFACT_SMOKE PASS'
+      - name: Upload unsigned host preflight candidate
+        if: github.ref == 'refs/heads/codex/linux-v12-l3-migration' || github.ref == 'refs/heads/deploy/cloud-docker'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cloud-host-preflight-unsigned-${{ github.sha }}
+          path: ${{ runner.temp }}/chezhi-cloud-host-preflight
+          retention-days: 14
+          if-no-files-found: error
   compose-service-images:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

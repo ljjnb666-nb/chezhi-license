@@ -308,7 +308,12 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         p.send_signal(signal.SIGINT)
         p.wait(timeout=7)
-expected_count=(1+len(views)-2+len(views))*len(widths)+7+3+sum(map(len,expected_tabs.values()))*len(tab_widths)
+# Count the declared cloud-only cases separately; also require every exact
+# case key so a missing width cannot be hidden by an unrelated extra result.
+required_console={('production-template','server-console',width) for width in widths} if cloud else set()
+actual_console={(r['mode'],r['page'],r['width']) for r in results if r['page']=='server-console'}
+assert actual_console==required_console,(required_console-actual_console,actual_console-required_console)
+expected_count=(1+len(views)-2+len(views))*len(widths)+7+3+sum(map(len,expected_tabs.values()))*len(tab_widths)+len(required_console)
 actual_tabs={(r['page'],r['width']) for r in results if '#' in r['page']}
 required_tabs={(name+target,width) for name,targets in expected_tabs.items() for target in targets for width in tab_widths}
 assert actual_tabs==required_tabs,(required_tabs-actual_tabs,actual_tabs-required_tabs)

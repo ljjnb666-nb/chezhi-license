@@ -291,3 +291,10 @@
 - 固定 root:65532 0640 ops-entry.json 走既有只读 controller-status mount，绑定节点/部署/当前清单、30天有效期、cockpit/1panel 枚举、整数端口。只构造 HTTPS 127.0.0.1 链接，拒绝任意 URL、额外/重复字段及错误身份；默认关闭、仅云端 production admin/owner、非 Linux 无入口。
 - 独立标签、无 opener/referrer、无 iframe/代理/共享会话，保持现有 GET/owner/CSRF/签名控制器权限边界。新增 Go、真实只读容器及 Chromium 四宽度测试；新 CI 待验。
 - 实际面板不安装，SSH 转发、TLS、权限与安全组、容量及重启均为后续实机门禁；无额外预算或云主机变更。详见 ADVANCED-OPS-ZH.md。
+
+### 第16项 CI #747 修复与 L4 交接准备
+
+- `5f3cd1c` [CI #747](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/49076733606) 14/15；唯一失败 Chromium 最终矩阵计数 (172,168)。实际四宽度 U5 链接测试 1440/768/390/320 全部 PASS，真实容器集成通过；后续只读 Docker 入口读取未执行。修复云端专属四项预期数量并核验精确 case key 集合，手机端数量及原全部断言不变。
+- 在现有 compose-loopback-contract 任务生成最小只读 L4 预检制品（3个脚本、文档、提交、提示和 SHA256SUMS），从独立目录实际 smoke，校验退出码及始终未授权状态。仅云端分支生成，非生产签名包、不安装或上传主机数据；保留15项CI结构。
+- 补充 [CLOUD-HOST-HANDOFF-ZH.md](CLOUD-HOST-HANDOFF-ZH.md) 交接清单，区分15/16已验收工程项与真实签名发行物、实际 mutating CLI、V11迁移、主机/网络及生产门禁。PR #36 保持独立，当前开发分支不直接合入 main/手机。
+- 本批次待完整 CI；尚未独立本机复跑或连接阿里云。无额外付费、安装或生产变更。
