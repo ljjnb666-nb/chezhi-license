@@ -4,6 +4,7 @@ package main
 
 import (
     "bytes"
+    "net/http/httptest"
     "strings"
     "testing"
     "time"
@@ -32,4 +33,39 @@ func TestCloudAdminUIEdition(t *testing.T) {
     for _,bad:=range []string{"legacy-fixture-phone","legacy-private-value","legacy-service","legacy-cpu","99%","<progress","手机上的采集服务"}{
         if strings.Contains(body,bad){t.Fatal("unexpected legacy data",bad)}
     }
+}
+
+func TestCloudBrowserLocalization(t *testing.T) {
+    s:=testStore(t)
+    w:=Web{s,"secret","admin-csrf","127.0.0.1:12345"}
+    call:=func(method,path,form string,auth bool)*httptest.ResponseRecorder{
+        r:=httptest.NewRequest(method,"http://"+w.host+path,strings.NewReader(form))
+        r.Header.Set("Content-Type","application/x-www-form-urlencoded")
+        r.Header.Set("Origin","http://"+w.host)
+        if auth{r.SetBasicAuth("admin","secret")}
+        rr:=httptest.NewRecorder()
+        w.ServeHTTP(rr,r)
+        return rr
+    }
+    for _,tc:=range []struct{method,path,body,want string;status int;auth bool}{
+        {"GET","/","","请先登录。",401,false},
+        {"GET","/missing","","页面不存在。",404,true},
+        {"POST","/purchase","","请求方式不受支持。",405,false},
+        {"POST","/?view=issue","action=issue","请求验证失败",403,true},
+    }{
+        rr:=call(tc.method,tc.path,tc.body,tc.auth)
+        if rr.Code!=tc.status||!strings.Contains(rr.Body.String(),tc.want){t.Fatal("browser localization",tc.path,rr.Code)}
+    }
+    for _,reason:=range []string{"invalid_input","not_found","expired","revoked","device_mismatch","activation_required","secure_protocol_required","product_mismatch","unknown_private_detail"}{
+        got:=browserLicenseReason(reason)
+        if got==reason||strings.Contains(got,reason)||got==""{t.Fatal("reason translation",reason)}
+    }
+    // Native API errors must retain the existing machine-readable protocol.
+    rr:=call("GET","/api/v1/licenses/activate","",false)
+    if rr.Code!=403||!strings.Contains(rr.Body.String(),`"code":"browser_origin_forbidden"`){t.Fatal("API contract changed",rr.Code)}
+    if got:=cloudReleaseTime("2026-01-01T00:00:00Z");got!="2026-01-01 08:00:00"{t.Fatal("release display time",got)}
+    if got:=cloudReleaseTime("not a timestamp");got!="暂无"{t.Fatal("invalid release display time")}
+    now:=time.Date(2026,1,1,0,0,0,0,time.UTC)
+    if got:=browserExpiry(&now);got!="2026-01-01 08:00:00"{t.Fatal("expiry display",got)}
+    t.Log("CLOUD_UI_ZH_BROWSER_ERRORS_AND_API_BOUNDARY PASS")
 }

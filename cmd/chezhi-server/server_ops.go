@@ -180,7 +180,7 @@ func (w Web) serveOps(rw http.ResponseWriter, r *http.Request, v View, authentic
 	}
 	if r.Method != http.MethodGet {
 		rw.Header().Set("Allow", "GET")
-		http.Error(rw, "method not allowed", http.StatusMethodNotAllowed)
+		browserError(rw, r, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	if r.URL.Path == "/server.webmanifest" {

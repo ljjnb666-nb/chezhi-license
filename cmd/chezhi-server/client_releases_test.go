@@ -112,7 +112,11 @@ func TestClientReleaseOutcomesRenderImportedCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := rendered.String()
-	for _, text := range []string{"2026-12-01 UTC · 已导入样本", "<td>已回滚旧版</td><td>2</td>", "暂无可信的已导入统计"} {
+	dayLabel := "2026-12-01 UTC · 已导入样本"
+	if cloudBrowserRequest(httptest.NewRequest("GET", "/", nil)) {
+		dayLabel = "2026-12-01（协调世界时） · 已导入样本"
+	}
+	for _, text := range []string{dayLabel, "<td>已回滚旧版</td><td>2</td>", "暂无可信的已导入统计"} {
 		if !strings.Contains(body, text) {
 			t.Fatalf("missing outcome presentation: %q", text)
 		}

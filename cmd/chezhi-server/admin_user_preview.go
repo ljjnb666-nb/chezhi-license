@@ -25,17 +25,17 @@ func (g *adminGateway) handleUserPreview(rw http.ResponseWriter, r *http.Request
 		return
 	}
 	if r.URL.IsAbs() || r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery {
-		http.NotFound(rw, r)
+		browserNotFound(rw, r)
 		return
 	}
 	if r.Method != http.MethodGet {
 		rw.Header().Set("Allow", "GET")
-		http.Error(rw, "method not allowed", http.StatusMethodNotAllowed)
+		browserError(rw, r, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	state, plans, err := g.w.s.readView(r.Context(), false)
 	if err != nil {
-		http.Error(rw, "service unavailable", http.StatusServiceUnavailable)
+		browserError(rw, r, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -329,7 +329,7 @@ dialog{border-radius:12px;box-shadow:0 12px 40px #1f293330}dialog::backdrop{back
 <p>{{if .Release}}清单版本：<strong>{{.Release.Version}}</strong>{{else}}当前没有可展示的已验签发布版本。{{end}}</p>
 <p>{{if .State}}{{.State}}{{else}}签名状态暂不可用{{end}}</p>{{if .Warning}}<p class="error" role="status">{{.Warning}}</p>{{end}}
 {{if not .Sequence}}<p class="muted">尚未取得有效的签名发布清单。未配置、签名不可信或清单不完整时均不会展示未经验证的版本。</p>{{end}}
-{{if .Sequence}}<p>清单序号 {{.Sequence}} · 有效期 {{.Expires}}</p><p>清单 SHA256 <code>{{.Digest}}</code></p>{{end}}
+{{if .Sequence}}<p>清单序号 {{.Sequence}} · 到期时间 {{cloudReleaseTime .Expires}}</p><p>清单 SHA256 <code>{{.Digest}}</code></p>{{end}}
 {{with .Release}}<p>更新策略：{{if eq .Policy "normal"}}普通更新{{else if eq .Policy "recommended"}}推荐更新{{else}}未知策略{{end}} · 安装包 {{.Bytes}} 字节</p><p>覆盖 {{if .RolloutPercent}}{{.RolloutPercent}}%{{else}}100%{{end}}{{if .MinimumVersion}} · 最低支持版本 {{.MinimumVersion}}{{end}}</p><p>提交 <code>{{.Commit}}</code></p><p>安装包 SHA256 <code>{{.PackageSHA256}}</code></p><pre>{{.Notes}}</pre>{{end}}</div></section>
 <section class="panel"><div class="panel-head"><h3>版本草稿</h3></div><div class="panel-body">{{if .Draft}}
 {{if not .Draft.Revision}}<p class="muted">尚未创建版本草稿。填写以下资料可保存首个草稿；保存不会发布更新。</p>{{end}}
@@ -353,7 +353,7 @@ dialog{border-radius:12px;box-shadow:0 12px 40px #1f293330}dialog::backdrop{back
 <label>管理员密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
 {{if .Release}}<button name="action" value="review">审核签名清单</button>{{else}}<button name="action" value="review-withdrawal">审核撤回清单</button>{{end}}</form>{{end}}
 {{else}}<p><strong>版本草稿暂不可用</strong></p><p class="muted">草稿目录未配置或暂不可用。请联系部署维护人员检查服务账号私有版本目录、访问权限及草稿完整性。配置完成后重新打开本页。</p><p class="caption">登记草稿不要求先开通更新域名，也不会向用户推送安装包。</p>{{end}}</div></section>
-<section class="panel"><div class="panel-head"><h3>更新结果</h3>{{with .Outcomes}}<span class="caption">{{.Day}} UTC · 已导入样本</span>{{end}}</div>
+<section class="panel"><div class="panel-head"><h3>更新结果</h3>{{with .Outcomes}}<span class="caption">{{.Day}}（协调世界时） · 已导入样本</span>{{end}}</div>
 {{with .Outcomes}}<div class="table-wrap"><table aria-label="已导入的更新结果"><thead><tr><th>操作</th><th>结果或原因</th><th>次数</th></tr></thead><tbody>
 {{range .Rows}}<tr><td>{{.Action}}</td><td>{{.Result}}</td><td>{{.Count}}</td></tr>{{end}}
 </tbody></table></div>{{else}}<div class="panel-body"><p class="muted">暂无可信的已导入统计。</p></div>{{end}}</section>

@@ -66,6 +66,13 @@ with tempfile.TemporaryDirectory() as tmp:
                         assert page.locator('#cloud-ops-unavailable').is_visible()
                         assert page.locator('progress').count()==0
                         assert '未接入' in page.locator('body').inner_text()
+                if cloud:
+                    assert page.locator('html').get_attribute('lang')=='zh-CN', (mode,name,width)
+                    visible=page.locator('body').inner_text()
+                    for untranslated in ('CHEZHI LICENSE · 授权方案','CheZhi License · 软件授权验证',
+                                         'method not allowed','authentication required','invalid form token',
+                                         '北京时间','UTC+8'):
+                        assert untranslated not in visible,(mode,name,width,untranslated)
                 if not cloud:
                     assert page.locator('body[data-workspace="cloud"]').count()==0
                 if mode=='production-template':

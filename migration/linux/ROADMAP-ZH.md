@@ -278,3 +278,9 @@
 - 前置服务验收继续要求实际阻塞 start job 成功、签名 unit 状态、两个旧快照的实际原子替换及 node/deployment/manifest/五角色/PG 健康验证。仅将 manager 已回收或未保留的历史退出记录与真实失败区分，不用默认 success 属性单独证明执行。
 - 后置 timer 验收新增签名 restore 后两快照不存在门禁，记录启动前 monotonic microseconds；读取 systemd typed D-Bus LastTriggerUSecMonotonic（t uint64），要求两 timer 实际触发不早于本轮 resume，且新身份快照完整、真实容器健康、服务已结束并无保留的失败、固定快照权限校验。保留 85s 发布等待、35s 状态等待、真实 replay 检查。无需修改签名 unit 或生产门禁。
 - 回归覆盖 GC 默认值、保留成功/失败退出码、无效属性、typed timer 数字及溢出拒绝。新 CI 待验，无生产重启或上线声明。
+
+### U3 工程闭环验收与 U4 云端后台中文化候选
+
+- `82d5fb1` [CI #745](https://github.com/ljjnb666-nb/chezhi-license/actions/runs/49070543159) 15/15 PASS，真实日志已核对：NSS GID、固定目录、签名 unit 安装、升级前两 publisher、mask/drain、PG18 配对恢复、签名升级及 lost-switch、restore receipt、fresh timer trigger、两真实定时器新快照、timer replay、升级后签名 stop/start 全通过。第14项工程闭环 PASS；实际云服务器重启、非合作写入隔离、生产密钥/发布和部署仍为独立实机门禁。
+- 第15项：检查独立云端模板、浏览器错误、授权拒绝提示、版本时间展示。云端浏览器固定错误文案中文化，未知授权原因使用通用安全提示；保留 HTTP 状态/Allow/鉴权/CSRF、原 API JSON 和手机端展示。清单展示使用已有本地时间格式，结果统计日期明确协调世界时；保留 QQ、Windows、哈希、账号、原始签名材料等必要技术或业务值。
+- 新增 cloud build 真实 handler 测试与 Chromium 页面文案门禁；保持非生产测试环境标识、原始用户数据和全部既有安全门禁。当前批次待 CI；全局中文化仍需核查实际渲染及其它错误分支，不宣布第15项 PASS。
