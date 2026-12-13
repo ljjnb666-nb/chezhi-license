@@ -301,12 +301,14 @@ def verify_upgrade(root,cfg,old_review,old,previous,system_id,run,*,host):
         timer_context=dict(context,restore_receipt_sha256=txn.record_digest(receipt))
         tp=permit(activation.TIMER_RESTORE_SCHEMA,timer_context)
         timer_args=dict(args,live_check=lambda c,p:c==expected and p==new and healthy(len(driver.STEPS),ids))
+        require(activation.snapshots_absent() is True,"monitored_upgrade_fixture_timer_fresh_output")
+        not_before=time.monotonic_ns()//1000
         started=activation.resume_publication_timers_host(raw,sig,**timer_args,
             timer_permit=tp,fence_check=host_fence)
         require(started["timers_enabled"] and started["timers_started"],
                 "monitored_upgrade_fixture_timer_start")
         from monitored_systemd_fixture import verify_timer_publication
-        verify_timer_publication(new)
+        verify_timer_publication(new,not_before=not_before)
         require(activation.resume_publication_timers_host(raw,sig,**timer_args,
                     timer_permit=tp,fence_check=host_fence)==started,
                 "monitored_upgrade_fixture_timer_observed_replay")

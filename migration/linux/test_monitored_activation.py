@@ -1078,3 +1078,26 @@ class MonitoredActivationTests(unittest.TestCase):
         for line,expected in cases.items():
             self.assertEqual(_safe_journal_error(line),expected)
         print("U3_MONITORED_READER_GROUP_REQUIRED_AND_DIAGNOSTIC_REDACTION PASS")
+
+    def test_systemd_collected_service_and_typed_timer_evidence(self):
+        import monitored_systemd_fixture as f
+        unit=next(u for u in a.PUBLISH_UNITS if u.endswith(".service"))
+        for code,expected in (("0","collected_or_unrecorded"),("1","exited_successfully")):
+            with patch.object(f,"_systemctl",return_value="Result=success\nExecMainCode="+code+"\nExecMainStatus=0"):
+                self.assertEqual(f._verify_service_exit(unit),expected)
+        for result in ("Result=exit-code\nExecMainCode=1\nExecMainStatus=216",
+                       "Result=success\nExecMainCode=2\nExecMainStatus=0",
+                       "Result=success\nExecMainCode=0\nExecMainStatus=1",
+                       "Result=success\nExecMainStatus=0"):
+            with patch.object(f,"_systemctl",return_value=result):
+                with self.assertRaisesRegex(Hold,"hosted_systemd_real_service_result"):
+                    f._verify_service_exit(unit)
+        for raw in ("t 0","t 123456789"):
+            with patch.object(f,"_command",return_value=raw) as command:
+                self.assertEqual(f._timer_last_trigger(a._TIMER_UNITS[0]),int(raw[2:]))
+                self.assertEqual(command.call_args.args[-1],"LastTriggerUSecMonotonic")
+        for raw in ("s 123","t -1","t 18446744073709551616","invalid"):
+            with patch.object(f,"_command",return_value=raw):
+                with self.assertRaisesRegex(Hold,"hosted_systemd_timer_trigger_format"):
+                    f._timer_last_trigger(a._TIMER_UNITS[0])
+        print("U3_SYSTEMD_COLLECTED_ONESHOT_AND_TYPED_TRIGGER_EVIDENCE PASS")

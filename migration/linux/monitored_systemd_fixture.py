@@ -249,6 +249,9 @@ def _verify_preupgrade_service_execution(profile):
     before=[p.stat() for p in paths]
     services=tuple(u for u in a.PUBLISH_UNITS if u.endswith(".service"))
     for unit in services:
+        # Blocking systemctl start checks the real start job result. An
+        # inactive oneshot may subsequently be garbage collected, so its
+        # historical ExecMainExitTimestamp is not durable evidence.
         _systemctl("start","--",unit)
         a._verify_restored_unit(unit,a._restore_unit_show(unit))
         _verify_service_exit(unit)
@@ -266,21 +269,41 @@ def _verify_preupgrade_service_execution(profile):
     print("U3_REAL_SYSTEMD_PREUPGRADE_BOTH_SIGNED_SERVICE_PUBLICATIONS PASS",flush=True)
 
 def _verify_service_exit(unit):
-    result=_systemctl("show","--property=Result,ExecMainStatus,ExecMainExitTimestampMonotonic",
+    """Reject a retained failure; a collected service has no exit history.
+
+    This check is never sufficient alone. Callers must prove execution
+    independently via the blocking start job or actual timer trigger AND
+    fresh, identity-bound publisher output.
+    """
+    require(unit in a.PUBLISH_UNITS and unit.endswith(".service"),"hosted_systemd_service_scope")
+    result=_systemctl("show","--all","--property=Result,ExecMainCode,ExecMainStatus",
                       "--",unit)
     props=dict(line.split("=",1) for line in result.splitlines())
-    require(props.get("Result")=="success" and props.get("ExecMainStatus")=="0"
-            and props.get("ExecMainExitTimestampMonotonic","").isdigit()
-            and int(props["ExecMainExitTimestampMonotonic"])>0,
+    require(set(props)=={"Result","ExecMainCode","ExecMainStatus"}
+            and props["Result"]=="success" and props["ExecMainStatus"]=="0"
+            and props["ExecMainCode"] in ("0","1"),
             "hosted_systemd_real_service_result")
+    return "collected_or_unrecorded" if props["ExecMainCode"]=="0" else "exited_successfully"
 
-def verify_timer_publication(profile):
+def _timer_last_trigger(unit):
+    """Read the typed D-Bus monotonic microseconds, not formatted time text."""
+    require(unit in _TIMERS,"hosted_systemd_timer_trigger_scope")
+    obj="/org/freedesktop/systemd1/unit/"+unit.replace("-","_2d").replace(".","_2e")
+    raw=_command("/usr/bin/busctl","--system","get-property","org.freedesktop.systemd1",
+                 obj,"org.freedesktop.systemd1.Timer","LastTriggerUSecMonotonic",timeout=10)
+    match=re.fullmatch(r"t ([0-9]{1,20})",raw)
+    require(match is not None and int(match[1])<2**64,"hosted_systemd_timer_trigger_format")
+    return int(match[1])
+
+def verify_timer_publication(profile,*,not_before):
     """Wait for real timer-driven output, including journal-lock contention.
 
     Do not invoke either publisher manually. A first controller snapshot can
     be busy while the resume path owns the journal lock; require the actual
     next observation of committed activation and five running pinned roles.
     """
+    require(type(not_before) is int and 0<not_before<=time.monotonic_ns()//1000,
+            "hosted_systemd_timer_trigger_boundary")
     deadline=time.monotonic()+85
     node=profile.data["node_id"]
     expected=profile.manifest_sha256
@@ -291,17 +314,34 @@ def verify_timer_publication(profile):
         except (FileNotFoundError,ValueError):
             time.sleep(.5)
             continue
-        if (c.get("node_id")==r.get("node_id")==node
+        if (c.get("schema")==ctl.SCHEMA and r.get("schema")==runtime.SCHEMA
+                and c.get("node_id")==r.get("node_id")==node
+                and c.get("deployment_id")==r.get("deployment_id")==profile.base["deployment_id"]
                 and c.get("manifest_sha256")==r.get("manifest_sha256")==expected
                 and c.get("state")=="recorded" and c.get("lifecycle")=="activation_recorded"
                 and set(r.get("roles",{}))==set(runtime.ROLES)
                 and all(x.get("state")=="running" for x in r["roles"].values())
                 and r["roles"]["postgres"]["health"]=="healthy"):
+            # Old output was removed before the signed restore. Both timers
+            # must have actually triggered since this resume, not merely be
+            # enabled. Do not rely on a possibly collected service timestamp.
             for unit in _TIMERS:
                 require(a._timer_state(unit,a._restore_unit_show(unit))==("enabled","active"),
                         "hosted_systemd_timer_state")
+            if any(_timer_last_trigger(unit)<not_before for unit in _TIMERS):
+                time.sleep(.5)
+                continue
+            settled=True
             for unit in (x for x in a.PUBLISH_UNITS if x.endswith(".service")):
-                _verify_service_exit(unit)
+                if a._timer_state(unit,a._restore_unit_show(unit))=="settling":
+                    settled=False
+                else:
+                    _verify_service_exit(unit)
+            if not settled:
+                time.sleep(.5)
+                continue
+            require(a._restored_snapshots_valid(profile) is True,"hosted_systemd_timer_snapshot_custody")
+            print("U3_REAL_SYSTEMD_FRESH_TIMER_TRIGGER_EVIDENCE PASS",flush=True)
             print("U3_REAL_SYSTEMD_BOTH_TIMER_DRIVEN_PUBLISHERS_NEW_ACTIVATION PASS",flush=True)
             return
         time.sleep(.5)

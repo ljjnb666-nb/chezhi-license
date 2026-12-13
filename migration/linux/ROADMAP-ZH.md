@@ -271,3 +271,10 @@
 - hosted-only fixture 预检名称及 GID 未占用后注册专用 65532 组，不更改既有组、UID、unit 或 capability；验证空成员及 GID，清理仅删除本次创建的组。生产 timer host 在每次授权 gate 校验 GID 可解析，缺失即 HOLD，不自动建组、不降低权限。
 - 在实际升级前启动两个原样签名的 oneshot unit，验证退出成功、真实原子替换旧快照、旧 manifest/部署/node/五角色与 PG 健康；及时发现真实服务执行环境问题。升级后的独立 timer-driven 新快照门禁保留。
 - 修正诊断 regex 转义及异常掩盖问题；独立保留脱敏 manager markers、凭据故障类及 traceback；新增组查询拒绝和脱敏正则回归。新 CI 待验；真实跨重启及生产外部写入隔离未验收。
+
+### CI #744 一次性服务退出历史与真实触发证据修正
+
+- `6ceef3e` CI #744 14/15：GID 65532 NSS 注册、固定目录、签名 unit 安装加载已 PASS。controller unit 已非 216/GROUP，诊断 Result=success、ExecMainCode=0、ExecMainStatus=0、inactive/dead；失败为新 preflight 的 hosted_systemd_real_service_result。systemd v255 service_may_gc/unit_may_gc 明确允许 inactive/dead oneshot 回收，ExecMain 历史并非持久证据；当前日志没有实际退出 timestamp，GC 是符合证据的解释而非单独确认。
+- 前置服务验收继续要求实际阻塞 start job 成功、签名 unit 状态、两个旧快照的实际原子替换及 node/deployment/manifest/五角色/PG 健康验证。仅将 manager 已回收或未保留的历史退出记录与真实失败区分，不用默认 success 属性单独证明执行。
+- 后置 timer 验收新增签名 restore 后两快照不存在门禁，记录启动前 monotonic microseconds；读取 systemd typed D-Bus LastTriggerUSecMonotonic（t uint64），要求两 timer 实际触发不早于本轮 resume，且新身份快照完整、真实容器健康、服务已结束并无保留的失败、固定快照权限校验。保留 85s 发布等待、35s 状态等待、真实 replay 检查。无需修改签名 unit 或生产门禁。
+- 回归覆盖 GC 默认值、保留成功/失败退出码、无效属性、typed timer 数字及溢出拒绝。新 CI 待验，无生产重启或上线声明。
