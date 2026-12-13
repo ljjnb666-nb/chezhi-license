@@ -1,6 +1,6 @@
 # 正式云服务器部署版 — Linux / Docker Compose
 
-维护分支：`deploy/cloud-docker`。云部署专项 PR 只进入该分支；当前开发分支 `codex/linux-v12-l2-deployment`。公共授权核心、协议、数据库语义来自 main，不复制成第二套业务代码。
+维护分支：`deploy/cloud-docker`。云部署专项 PR 只进入该分支；L2 原开发分支 `codex/linux-v12-l2-deployment`（PR #36 保持独立），当前 L3/L4 与服务器管理开发分支 `codex/linux-v12-l3-migration`。两者具有继承关系，未审批不合并，不重复合并历史提交。公共授权核心、协议、数据库语义来自 main，不复制成第二套业务代码。
 
 目标：Linux AMD64 / Ubuntu 24.04，初期 2 vCPU / 2 GiB / 40 GiB；未来兼容服务器需通过独立预检。采用 Docker Compose、PostgreSQL 18、持久化存储、核心服务及两网关镜像。生产状态 HOLD；工程 CI 不是阿里云部署证据。L1 [原生候选](README.md) 仅作为构建与兼容性基础，原生 systemd 安装路线延期。
 

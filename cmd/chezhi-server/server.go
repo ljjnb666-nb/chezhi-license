@@ -369,7 +369,7 @@ func (h *serverRouter) ServeHTTP(raw http.ResponseWriter, r *http.Request) {
 			writeAPI(w, status, id, nil, code)
 			return
 		}
-		http.Error(w, http.StatusText(status), status)
+		browserError(w, r, http.StatusText(status), status)
 	}
 	if r.Host != h.config.host {
 		reject(400, "invalid_host")

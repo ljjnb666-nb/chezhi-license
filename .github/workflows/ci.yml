@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main, deploy/mobile-termux, deploy/cloud-docker, feature/p6-termux-staging, feature/m5-m6-local-api-gateway, feature/m5-m6-reliability]
   push:
-    branches: [main, deploy/mobile-termux, deploy/cloud-docker, feature/m7-maintenance-lifecycle, codex/m861-admin-recovery]
+    branches: [main, deploy/mobile-termux, deploy/cloud-docker, feature/m7-maintenance-lifecycle, codex/m861-admin-recovery, codex/linux-v12-l3-migration]
   workflow_dispatch:
     inputs:
       enforce_dashboard_slo:
@@ -33,7 +33,49 @@ jobs:
         with:
           persist-credentials: false
       - name: Candidate trust and preflight regressions
+        env:
+          CHEZHI_REQUIRE_PRIVATE_COMPOSE: '1'
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/linux -v
+      - name: Actual unprivileged cloud host resource sampling
+        run: |
+          test "$(id -u)" != 0
+          CHEZHI_REQUIRE_REAL_HOST_METRICS=1 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s migration/linux -p test_cloud_host_resources.py -v
+          PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/cloud_host_resources.py --node-id bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb > "$RUNNER_TEMP/cloud-host-sample.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schema"]=="chezhi.cloud.host-resources.v1" and d["node_id"]=="b"*32' "$RUNNER_TEMP/cloud-host-sample.json"
+      - name: Cloud resource timer candidate contract
+        run: |
+          systemd-analyze verify migration/linux/systemd/chezhi-cloud-resources.service migration/linux/systemd/chezhi-cloud-resources.timer
+          grep -Fx 'User=65530' migration/linux/systemd/chezhi-cloud-resources.service
+          grep -Fx 'Group=65532' migration/linux/systemd/chezhi-cloud-resources.service
+          grep -Fx 'OnUnitActiveSec=60s' migration/linux/systemd/chezhi-cloud-resources.timer
+          systemd-analyze verify migration/linux/systemd/chezhi-cloud-controller-publish.service migration/linux/systemd/chezhi-cloud-controller-publish.timer
+          grep -Fx 'ProtectSystem=strict' migration/linux/systemd/chezhi-cloud-controller-publish.service
+          systemd-analyze verify migration/linux/systemd/chezhi-cloud-runtime-publish.service migration/linux/systemd/chezhi-cloud-runtime-publish.timer
+          grep -Fx 'CapabilityBoundingSet=' migration/linux/systemd/chezhi-cloud-runtime-publish.service
+      - name: Isolated reboot directory provisioning contract
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d /tmp/chezhi-monitoring-tmpfiles.XXXXXXXX)"
+          trap 'sudo rm -rf -- "$work"' EXIT
+          mkdir -p "$work/etc/tmpfiles.d" "$work/run"
+          cp migration/linux/systemd/chezhi-cloud-monitoring.conf "$work/etc/tmpfiles.d/"
+          sudo chown -R root:root "$work"
+          # Discover configuration inside the disposable root rather than
+          # passing an absolute filename resolved on the real host.
+          sudo systemd-tmpfiles --root="$work" --create
+          verify_dirs() {
+            test "$(sudo stat -c '%u:%g:%a' "$work/run/chezhi-cloud-metrics")" = 65530:65532:750
+            test "$(sudo stat -c '%u:%g:%a' "$work/run/chezhi-cloud-controller-status")" = 0:65532:750
+            test "$(sudo stat -c '%u:%g:%a' "$work/run/chezhi-cloud-runtime-status")" = 0:65532:750
+          }
+          verify_dirs
+          printf 'synthetic retained snapshot\n' | sudo tee "$work/run/chezhi-cloud-controller-status/probe" >/dev/null
+          before="$(sudo stat -c '%d:%i' "$work/run/chezhi-cloud-controller-status/probe")"
+          sudo systemd-tmpfiles --root="$work" --create
+          verify_dirs
+          test "$(sudo stat -c '%d:%i' "$work/run/chezhi-cloud-controller-status/probe")" = "$before"
+          test "$(sudo cat "$work/run/chezhi-cloud-controller-status/probe")" = 'synthetic retained snapshot'
+          echo 'U2_ISOLATED_TMPFILES_DIRECTORY_PROVISIONING PASS'
       - name: Read-only operational monitoring unit contract
         run: |
           set -euo pipefail
@@ -45,9 +87,37 @@ jobs:
         run: |
           export CHEZHI_TEST_PASSWORD_FILE="$RUNNER_TEMP/chezhi-l2-fixture-password"
           bash migration/linux/test-compose-loopback.sh
+      - name: Package independent read-only Aliyun host preflight
+        if: github.ref == 'refs/heads/codex/linux-v12-l3-migration' || github.ref == 'refs/heads/deploy/cloud-docker'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/chezhi-cloud-host-preflight"
+          mkdir -m 0755 "$work"
+          install -m 0644 migration/linux/{l4_host_inventory,preflight,compose_preflight}.py "$work/"
+          install -m 0644 migration/linux/L4-HOST-PREFLIGHT.md "$work/README.md"
+          git rev-parse HEAD > "$work/source-commit.txt"
+          printf '%s\n' 'UNSIGNED READ-ONLY PREFLIGHT CANDIDATE; not an installer or deployment approval' > "$work/NOTICE"
+          (cd "$work" && sha256sum NOTICE README.md source-commit.txt l4_host_inventory.py preflight.py compose_preflight.py > SHA256SUMS && sha256sum -c SHA256SUMS)
+          # Run only the copied artifact, without source-tree import paths.
+          set +e
+          (cd "$work" && env -i PATH=/usr/bin:/bin LC_ALL=C /usr/bin/python3 -B l4_host_inventory.py) > "$RUNNER_TEMP/chezhi-host-preflight-smoke.json"
+          rc=$?
+          set -e
+          test "$rc" -le 1
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schema"]=="chezhi.cloud.l4-host-inventory.v1"; assert d["state"] in ("hold","host_preparation_candidate","local_docker_candidate"); assert (d["state"]=="hold")== (int(sys.argv[2])==1); assert all(d[k] is False for k in ("deployment_authorized","production_ready","public_exposure_verified_absent"))' "$RUNNER_TEMP/chezhi-host-preflight-smoke.json" "$rc"
+          test "$(find "$work" -maxdepth 1 -type f | wc -l)" = 7
+          echo 'L4_STANDALONE_READONLY_PREFLIGHT_ARTIFACT_SMOKE PASS'
+      - name: Upload unsigned host preflight candidate
+        if: github.ref == 'refs/heads/codex/linux-v12-l3-migration' || github.ref == 'refs/heads/deploy/cloud-docker'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cloud-host-preflight-unsigned-${{ github.sha }}
+          path: ${{ runner.temp }}/chezhi-cloud-host-preflight
+          retention-days: 14
+          if-no-files-found: error
   compose-service-images:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -55,12 +125,13 @@ jobs:
       - name: Build candidate service images and verify non-root entrypoints
         run: |
           set -euo pipefail
-          for target in origin license-gateway admin-gateway paired-backup paired-rehearsal; do
+          for target in origin license-gateway admin-gateway private-unix paired-backup paired-rehearsal; do
             docker build -f migration/linux/Dockerfile.services --target "$target" --tag "chezhi-l2-$target:ci" .
           done
           test "$(docker image inspect chezhi-l2-origin:ci --format '{{.Config.User}}')" = 65532:65532
           test "$(docker image inspect chezhi-l2-license-gateway:ci --format '{{.Config.User}}')" = 65533:65533
           test "$(docker image inspect chezhi-l2-admin-gateway:ci --format '{{.Config.User}}')" = 65534:65534
+          test "$(docker image inspect chezhi-l2-private-unix:ci --format '{{.Config.User}}')" = 65535:65535
           test "$(docker image inspect chezhi-l2-paired-backup:ci --format '{{.Config.User}}')" = 65535:65535
           set +e
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint /app/resolve-jwks chezhi-l2-admin-gateway:ci localhost
@@ -68,6 +139,12 @@ jobs:
           set -e
           test "$rc" = 2
           echo 'candidate_image_build_and_resolver_negative PASS'
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Build independent browser proxy for hosted end-to-end fixture
+        run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/chezhi-private-browser-proxy" ./migration/linux/private-browser-proxy
       - name: Real fresh V12 origin and V2 gateway integration
         run: bash migration/linux/test-v12-container.sh
   go:
@@ -95,6 +172,10 @@ jobs:
       - run: go version
       - run: go vet ./...
       - run: go test -count=1 -v ./...
+      - name: Private browser transport and actual OpenSSH configuration
+        env:
+          CHEZHI_REQUIRE_OPENSSH: '1'
+        run: go test -count=1 -v ./migration/linux/private-browser-proxy
       - if: runner.os == 'Linux'
         run: go test -race -count=1 ./...
       - if: runner.os == 'Windows'
@@ -105,6 +186,9 @@ jobs:
           go build -trimpath -o bin/chezhi-license-win-x64.exe ./cmd/chezhi-server
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           (Get-FileHash bin/chezhi-license-win-x64.exe -Algorithm SHA256).Hash
+          go build -trimpath -o bin/chezhi-private-browser-proxy-win-x64.exe ./migration/linux/private-browser-proxy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          (Get-FileHash bin/chezhi-private-browser-proxy-win-x64.exe -Algorithm SHA256).Hash
       - if: runner.os == 'Windows'
         name: Build native SDK and exercise .NET Framework ABI
         shell: pwsh
@@ -392,6 +476,103 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ui-fixtures" "$RUNNER_TEMP/ui-evidence"
           CHEZHI_UI_FIXTURE_DIR="$RUNNER_TEMP/ui-fixtures" go test -run '^TestAdminUIAcceptanceFixtures$' -count=1 ./cmd/chezhi-server
           timeout 300s .ci-venv/bin/python tests/http/admin_ui_acceptance.py ./bin/chezhi-license-linux-amd64 "$RUNNER_TEMP/ui-fixtures" "$RUNNER_TEMP/ui-evidence"
+      - name: Cloud edition UI isolation and browser acceptance
+        run: |
+          mkdir -p "$RUNNER_TEMP/cloud-ui-fixtures" "$RUNNER_TEMP/cloud-ui-evidence"
+          CGO_ENABLED=0 go build -tags cloud_admin_ui -trimpath -o bin/chezhi-cloud-ui-linux-amd64 ./cmd/chezhi-server
+          CHEZHI_UI_FIXTURE_DIR="$RUNNER_TEMP/cloud-ui-fixtures" go test -tags cloud_admin_ui -run '^(TestAdminUIAcceptanceFixtures|TestCloudAdminUIEdition|TestCloudBrowserLocalization|TestCloudAdvancedOpsUI|TestCloudOpsEntryContract|TestOpsOwnerSessionBoundary|TestAdminSectionsAndIssuedKeyIsolation|TestOperationalUIMode)$' -count=1 ./cmd/chezhi-server
+          timeout 300s .ci-venv/bin/python tests/http/admin_ui_acceptance.py ./bin/chezhi-cloud-ui-linux-amd64 "$RUNNER_TEMP/cloud-ui-fixtures" "$RUNNER_TEMP/cloud-ui-evidence" --cloud
+      - name: Actual host resource publish and non-writable Go reader
+        run: |
+          set -euo pipefail
+          go test -tags cloud_admin_ui -run '^TestCloud(Resource|Controller|Runtime)Contract$' -count=1 ./cmd/chezhi-server
+          work="$(mktemp -d /tmp/chezhi-cloud-metrics-ci.XXXXXXXX)"
+          trap 'sudo rm -rf -- "$work"' EXIT
+          chmod 0755 "$work"
+          mkdir "$work/code"
+          cp migration/linux/*.py "$work/code/"
+          mkdir -p "$work/repo/cmd/chezhi-server"
+          cp go.mod "$work/repo/go.mod"
+          chmod 0644 "$work/repo/go.mod"
+          chmod 0755 "$work/code"
+          chmod 0644 "$work/code/"*.py
+          sudo install -d -o 65530 -g 65532 -m 0750 "$work/snapshots"
+          printf '%s\n' bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb > "$work/node-source"
+          sudo install -o root -g root -m 0444 "$work/node-source" "$work/node"
+          CGO_ENABLED=0 go test -tags cloud_admin_ui -c -o "$work/reader" ./cmd/chezhi-server
+          chmod 0755 "$work/reader"
+          publish() {
+            sudo -n setpriv --reuid=65530 --regid=65532 --clear-groups --no-new-privs /usr/bin/python3 -B -c 'import sys; sys.path.insert(0,sys.argv[1]); import cloud_resource_publish as p; p.publish(sys.argv[2],sys.argv[3])' "$work/code" "$work/snapshots" "$work/node"
+          }
+          publish
+          first="$(sudo stat -c %i "$work/snapshots/host-resources.json")"
+          publish
+          second="$(sudo stat -c %i "$work/snapshots/host-resources.json")"
+          test "$first" != "$second"
+          sudo install -d -o root -g root -m 0700 "$work/controller"
+          sudo install -d -o root -g 65532 -m 0750 "$work/controller-status"
+          python3 -c 'import json; print(json.dumps(dict(deployment_id="d"*32,manifest_sha256="e"*64)))' > "$work/binding-source"
+          sudo install -o root -g root -m 0400 "$work/binding-source" "$work/binding"
+          sudo install -o root -g root -m 0400 /dev/null "$work/publication.lock"
+          sudo -n /usr/bin/python3 -B -c '
+          import sys
+          from datetime import datetime,timezone
+          sys.path.insert(0,sys.argv[1])
+          import deployment_txn as t
+          import daily_backup as b
+          binding=("a"*32,"d"*32,"e"*64)
+          with t.locked(sys.argv[2]) as j:
+              j.begin(*binding,"install_preprovisioned")
+              while j.read()["phase"]!="committed":
+                  j.advance(*binding,lambda *_:None,lambda *_:"c"*64)
+              b.dispatch(j,binding,datetime.now(timezone.utc).date().isoformat(),lambda *_:None,lambda *_:"f"*64)
+          ' "$work/code" "$work/controller"
+          sudo -n setpriv --reuid=0 --regid=65532 --clear-groups --no-new-privs /usr/bin/python3 -B -c 'import sys; sys.path.insert(0,sys.argv[1]); import cloud_controller_publish as p; p.publish(*sys.argv[2:])' "$work/code" "$work/controller-status" "$work/controller" "$work/node" "$work/binding" "$work/publication.lock"
+          # TestMain expects a repository root two levels above cwd. Supply a
+          # minimal disposable structure rather than granting access to runner home.
+          (cd "$work/repo/cmd/chezhi-server" && sudo -n setpriv --reuid=65532 --regid=65532 --clear-groups --no-new-privs /usr/bin/env CHEZHI_CLOUD_RESOURCE_TEST_DIRECTORY="$work/snapshots" CHEZHI_CLOUD_CONTROLLER_TEST_DIRECTORY="$work/controller-status" "$work/reader" -test.run '^TestCloudResourcePublishedFixture$' -test.v)
+          # Exercise all three production-path readers in a real isolated
+          # scratch container. Controller/runtime status here is synthetic;
+          # actual five-role Docker publication is verified in the Compose job.
+          sudo install -d -o root -g 65532 -m 0750 "$work/runtime-status"
+          sudo -n setpriv --reuid=0 --regid=65532 --clear-groups --no-new-privs /usr/bin/python3 -B -c '
+          import sys,time
+          sys.path.insert(0,sys.argv[1])
+          import cloud_controller_publish as p
+          roles={r:dict(state="running",health="not_configured") for r in ("postgres","origin","license-gateway","admin-gateway","private-unix")}
+          roles["postgres"]["health"]="healthy"
+          roles["private-unix"]=dict(state="failed",health="not_running")
+          p.publish_redacted(sys.argv[2],"runtime-status.json",dict(schema="chezhi.cloud.runtime-status.v1",node_id="b"*32,deployment_id="d"*32,manifest_sha256="e"*64,sampled_at_unix=int(time.time()),roles=roles))
+          ' "$work/code" "$work/runtime-status"
+          # Separate, non-secret launch descriptor owned by the host. No console is installed.
+          python3 -c 'import json,time; print(json.dumps(dict(schema="chezhi.cloud.ops-entry.v1",node_id="b"*32,deployment_id="d"*32,manifest_sha256="e"*64,console="1panel",local_https_port=19090,expires_at_unix=int(time.time())+3600)))' > "$work/ops-entry-source"
+          sudo install -o root -g 65532 -m 0640 "$work/ops-entry-source" "$work/controller-status/ops-entry.json"
+          mkdir "$work/image"
+          cp "$work/reader" "$work/image/reader"
+          cp "$work/repo/go.mod" "$work/image/go.mod"
+          printf '%s\n' 'FROM scratch' 'COPY reader /reader' 'COPY go.mod /repo/go.mod' 'WORKDIR /repo/cmd/chezhi-server' 'USER 65532:65532' 'ENTRYPOINT ["/reader"]' > "$work/image/Dockerfile"
+          image="chezhi-cloud-reader-fixture:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker build --network none --pull=false -t "$image" "$work/image"
+          publish
+          docker run --rm --pull never --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 --memory 192m --pids-limit 64 \
+            --mount "type=bind,src=$work/snapshots,dst=/run/chezhi-cloud-metrics,readonly,bind-propagation=rprivate" \
+            --mount "type=bind,src=$work/controller-status,dst=/run/chezhi-cloud-controller-status,readonly,bind-propagation=rprivate" \
+            --mount "type=bind,src=$work/runtime-status,dst=/run/chezhi-cloud-runtime-status,readonly,bind-propagation=rprivate" \
+            --env CHEZHI_CLOUD_OPS_NODE_ID=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \
+            --env CHEZHI_CLOUD_OPS_DEPLOYMENT_ID=dddddddddddddddddddddddddddddddd \
+            --env CHEZHI_CLOUD_OPS_MANIFEST_SHA256=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee \
+            --env CHEZHI_CLOUD_MOUNT_TEST=1 "$image" -test.run '^TestCloudMountedReadersFixture$' -test.v
+          docker image rm "$image" >/dev/null
+          sudo chmod 0660 "$work/snapshots/host-resources.json"
+          if publish; then echo 'unsafe existing file accepted'; exit 1; fi
+      - name: Upload cloud synthetic UI screenshot evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cloud-admin-ui-acceptance-${{ github.sha }}
+          path: ${{ runner.temp }}/cloud-ui-evidence
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload synthetic UI screenshot evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -488,8 +669,12 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v age >/dev/null || ! command -v age-keygen >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends age
+            # The Ubuntu archive supplies age. Do not let unrelated
+            # preinstalled third-party repositories block this CI gate.
+            test -f /etc/apt/sources.list.d/ubuntu.sources
+            apt_source=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_source[@]}" update
+            sudo apt-get "${apt_source[@]}" install -y --no-install-recommends age
           fi
           age --version
       - name: Two-process TLS, proxy, shared state and native container smoke
@@ -620,8 +805,10 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v runsv >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends runit
+            test -f /etc/apt/sources.list.d/ubuntu.sources
+            apt_source=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_source[@]}" update
+            sudo apt-get "${apt_source[@]}" install -y --no-install-recommends runit
           fi
           timeout 180s bash migration/termux/test-supervisor.sh
           timeout 30s bash migration/termux/test-card-recovery-startup.sh
@@ -715,8 +902,12 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v age >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends age
+            # The Ubuntu archive supplies age. Do not let unrelated
+            # preinstalled third-party repositories block this CI gate.
+            test -f /etc/apt/sources.list.d/ubuntu.sources
+            apt_source=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_source[@]}" update
+            sudo apt-get "${apt_source[@]}" install -y --no-install-recommends age
           fi
           age --version
           for script in migration/termux/encrypted-{export,receive}.sh migration/termux/test-encrypted-backup.sh; do bash -n "$script"; done
@@ -724,6 +915,17 @@ jobs:
           timeout 180s bash migration/termux/test-paired-transfer.sh | tee bin/pg18-paired-transfer.txt
           timeout 60s python3 migration/termux/test-paired-retention.py | tee bin/pg18-paired-retention.txt
           timeout 120s python3 migration/termux/test-paired-receipt.py | tee bin/pg18-paired-receipt.txt
+      - name: L3 encrypted V11 to V12 same-origin compatibility rehearsal
+        env:
+          CHEZHI_TEST_DATABASE_URL: postgres://postgres:ci_ephemeral_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/chezhi?sslmode=disable
+          CHEZHI_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          CHEZHI_TEST_L3_ENCRYPTED_RECEIVE: '1'
+        run: |
+          set -euo pipefail
+          go test -count=1 -v -run '^TestPostgresCloudL3SameOriginCompatibilityHypothesis$' ./cmd/chezhi-server | tee bin/pg18-l3-encrypted-migration.txt
+          grep -F 'L3_REAL_AGE_V11_RECEIVE_EXACT_BYTES_AND_NEGATIVE_CASES PASS' bin/pg18-l3-encrypted-migration.txt
+          grep -F 'L3_SAME_ORIGIN_SCOPE_DEVICE_CLIENT_LEASE_HYPOTHESIS PASS' bin/pg18-l3-encrypted-migration.txt
+          grep -F 'L3_RESTORED_NONCE_REPLAY_AND_SIGNED_DENIAL_HYPOTHESIS PASS' bin/pg18-l3-encrypted-migration.txt
       - name: End-to-end received pair disaster restoration
         env:
           CHEZHI_TEST_DATABASE_URL: postgres://postgres:ci_ephemeral_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/chezhi?sslmode=disable
@@ -776,8 +978,10 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v runsv >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends runit
+            test -f /etc/apt/sources.list.d/ubuntu.sources
+            apt_source=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            sudo apt-get "${apt_source[@]}" update
+            sudo apt-get "${apt_source[@]}" install -y --no-install-recommends runit
           fi
           bash -n migration/termux/gateway-service.sh
           bash -n migration/termux/test-gateway-service.sh

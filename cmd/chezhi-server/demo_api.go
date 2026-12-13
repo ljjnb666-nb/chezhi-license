@@ -11,12 +11,12 @@ import (
 func (w Web) purchase(rw http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		rw.Header().Set("Allow", "GET")
-		http.Error(rw, "method not allowed", 405)
+		browserError(rw, r, "method not allowed", 405)
 		return
 	}
 	state, plans, err := w.s.readView(r.Context(), false)
 	if err != nil {
-		http.Error(rw, "service unavailable", 503)
+		browserError(rw, r, "service unavailable", 503)
 		return
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")

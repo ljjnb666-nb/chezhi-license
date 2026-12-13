@@ -1,0 +1,27 @@
+[Unit]
+Description=CheZhi cloud unprivileged host metrics publisher
+# Candidate only: dedicated account, node file and output dir must be provisioned.
+[Service]
+Type=oneshot
+User=65530
+Group=65532
+UMask=0027
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/chezhi/controller/cloud_resource_publish.py
+TimeoutStartSec=10s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/chezhi-cloud-metrics
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+# Keep host network namespace for /proc/net/dev; deny network sockets.
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+InaccessiblePaths=-/run/docker.sock
+StandardOutput=null
+StandardError=journal

@@ -1,3 +1,5 @@
+//go:build !cloud_admin_ui
+
 // Package web embeds reviewed resources from their canonical paths.
 package web
 
@@ -26,3 +28,6 @@ var ActivationHTML string
 
 //go:embed login.html
 var LoginHTML string
+
+// CloudAdminUI is fixed at build time; requests cannot select an edition.
+const CloudAdminUI = false

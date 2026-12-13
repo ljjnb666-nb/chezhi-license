@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"chezhi.local/licenseprototype/web"
 )
 
 const opsSchema = "chezhi.ops.v1"
@@ -83,6 +85,10 @@ type opsDisplayEvent struct{ Time, Service, Category, Advice string }
 type opsResource struct { Name, Value string; Percent int; Known bool }
 type opsSummary struct { Name, Value, Detail, Tone, Target string }
 type opsView struct {
+    Cloud *cloudResourceView
+    CloudController *cloudControllerView
+    CloudRuntime *cloudRuntimeView
+    CloudOpsEntry *cloudOpsEntryView
 	Freshness, Age string
 	BackupMode string
 	Summary []opsSummary
@@ -175,7 +181,7 @@ func (w Web) serveOps(rw http.ResponseWriter, r *http.Request, v View, authentic
 	}
 	if r.Method != http.MethodGet {
 		rw.Header().Set("Allow", "GET")
-		http.Error(rw, "method not allowed", http.StatusMethodNotAllowed)
+		browserError(rw, r, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	if r.URL.Path == "/server.webmanifest" {
@@ -193,13 +199,26 @@ func (w Web) serveOps(rw http.ResponseWriter, r *http.Request, v View, authentic
 		return
 	}
 	var snapshot opsSnapshot
-	if home, err := os.UserHomeDir(); err == nil {
-		snapshot = readOpsSnapshot(filepath.Join(home, ".chezhi-m9", "snapshot.json"))
+	// The cloud edition must never consume a phone snapshot, even if a
+	// legacy file happens to be present. U2 will add a separate schema/source.
+	if !web.CloudAdminUI {
+		if home, err := os.UserHomeDir(); err == nil {
+			snapshot = readOpsSnapshot(filepath.Join(home, ".chezhi-m9", "snapshot.json"))
+		}
 	}
 	v.Production = productionUI(r)
 	v.LeaseHistoryEnabled = w.leaseHistoryEnabled(r)
 	v.OfflineIssuance = w.offlineIssuanceNav(r,v.Principal.Role)
 	v.Ops = opsPresentation(snapshot, v.Now, hours, kind)
+    if web.CloudAdminUI {
+        now:=time.Now()
+        v.Ops.Cloud=loadCloudResources(now)
+        v.Ops.CloudController=loadCloudController(now)
+        v.Ops.CloudRuntime=loadCloudRuntime(now)
+        if v.Production && v.Principal.Name=="admin" && v.Principal.Role=="owner" {
+            v.Ops.CloudOpsEntry=loadCloudOpsEntry(now)
+        }
+    }
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Content-Security-Policy", adminWorkspaceOpsCSP)
 	if err := page.Execute(rw, v); err != nil {

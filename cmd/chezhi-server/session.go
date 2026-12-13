@@ -125,7 +125,7 @@ func (g *adminGateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Host != g.w.host {
-		http.Error(rw, "invalid host", 400)
+		browserError(rw, r, "invalid host", 400)
 		return
 	}
 	if isV2Path(r.URL.Path) || strings.HasPrefix(r.URL.Path, "/api/v1/") || r.URL.Path == "/api/v1" {
@@ -159,7 +159,7 @@ func (g *adminGateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 				var lookupErr error
 				s, lookupErr = g.w.s.pg.sharedSession(r.Context(), cookie.Value)
 				if lookupErr != nil && !errors.Is(lookupErr, errSessionInvalid) {
-					http.Error(rw, "service unavailable", 503)
+					browserError(rw, r, "service unavailable", 503)
 					return
 				}
 				if lookupErr == nil && s.revision == g.revisions[s.name] {
@@ -186,7 +186,7 @@ func (g *adminGateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 		if r.Method != http.MethodPost {
 			rw.Header().Set("Allow", "GET, POST")
-			http.Error(rw, "method not allowed", 405)
+			browserError(rw, r, "method not allowed", 405)
 			return
 		}
 		r.Body = http.MaxBytesReader(rw, r.Body, 4096)
@@ -263,7 +263,7 @@ func (g *adminGateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/logout" || r.URL.Path == "/logout-all" {
 		if r.Method != http.MethodPost {
 			rw.Header().Set("Allow", "POST")
-			http.Error(rw, "method not allowed", 405)
+			browserError(rw, r, "method not allowed", 405)
 			return
 		}
 		r.Body = http.MaxBytesReader(rw, r.Body, 4096)
@@ -273,7 +273,7 @@ func (g *adminGateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 		if shared {
 			if err := g.w.s.pg.revokeSharedSession(r.Context(), id, s.name, r.URL.Path == "/logout-all"); err != nil {
-				http.Error(rw, "service unavailable", 503)
+				browserError(rw, r, "service unavailable", 503)
 				return
 			}
 			http.SetCookie(rw, sessionCookieFor(r, "", -1))

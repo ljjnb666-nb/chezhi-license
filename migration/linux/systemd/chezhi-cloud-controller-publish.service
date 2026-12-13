@@ -1,0 +1,26 @@
+[Unit]
+Description=CheZhi cloud redacted controller journal publisher
+# Candidate only: root-owned reviewed controller and dedicated output directory.
+[Service]
+Type=oneshot
+User=root
+Group=65532
+UMask=0027
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/chezhi/controller/cloud_controller_publish.py
+TimeoutStartSec=15s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/chezhi-cloud-controller-status
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+InaccessiblePaths=-/run/docker.sock
+StandardOutput=null
+StandardError=journal

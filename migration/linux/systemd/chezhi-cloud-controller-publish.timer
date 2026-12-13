@@ -1,0 +1,9 @@
+[Unit]
+Description=Publish recorded CheZhi deployment and backup state every minute
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=chezhi-cloud-controller-publish.service
+[Install]
+WantedBy=timers.target

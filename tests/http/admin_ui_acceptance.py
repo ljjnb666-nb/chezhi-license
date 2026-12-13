@@ -9,6 +9,8 @@ from playwright.sync_api import sync_playwright
 
 binary, fixtures, output = Path(sys.argv[1]).resolve(), Path(sys.argv[2]), Path(sys.argv[3])
 output.mkdir(parents=True, exist_ok=True)
+cloud = sys.argv[4:] == ["--cloud"]
+assert not sys.argv[4:] or cloud
 views = {
     'overview':'概览','issue':'人工发卡','cards':'卡密管理','orders':'订单管理',
     'devices':'设备管理','audit':'操作日志','plans':'套餐管理','members':'成员管理',
@@ -26,6 +28,9 @@ expected_tabs = {
     'backup': ('#backup-snapshot','#backup-export'),
     'account': ('#account-info','#account-password','#account-all'),
 }
+if cloud:
+    # The U1 cloud page deliberately does not render mobile metric tabs.
+    expected_tabs.pop('server')
 results = []
 with tempfile.TemporaryDirectory() as tmp:
     env = {**os.environ, 'CHEZHI_MODE':'local', 'CHEZHI_STORAGE':'json', 'CHEZHI_LISTEN':'127.0.0.1:0'}
@@ -55,6 +60,21 @@ with tempfile.TemporaryDirectory() as tmp:
                 if page.locator('.brand-logo').count():
                     assert page.locator('.brand-logo').evaluate('(el) => el.complete && el.naturalWidth===128 && el.naturalHeight===73'), (mode,name,width)
                     assert 'img-src data:' in response.headers.get('content-security-policy',''), (mode,name,width)
+                if cloud and page.locator('#admin-navigation').count():
+                    assert page.locator('body').get_attribute('data-workspace')=='cloud', (mode,name,width)
+                    if name=='server':
+                        assert page.locator('#cloud-ops-unavailable').is_visible()
+                        assert page.locator('progress').count()==0
+                        assert '未接入' in page.locator('body').inner_text()
+                if cloud:
+                    assert page.locator('html').get_attribute('lang')=='zh-CN', (mode,name,width)
+                    visible=page.locator('body').inner_text()
+                    for untranslated in ('CHEZHI LICENSE · 授权方案','CheZhi License · 软件授权验证',
+                                         'method not allowed','authentication required','invalid form token',
+                                         '北京时间','UTC+8'):
+                        assert untranslated not in visible,(mode,name,width,untranslated)
+                if not cloud:
+                    assert page.locator('body[data-workspace="cloud"]').count()==0
                 if mode=='production-template':
                     assert page.locator('.environment').count()==0
                     assert '测试环境 · 请勿用于正式客户交易' not in page.locator('body').inner_text()
@@ -98,7 +118,7 @@ with tempfile.TemporaryDirectory() as tmp:
                         route.abort()
                         return
                     name=route.request.url.split('ui-acceptance/')[-1]
-                    if name not in views:
+                    if name not in views and not (cloud and name=='server-console'):
                         route.abort()
                         return
                     route.fulfill(status=200,content_type='text/html',
@@ -109,6 +129,25 @@ with tempfile.TemporaryDirectory() as tmp:
                     for width in widths:
                         inspect('production-template',name,heading,url+'ui-acceptance/'+name,width)
 
+                if cloud:
+                    for width in widths:
+                        page.set_viewport_size({'width':width,'height':900})
+                        page.goto(url+'ui-acceptance/server')
+                        assert page.locator('#cloud-ops-console-disabled').is_visible()
+                        assert page.locator('#cloud-ops-console-link').count()==0
+                        page.goto(url+'ui-acceptance/server-console')
+                        link=page.locator('#cloud-ops-console-link')
+                        assert link.is_visible() and link.get_attribute('href')=='https://127.0.0.1:19090/'
+                        assert link.get_attribute('target')=='_blank'
+                        assert set(link.get_attribute('rel').split())=={'noopener','noreferrer'}
+                        assert link.get_attribute('referrerpolicy')=='no-referrer'
+                        assert page.locator('#cloud-advanced-ops iframe,#cloud-advanced-ops form').count()==0
+                        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+                        assert not errors,errors
+                        shot=f'production-template-server-console-{width}.png'
+                        if width in (1440,390):page.screenshot(path=str(output/shot),full_page=True,animations='disabled')
+                        results.append({'mode':'production-template','page':'server-console','width':width,'status':'PASS','screenshot':shot if width in (1440,390) else None})
+                        print('PASS U5 separate console link',width,flush=True)
                 # Check every secondary tab against its rendered DOM, not just
                 # navigation or the first screenshot. Preserve all-mode fallback.
                 for name, expected_targets in expected_tabs.items():
@@ -269,7 +308,12 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         p.send_signal(signal.SIGINT)
         p.wait(timeout=7)
-expected_count=(1+len(views)-2+len(views))*len(widths)+7+3+sum(map(len,expected_tabs.values()))*len(tab_widths)
+# Count the declared cloud-only cases separately; also require every exact
+# case key so a missing width cannot be hidden by an unrelated extra result.
+required_console={('production-template','server-console',width) for width in widths} if cloud else set()
+actual_console={(r['mode'],r['page'],r['width']) for r in results if r['page']=='server-console'}
+assert actual_console==required_console,(required_console-actual_console,actual_console-required_console)
+expected_count=(1+len(views)-2+len(views))*len(widths)+7+3+sum(map(len,expected_tabs.values()))*len(tab_widths)+len(required_console)
 actual_tabs={(r['page'],r['width']) for r in results if '#' in r['page']}
 required_tabs={(name+target,width) for name,targets in expected_tabs.items() for target in targets for width in tab_widths}
 assert actual_tabs==required_tabs,(required_tabs-actual_tabs,actual_tabs-required_tabs)
