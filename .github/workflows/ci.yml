@@ -452,7 +452,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/cloud-ui-fixtures" "$RUNNER_TEMP/cloud-ui-evidence"
           CGO_ENABLED=0 go build -tags cloud_admin_ui -trimpath -o bin/chezhi-cloud-ui-linux-amd64 ./cmd/chezhi-server
-          CHEZHI_UI_FIXTURE_DIR="$RUNNER_TEMP/cloud-ui-fixtures" go test -tags cloud_admin_ui -run '^(TestAdminUIAcceptanceFixtures|TestCloudAdminUIEdition|TestCloudBrowserLocalization|TestOpsOwnerSessionBoundary|TestAdminSectionsAndIssuedKeyIsolation|TestOperationalUIMode)$' -count=1 ./cmd/chezhi-server
+          CHEZHI_UI_FIXTURE_DIR="$RUNNER_TEMP/cloud-ui-fixtures" go test -tags cloud_admin_ui -run '^(TestAdminUIAcceptanceFixtures|TestCloudAdminUIEdition|TestCloudBrowserLocalization|TestCloudAdvancedOpsUI|TestCloudOpsEntryContract|TestOpsOwnerSessionBoundary|TestAdminSectionsAndIssuedKeyIsolation|TestOperationalUIMode)$' -count=1 ./cmd/chezhi-server
           timeout 300s .ci-venv/bin/python tests/http/admin_ui_acceptance.py ./bin/chezhi-cloud-ui-linux-amd64 "$RUNNER_TEMP/cloud-ui-fixtures" "$RUNNER_TEMP/cloud-ui-evidence" --cloud
       - name: Actual host resource publish and non-writable Go reader
         run: |
@@ -516,6 +516,9 @@ jobs:
           roles["private-unix"]=dict(state="failed",health="not_running")
           p.publish_redacted(sys.argv[2],"runtime-status.json",dict(schema="chezhi.cloud.runtime-status.v1",node_id="b"*32,deployment_id="d"*32,manifest_sha256="e"*64,sampled_at_unix=int(time.time()),roles=roles))
           ' "$work/code" "$work/runtime-status"
+          # Separate, non-secret launch descriptor owned by the host. No console is installed.
+          python3 -c 'import json,time; print(json.dumps(dict(schema="chezhi.cloud.ops-entry.v1",node_id="b"*32,deployment_id="d"*32,manifest_sha256="e"*64,console="1panel",local_https_port=19090,expires_at_unix=int(time.time())+3600)))' > "$work/ops-entry-source"
+          sudo install -o root -g 65532 -m 0640 "$work/ops-entry-source" "$work/controller-status/ops-entry.json"
           mkdir "$work/image"
           cp "$work/reader" "$work/image/reader"
           cp "$work/repo/go.mod" "$work/image/go.mod"

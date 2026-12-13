@@ -69,3 +69,23 @@ func TestCloudBrowserLocalization(t *testing.T) {
     if got:=browserExpiry(&now);got!="2026-01-01 08:00:00"{t.Fatal("expiry display",got)}
     t.Log("CLOUD_UI_ZH_BROWSER_ERRORS_AND_API_BOUNDARY PASS")
 }
+
+func TestCloudAdvancedOpsUI(t *testing.T) {
+    if !strings.Contains(web.OpsHTML,"独立高级运维") {t.Fatal("missing cloud panel")}
+    v:=View{Production:true,Section:"server",Principal:Principal{Name:"admin",Role:"owner"},Ops:&opsView{}}
+    var b bytes.Buffer
+    render:=func()string{
+        b.Reset()
+        if err:=page.Execute(&b,v);err!=nil{t.Fatal(err)}
+        return b.String()
+    }
+    body:=render()
+    if !strings.Contains(body,`id="cloud-ops-console-disabled"`)||strings.Contains(body,`id="cloud-ops-console-link"`){t.Fatal("unconfigured link")}
+    v.Ops.CloudOpsEntry=&cloudOpsEntryView{Name:"Cockpit 主机控制台",URL:"https://127.0.0.1:9090/"}
+    body=render()
+    for _,want:=range []string{`id="cloud-ops-console-link"`,`href="https://127.0.0.1:9090/"`,`target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"`,"独立控制台使用自己的账号与权限","签名控制器"}{
+        if !strings.Contains(body,want){t.Fatal("entry presentation",want)}
+    }
+    if strings.Contains(body,`id="cloud-ops-console-disabled"`)||strings.Contains(body,"<iframe"){t.Fatal("embedded or disabled console")}
+    t.Log("U5_CLOUD_OPS_ENTRY_DISABLED_DEFAULT_AND_SEPARATE_BROWSER PASS")
+}

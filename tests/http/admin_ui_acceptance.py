@@ -118,7 +118,7 @@ with tempfile.TemporaryDirectory() as tmp:
                         route.abort()
                         return
                     name=route.request.url.split('ui-acceptance/')[-1]
-                    if name not in views:
+                    if name not in views and not (cloud and name=='server-console'):
                         route.abort()
                         return
                     route.fulfill(status=200,content_type='text/html',
@@ -129,6 +129,25 @@ with tempfile.TemporaryDirectory() as tmp:
                     for width in widths:
                         inspect('production-template',name,heading,url+'ui-acceptance/'+name,width)
 
+                if cloud:
+                    for width in widths:
+                        page.set_viewport_size({'width':width,'height':900})
+                        page.goto(url+'ui-acceptance/server')
+                        assert page.locator('#cloud-ops-console-disabled').is_visible()
+                        assert page.locator('#cloud-ops-console-link').count()==0
+                        page.goto(url+'ui-acceptance/server-console')
+                        link=page.locator('#cloud-ops-console-link')
+                        assert link.is_visible() and link.get_attribute('href')=='https://127.0.0.1:19090/'
+                        assert link.get_attribute('target')=='_blank'
+                        assert set(link.get_attribute('rel').split())=={'noopener','noreferrer'}
+                        assert link.get_attribute('referrerpolicy')=='no-referrer'
+                        assert page.locator('#cloud-advanced-ops iframe,#cloud-advanced-ops form').count()==0
+                        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+                        assert not errors,errors
+                        shot=f'production-template-server-console-{width}.png'
+                        if width in (1440,390):page.screenshot(path=str(output/shot),full_page=True,animations='disabled')
+                        results.append({'mode':'production-template','page':'server-console','width':width,'status':'PASS','screenshot':shot if width in (1440,390) else None})
+                        print('PASS U5 separate console link',width,flush=True)
                 # Check every secondary tab against its rendered DOM, not just
                 # navigation or the first screenshot. Preserve all-mode fallback.
                 for name, expected_targets in expected_tabs.items():

@@ -36,3 +36,7 @@ status 只读事务历史，不证明当前服务健康；preflight 核验签名
 ## L4 阿里云只读主机预检
 
 见 [L4-HOST-PREFLIGHT.md](L4-HOST-PREFLIGHT.md)。新购 Ubuntu 24.04 可以在安装 Docker 前运行预检，不需要数据库、域名、管理员口令或生产密钥；已有 Docker 则复用现有 Compose 预检。仅作本机条件观察，不代表安全组、部署授权或公网合规已经核验。
+
+## 云端独立高级运维入口
+
+见 [ADVANCED-OPS-ZH.md](ADVANCED-OPS-ZH.md)。默认关闭，由可信宿主机配置提供独立 HTTPS 回环入口，授权后台不代理或执行命令；实际面板安装及权限验证单独批准。

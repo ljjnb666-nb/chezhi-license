@@ -53,3 +53,9 @@ func loadCloudRuntime(now time.Time)*cloudRuntimeView{
         os.Getenv("CHEZHI_CLOUD_OPS_NODE_ID"),os.Getenv("CHEZHI_CLOUD_OPS_DEPLOYMENT_ID"),
         os.Getenv("CHEZHI_CLOUD_OPS_MANIFEST_SHA256"),now)
 }
+
+func loadCloudOpsEntry(now time.Time)*cloudOpsEntryView{
+    return parseCloudOpsEntry(readCloudSnapshot("/run/chezhi-cloud-controller-status",cloudOpsEntryFile,0),
+        os.Getenv("CHEZHI_CLOUD_OPS_NODE_ID"),os.Getenv("CHEZHI_CLOUD_OPS_DEPLOYMENT_ID"),
+        os.Getenv("CHEZHI_CLOUD_OPS_MANIFEST_SHA256"),now)
+}

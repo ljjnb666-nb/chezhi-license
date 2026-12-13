@@ -88,6 +88,7 @@ type opsView struct {
     Cloud *cloudResourceView
     CloudController *cloudControllerView
     CloudRuntime *cloudRuntimeView
+    CloudOpsEntry *cloudOpsEntryView
 	Freshness, Age string
 	BackupMode string
 	Summary []opsSummary
@@ -214,6 +215,9 @@ func (w Web) serveOps(rw http.ResponseWriter, r *http.Request, v View, authentic
         v.Ops.Cloud=loadCloudResources(now)
         v.Ops.CloudController=loadCloudController(now)
         v.Ops.CloudRuntime=loadCloudRuntime(now)
+        if v.Production && v.Principal.Name=="admin" && v.Principal.Role=="owner" {
+            v.Ops.CloudOpsEntry=loadCloudOpsEntry(now)
+        }
     }
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Content-Security-Policy", adminWorkspaceOpsCSP)

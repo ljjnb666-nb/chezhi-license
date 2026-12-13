@@ -39,10 +39,14 @@ func TestCloudMountedReadersFixture(t *testing.T) {
     if c==nil||!c.Fresh||c.Lifecycle!="安装已记录"||c.Backup!="今日备份已记录" {t.Fatal("controller read",c)}
     if s==nil||!s.Fresh||len(s.Rows)!=5||s.Rows[0].Health!="Docker 健康检查通过"||
         s.Rows[4].State!="异常退出" {t.Fatal("runtime read",s)}
-    view:=View{Production:true,Section:"server",Principal:Principal{Name:"admin",Role:"owner"},Ops:&opsView{Cloud:r,CloudController:c,CloudRuntime:s}}
+    entry:=loadCloudOpsEntry(now)
+    if entry==nil||entry.URL!="https://127.0.0.1:19090/"{t.Fatal("trusted entry read",entry)}
+    if f,err:=os.OpenFile("/run/chezhi-cloud-controller-status/"+cloudOpsEntryFile,os.O_WRONLY,0);err==nil{f.Close();t.Fatal("entry writable")}
+    if loadCloudOpsEntry(now.Add(2*time.Hour))!=nil{t.Fatal("expired entry accepted")}
+    view:=View{Production:true,Section:"server",Principal:Principal{Name:"admin",Role:"owner"},Ops:&opsView{Cloud:r,CloudController:c,CloudRuntime:s,CloudOpsEntry:entry}}
     var b bytes.Buffer
     if err:=page.Execute(&b,view);err!=nil{t.Fatal(err)}
-    for _,want:=range []string{"宿主资源采样可用",r.Memory,"安装已记录","今日备份已记录","Docker 健康检查通过","异常退出","未配置健康检查"}{
+    for _,want:=range []string{"宿主资源采样可用",r.Memory,"安装已记录","今日备份已记录","Docker 健康检查通过","异常退出","未配置健康检查",`href="https://127.0.0.1:19090/"`}{
         if !strings.Contains(b.String(),want){t.Fatal("render missing",want)}
     }
     stale:=now.Add(181*time.Second)
@@ -57,5 +61,7 @@ func TestCloudMountedReadersFixture(t *testing.T) {
     t.Setenv("CHEZHI_CLOUD_OPS_NODE_ID",strings.Repeat("b",32))
     t.Setenv("CHEZHI_CLOUD_OPS_MANIFEST_SHA256",strings.Repeat("f",64))
     if loadCloudController(now)!=nil||loadCloudRuntime(now)!=nil||loadCloudResources(now)==nil {t.Fatal("manifest isolation")}
+    if loadCloudOpsEntry(now)!=nil{t.Fatal("entry foreign manifest accepted")}
+    t.Log("U5_REAL_DOCKER_READONLY_OPS_ENTRY_CUSTODY_AND_EXPIRY PASS")
     t.Log("U3_REAL_DOCKER_READONLY_THREE_MOUNTS_RENDER_AND_STALE_DENIAL PASS")
 }
