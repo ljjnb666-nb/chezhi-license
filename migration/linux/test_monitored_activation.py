@@ -1054,3 +1054,27 @@ class MonitoredActivationTests(unittest.TestCase):
                 a._timer_state(service,props(service,"static",active,sub))
         self.assertIsNone(a._timer_state(service,props(service,"static","inactive","dead")))
         print("U3_MONITORED_TIMER_TRANSIENT_SETTLE_TIMEOUT_AND_FAILURE_DENIAL PASS")
+
+    def test_timer_reader_group_lookup_and_diagnostic_redaction(self):
+        from types import SimpleNamespace
+        from monitored_systemd_fixture import _safe_journal_error
+        gid=a.controller.resources.READER_GROUP
+        with patch.object(a.grp,"getgrgid",side_effect=KeyError(gid)):
+            with self.assertRaisesRegex(Hold,"monitored_timer_reader_group_missing"):
+                a._require_publication_reader_group()
+        with patch.object(a.grp,"getgrgid",return_value=SimpleNamespace(gr_gid=gid,gr_name="reader")):
+            self.assertTrue(a._require_publication_reader_group())
+        with patch.object(a.grp,"getgrgid",return_value=SimpleNamespace(gr_gid=0,gr_name="root")):
+            with self.assertRaisesRegex(Hold,"monitored_timer_reader_group_identity"):
+                a._require_publication_reader_group()
+        cases={
+            "compose_plan.Hold: cloud_runtime_inventory":"cloud_runtime_inventory",
+            "PermissionError: [Errno 13] secret path":"PermissionError 13",
+            "FileNotFoundError: [Errno 2] secret path":"FileNotFoundError 2",
+            "ModuleNotFoundError: No module named 'compose_plan'":"compose_plan",
+            "Failed to determine group credentials: secret detail":"group_lookup",
+            "unrecognized secret text":None,
+        }
+        for line,expected in cases.items():
+            self.assertEqual(_safe_journal_error(line),expected)
+        print("U3_MONITORED_READER_GROUP_REQUIRED_AND_DIAGNOSTIC_REDACTION PASS")

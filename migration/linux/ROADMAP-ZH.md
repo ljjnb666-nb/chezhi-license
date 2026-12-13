@@ -264,3 +264,10 @@
 - 对已签名 static oneshot，允许观察有限启动/正常退出过渡态（含尚在排队的 inactive），最多 35 秒等待 inactive/dead 且无 job；反复验证授权和签名配置，未完成不得继续下一个 timer 操作。failed、异常持久 active、kill 状态继续 HOLD，不把过渡态当作成功，不重放 enable/start。新增状态前缀、超时及明确失败回归。
 - hosted fixture 在 cleanup 前打印四个固定 unit 的脱敏 manager 属性、Result/ExecMainStatus 与受限 Python 错误代码；不打印 journal 原文、环境、命令行或密钥。实际服务执行失败若仍出现，继续据诊断定位，不放宽配置、身份或发布验收。
 - 新批次待 CI。真实 timer-driven publication 尚未通过，不能宣布第 14 项完成；生产服务器、手机、客户端及 main 未修改。
+
+### CI #743 systemd GROUP 根因与提前实机门禁
+
+- `54f898a` CI #743 14/15。已确认真实 controller publisher `Result=exit-code, ExecMainStatus=216, ActiveState=failed`；这不是正常 oneshot 过渡。systemd v255 `get_fixed_group` 调用 `get_group_creds(..., flags=0)`，数字 GID 仍须 NSS 组记录。现有 fixture 只 chown/setegid 数字 65532，未注册该组。216 确认凭据阶段失败；具体 NSS 缺失仍需本次实机验证。
+- hosted-only fixture 预检名称及 GID 未占用后注册专用 65532 组，不更改既有组、UID、unit 或 capability；验证空成员及 GID，清理仅删除本次创建的组。生产 timer host 在每次授权 gate 校验 GID 可解析，缺失即 HOLD，不自动建组、不降低权限。
+- 在实际升级前启动两个原样签名的 oneshot unit，验证退出成功、真实原子替换旧快照、旧 manifest/部署/node/五角色与 PG 健康；及时发现真实服务执行环境问题。升级后的独立 timer-driven 新快照门禁保留。
+- 修正诊断 regex 转义及异常掩盖问题；独立保留脱敏 manager markers、凭据故障类及 traceback；新增组查询拒绝和脱敏正则回归。新 CI 待验；真实跨重启及生产外部写入隔离未验收。

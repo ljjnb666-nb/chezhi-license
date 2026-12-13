@@ -7,6 +7,7 @@ and enforce the actual host/DB/backup/fence boundary. No production CLI.
 """
 import copy
 from contextlib import contextmanager
+import grp
 import json
 import os
 import secrets
@@ -1503,6 +1504,16 @@ def _resume_timers(digests,*,authorize,show=_restore_unit_show,effect=_timer_eff
             "monitored_timer_final")
     return True
 
+def _require_publication_reader_group():
+    """systemd 255 resolves numeric Group= through NSS before exec."""
+    gid=controller.resources.READER_GROUP
+    try:
+        entry=grp.getgrgid(gid)
+    except KeyError:
+        require(False,"monitored_timer_reader_group_missing")
+    require(entry.gr_gid==gid and bool(entry.gr_name),"monitored_timer_reader_group_identity")
+    return True
+
 def resume_publication_timers_host(raw,sig,*,old_review,new_review,compatibility_sha256,
                                   expected,activation_id,anchor,install_permit,upgrade_permit,
                                   operator_key,ids,review_report_sha256,timer_permit,
@@ -1532,6 +1543,7 @@ def resume_publication_timers_host(raw,sig,*,old_review,new_review,compatibility
             def authorized():
                 _verify_timer_permit(permit_raw,permit_sig,operator_key,old_review["operator_pin"],
                                     timer_context,int(time.time()))
+                require(_require_publication_reader_group() is True,"monitored_timer_reader_group")
                 txn.require_backup_clear(journal.directory)
                 require(locked() is True and controller.require_publication_unblocked() is True
                         and journal.read()==activation and evidence()==(context,receipt)

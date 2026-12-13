@@ -49,7 +49,13 @@ def verify_operations(root,settings,installation,ids,source,env,here):
         for line in result.stdout.decode(errors="replace").splitlines():
             if re.fullmatch(r"(?:U3|L4)_[A-Z0-9_]+ PASS",line):
                 print(line,flush=True)
-        print(result.stderr.decode(errors="replace")[-6000:],flush=True)
+        stderr=result.stderr.decode(errors="replace")
+        # Preserve sanitized diagnostic markers even if the traceback is long.
+        for line in stderr.splitlines():
+            if line.startswith("U3_SYSTEMD_DIAG ") and len(line)<=512:
+                print(line,flush=True)
+        print("\n".join(line for line in stderr.splitlines()
+              if not line.startswith("U3_SYSTEMD_DIAG "))[-6000:],flush=True)
         require(False,"monitored_operation_fixture_rc_"+str(result.returncode))
     print(result.stdout.decode(),end="",flush=True)
 

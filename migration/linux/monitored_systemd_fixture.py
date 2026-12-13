@@ -5,6 +5,7 @@ Install exact signed candidate bytes; never replace existing units or files.
 No production provisioning, reboot, external ingress or arbitrary unit names.
 """
 from contextlib import contextmanager
+import grp
 import json
 import os
 from pathlib import Path
@@ -27,6 +28,7 @@ _OPT=Path("/opt/chezhi")
 _UNIT=Path(a._UNIT_INSTALL_ROOT)
 _MASK=Path(a._MASK_ROOT)
 _TIMERS=a._TIMER_UNITS
+_FIXTURE_GROUP="chezhi-ci-monitor-reader"
 
 def _command(*args,timeout=30):
     result=subprocess.run(list(map(str,args)),env=_ENV,stdin=subprocess.DEVNULL,
@@ -106,7 +108,31 @@ def hosted_systemd(root,review,profile,journal,pins):
     staged_units=[]
     source_files=[]
     manager_touched=False
+    group_created=False
     try:
+        # systemd 255 resolves even numeric Group= using NSS. Numeric chown
+        # and setegid do not register the group. Never repurpose an existing
+        # foreign group; only a fresh fixture-owned GID may be allocated.
+        gid=ctl.resources.READER_GROUP
+        try:
+            grp.getgrgid(gid)
+        except KeyError:
+            pass
+        else:
+            require(False,"hosted_systemd_existing_reader_gid")
+        try:
+            grp.getgrnam(_FIXTURE_GROUP)
+        except KeyError:
+            pass
+        else:
+            require(False,"hosted_systemd_existing_reader_group")
+        _command("/usr/sbin/groupadd","--gid",str(gid),_FIXTURE_GROUP)
+        group_created=True
+        entry=grp.getgrgid(gid)
+        require(entry.gr_name==_FIXTURE_GROUP and entry.gr_gid==gid and not entry.gr_mem
+                and a._require_publication_reader_group() is True,
+                "hosted_systemd_reader_group_registration")
+        print("U3_REAL_SYSTEMD_READER_GROUP_NSS_CUSTODY PASS",flush=True)
         _mkdir(_ETC,0o700,owned_dirs)
         _mkdir(_VAR,0o700,owned_dirs)
         _mkdir(_VAR/"controller",0o700,owned_dirs)
@@ -156,6 +182,7 @@ def hosted_systemd(root,review,profile,journal,pins):
         for unit in a.PUBLISH_UNITS:
             a._verify_restored_unit(unit,a._restore_unit_show(unit))
         print("U3_REAL_SYSTEMD_SIGNED_UNIT_INSTALL_AND_LOAD PASS",flush=True)
+        _verify_preupgrade_service_execution(profile)
         def fence():
             require(os.path.samestat(pins.stat(),_ETC.stat())
                     and os.path.samestat(journal.stat(),(_VAR/"controller").stat())
@@ -168,7 +195,11 @@ def hosted_systemd(root,review,profile,journal,pins):
         yield fence,drain_timers
     except Exception:
         if manager_touched:
-            _diagnose_units()
+            try:
+                _diagnose_units()
+            except Exception:
+                # Diagnostic failure must never replace the original fault.
+                print("U3_SYSTEMD_DIAG diagnostic_collection_failed",file=sys.stderr,flush=True)
         raise
     finally:
         # Never silently erase an unexpected mask or override. All fixed
@@ -195,6 +226,53 @@ def hosted_systemd(root,review,profile,journal,pins):
             path.unlink()
         for path in reversed(owned_dirs):
             path.rmdir()
+        if group_created:
+            entry=grp.getgrnam(_FIXTURE_GROUP)
+            require(entry.gr_gid==ctl.resources.READER_GROUP and not entry.gr_mem,
+                    "hosted_systemd_cleanup_group_identity")
+            _command("/usr/sbin/groupdel",_FIXTURE_GROUP)
+            try:
+                grp.getgrgid(ctl.resources.READER_GROUP)
+            except KeyError:
+                pass
+            else:
+                require(False,"hosted_systemd_group_cleanup")
+
+def _verify_preupgrade_service_execution(profile):
+    """Actual signed oneshot units, before spending time on the upgrade.
+
+    Prior snapshots came from direct fixture publishers. Require atomic
+    replacement of both files by real systemd services, exact old identity,
+    and genuine successful process exit under the unchanged unit sandbox.
+    """
+    paths=(Path(ctl.DIRECTORY,ctl.NAME),Path(runtime.DIRECTORY,runtime.NAME))
+    before=[p.stat() for p in paths]
+    services=tuple(u for u in a.PUBLISH_UNITS if u.endswith(".service"))
+    for unit in services:
+        _systemctl("start","--",unit)
+        a._verify_restored_unit(unit,a._restore_unit_show(unit))
+        _verify_service_exit(unit)
+    require(all(not os.path.samestat(old,p.stat()) for old,p in zip(before,paths)),
+            "hosted_systemd_preupgrade_snapshot_replaced")
+    c,r=(json.loads(p.read_text()) for p in paths)
+    require(c.get("node_id")==r.get("node_id")==profile.data["node_id"]
+            and c.get("deployment_id")==r.get("deployment_id")==profile.base["deployment_id"]
+            and c.get("manifest_sha256")==r.get("manifest_sha256")==profile.manifest_sha256
+            and c.get("state")=="recorded" and c.get("lifecycle")=="start_recorded"
+            and set(r.get("roles",{}))==set(runtime.ROLES)
+            and all(x.get("state")=="running" for x in r["roles"].values())
+            and r["roles"]["postgres"]["health"]=="healthy",
+            "hosted_systemd_preupgrade_service_publication")
+    print("U3_REAL_SYSTEMD_PREUPGRADE_BOTH_SIGNED_SERVICE_PUBLICATIONS PASS",flush=True)
+
+def _verify_service_exit(unit):
+    result=_systemctl("show","--property=Result,ExecMainStatus,ExecMainExitTimestampMonotonic",
+                      "--",unit)
+    props=dict(line.split("=",1) for line in result.splitlines())
+    require(props.get("Result")=="success" and props.get("ExecMainStatus")=="0"
+            and props.get("ExecMainExitTimestampMonotonic","").isdigit()
+            and int(props["ExecMainExitTimestampMonotonic"])>0,
+            "hosted_systemd_real_service_result")
 
 def verify_timer_publication(profile):
     """Wait for real timer-driven output, including journal-lock contention.
@@ -223,13 +301,7 @@ def verify_timer_publication(profile):
                 require(a._timer_state(unit,a._restore_unit_show(unit))==("enabled","active"),
                         "hosted_systemd_timer_state")
             for unit in (x for x in a.PUBLISH_UNITS if x.endswith(".service")):
-                result=_systemctl("show","--property=Result,ExecMainStatus,ExecMainExitTimestampMonotonic",
-                                  "--",unit)
-                props=dict(line.split("=",1) for line in result.splitlines())
-                require(props.get("Result")=="success" and props.get("ExecMainStatus")=="0"
-                        and props.get("ExecMainExitTimestampMonotonic","").isdigit()
-                        and int(props["ExecMainExitTimestampMonotonic"])>0,
-                        "hosted_systemd_real_service_result")
+                _verify_service_exit(unit)
             print("U3_REAL_SYSTEMD_BOTH_TIMER_DRIVEN_PUBLISHERS_NEW_ACTIVATION PASS",flush=True)
             return
         time.sleep(.5)
@@ -268,11 +340,24 @@ def _diagnose_units():
                     timeout=10,check=False)
                 if len(result.stdout)<=32768:
                     for line in result.stdout.decode(errors="replace").splitlines():
-                        match=re.fullmatch(r"(?:compose_plan\\.Hold: ([a-z0-9_]+)|"
-                            r"(PermissionError|FileNotFoundError|OSError): \\[Errno ([0-9]+)\\].*|"
-                            r"ModuleNotFoundError: No module named '([a-zA-Z0-9_.]+)')",line)
-                        if match:
-                            print("U3_SYSTEMD_DIAG "+unit+" python_error="+
-                                  " ".join(x for x in match.groups() if x),file=sys.stderr,flush=True)
+                        error=_safe_journal_error(line)
+                        if error is not None:
+                            print("U3_SYSTEMD_DIAG "+unit+" error="+error,file=sys.stderr,flush=True)
         except (OSError,ValueError,subprocess.SubprocessError):
             print("U3_SYSTEMD_DIAG "+unit+" unavailable",file=sys.stderr,flush=True)
+
+def _safe_journal_error(line):
+    """Return only recognized error types/codes, never arbitrary payload."""
+    match=re.fullmatch(r"(?:compose_plan\.Hold: ([a-z0-9_]+)|"
+        r"(PermissionError|FileNotFoundError|OSError): \[Errno ([0-9]+)\].*|"
+        r"ModuleNotFoundError: No module named '([a-zA-Z0-9_.]+)')",line)
+    if match:
+        return " ".join(x for x in match.groups() if x)
+    # systemd's pre-exec credential messages can contain paths, names or
+    # localized details. Preserve only the known failure class.
+    for message,code in (("Failed to determine group credentials","group_lookup"),
+                         ("Failed to determine supplementary groups","supplementary_group_lookup"),
+                         ("Changing group credentials failed","group_change")):
+        if message in line:
+            return code
+    return None
