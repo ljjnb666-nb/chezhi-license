@@ -139,6 +139,15 @@ jobs:
           set -e
           test "$rc" = 2
           echo 'candidate_image_build_and_resolver_negative PASS'
+      - name: Verify fresh database command in the origin image
+        run: |
+          set -euo pipefail
+          rc=0
+          output=$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            chezhi-l2-origin:ci db-init-fresh 0 2>&1) || rc=$?
+          printf '%s\n' "$output"
+          test "$rc" = 1
+          grep -Fq 'invalid database OID' <<< "$output"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: '1.26.12'

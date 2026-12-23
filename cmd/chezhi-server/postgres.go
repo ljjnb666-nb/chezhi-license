@@ -131,47 +131,49 @@ func commitPostgresTransaction(tx *sql.Tx, opts *sql.TxOptions) error {
 func (p *postgresStore) migrate(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	return p.runTransaction(ctx, &sql.TxOptions{}, func(ctx context.Context, tx *sql.Tx) error {
-		var acquired bool
-		if tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock($1)", deploymentLock).Scan(&acquired) != nil {
-			return errDatabase
-		}
-		if !acquired {
-			return errors.New("PostgreSQL deployment is online; stop every instance before migrating")
-		}
+	return p.runTransaction(ctx, &sql.TxOptions{}, migrateInTransaction)
+}
 
-		if err := dbExec(ctx, tx, `SELECT pg_advisory_xact_lock(39184272002);
+func migrateInTransaction(ctx context.Context, tx *sql.Tx) error {
+	var acquired bool
+	if tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock($1)", deploymentLock).Scan(&acquired) != nil {
+		return errDatabase
+	}
+	if !acquired {
+		return errors.New("PostgreSQL deployment is online; stop every instance before migrating")
+	}
+
+	if err := dbExec(ctx, tx, `SELECT pg_advisory_xact_lock(39184272002);
             CREATE TABLE IF NOT EXISTS chezhi_schema (version integer PRIMARY KEY CHECK(version>0),
             applied_at timestamptz NOT NULL DEFAULT clock_timestamp())`); err != nil {
+		return err
+	}
+	version, err := schemaVersion(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if version == cardRecoveryMigrationVersion {
+		return errors.New("V12 requires explicit recovery migration maintenance; db-init will not modify it")
+	}
+	for version < len(postgresMigrations) {
+		// V11 changes a security-sensitive constraint. Do not silently
+		// repair or adopt a drifted V10 ledger. Check the original catalog
+		// under the same deployment lock and migration transaction.
+		if version == 10 {
+			if err := verifyPostgresCatalogVersion(ctx, tx, 10, true); err != nil { return err }
+		}
+		if err := dbExec(ctx, tx, postgresMigrations[version]); err != nil {
+			return fmt.Errorf("PostgreSQL migration %d failed: %w", version+1, err)
+		}
+		version++
+		if version == 11 {
+			if err := verifyPostgresCatalogVersion(ctx, tx, 11, true); err != nil { return err }
+		}
+		if err := dbExec(ctx, tx, "INSERT INTO chezhi_schema(version) VALUES ($1)", version); err != nil {
 			return err
 		}
-		version, err := schemaVersion(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if version == cardRecoveryMigrationVersion {
-			return errors.New("V12 requires explicit recovery migration maintenance; db-init will not modify it")
-		}
-		for version < len(postgresMigrations) {
-			// V11 changes a security-sensitive constraint. Do not silently
-			// repair or adopt a drifted V10 ledger. Check the original catalog
-			// under the same deployment lock and migration transaction.
-			if version == 10 {
-				if err := verifyPostgresCatalogVersion(ctx, tx, 10, true); err != nil { return err }
-			}
-			if err := dbExec(ctx, tx, postgresMigrations[version]); err != nil {
-				return fmt.Errorf("PostgreSQL migration %d failed: %w", version+1, err)
-			}
-			version++
-			if version == 11 {
-				if err := verifyPostgresCatalogVersion(ctx, tx, 11, true); err != nil { return err }
-			}
-			if err := dbExec(ctx, tx, "INSERT INTO chezhi_schema(version) VALUES ($1)", version); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 type rowQueryer interface {

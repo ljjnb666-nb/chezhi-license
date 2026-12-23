@@ -393,6 +393,8 @@ func run(ctx context.Context, args []string) error {
 				return errors.New("unexpected health probe arguments")
 			}
 			return probeReadiness(ctx)
+		case "db-init-fresh":
+			return freshAdoption(ctx, args)
 		case "license-key-generate":
 			if len(args) != 2 {
 				return errors.New("usage: license-key-generate <new-protected-file>")
