@@ -84,7 +84,7 @@ func (w Web) serveClientReleases(rw http.ResponseWriter, r *http.Request, who Pr
 	}
 	if r.Method != http.MethodGet {
 		rw.Header().Set("Allow", "GET")
-		http.Error(rw, "method not allowed", http.StatusMethodNotAllowed)
+		browserError(rw, r, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	channel,number,ok:=releaseHistoryQuery(r.URL.RawQuery)

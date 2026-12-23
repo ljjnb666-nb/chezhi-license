@@ -6,8 +6,12 @@
 !cmd/chezhi-server/*.go
 !web/
 !web/assets.go
+!web/assets_cloud.go
 !web/*.html
 !web/admin-ui.js
+!web/cloud/
+!web/cloud/*.html
+!web/cloud/admin-ui.js
 !database/
 !database/assets.go
 !database/postgres_*.sql

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"chezhi.local/licenseprototype/web"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,6 +38,12 @@ func TestAdminUIAcceptanceFixtures(t *testing.T) {
 		if err:=page.Execute(&b,v);err!=nil{t.Fatal(section,err)}
 		if strings.Count(b.String(),`aria-current="page"`)!=1{t.Fatal("selected navigation",section)}
 		save(section,&b)
+	}
+	if web.CloudAdminUI {
+		v:=base;v.Section="server";v.Ops=&opsView{CloudOpsEntry:&cloudOpsEntryView{Name:"1Panel 主机控制台",URL:"https://127.0.0.1:19090/"}}
+		var rendered bytes.Buffer
+		if err:=page.Execute(&rendered,v);err!=nil{t.Fatal(err)}
+		save("server-console",&rendered)
 	}
 	// Use the actual view projection and route link builder, not hand-written
 	// HTML. These are synthetic display records, not signed grants.

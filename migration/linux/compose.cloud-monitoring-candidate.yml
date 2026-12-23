@@ -1,0 +1,31 @@
+# Reviewed U2/U3 mount candidate only.
+# Existing V2 deployment controller deliberately rejects this extra mount
+# and environment until a separately versioned monitoring contract is adopted.
+services:
+  origin:
+    environment:
+      CHEZHI_CLOUD_OPS_NODE_ID: ${CHEZHI_CLOUD_OPS_NODE_ID:?approved monitoring node required}
+      CHEZHI_CLOUD_OPS_DEPLOYMENT_ID: ${CHEZHI_CLOUD_OPS_DEPLOYMENT_ID:?approved deployment identity required}
+      CHEZHI_CLOUD_OPS_MANIFEST_SHA256: ${CHEZHI_CLOUD_OPS_MANIFEST_SHA256:?approved manifest digest required}
+    volumes:
+      - type: bind
+        source: /run/chezhi-cloud-metrics
+        target: /run/chezhi-cloud-metrics
+        read_only: true
+        bind:
+          create_host_path: false
+          propagation: rprivate
+      - type: bind
+        source: /run/chezhi-cloud-controller-status
+        target: /run/chezhi-cloud-controller-status
+        read_only: true
+        bind:
+          create_host_path: false
+          propagation: rprivate
+      - type: bind
+        source: /run/chezhi-cloud-runtime-status
+        target: /run/chezhi-cloud-runtime-status
+        read_only: true
+        bind:
+          create_host_path: false
+          propagation: rprivate

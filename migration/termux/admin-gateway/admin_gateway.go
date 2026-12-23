@@ -45,6 +45,7 @@ var filterNames = map[string]bool{
 type gate struct {
 	host string // Empty preserves the existing phone deployment hostname.
 	verify func(context.Context, string) bool
+	privateVerify func(*http.Request) bool
 	proxy  http.Handler
 	budget chan struct{}
 }
@@ -67,14 +68,22 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	assertions := r.Header.Values("Cf-Access-Jwt-Assertion")
-	if len(assertions) != 1 || len(assertions[0]) > 8192 {
-		log.Print("access_rejected=assertion_header")
-		http.Error(w, "access denied", http.StatusForbidden)
-		return
-	}
-	if !g.verify(r.Context(), assertions[0]) {
-		http.Error(w, "access denied", http.StatusForbidden)
-		return
+	if g.privateVerify != nil {
+		// Private mode is exclusive. Never accept proxy-supplied identity.
+		if g.verify != nil || len(assertions) != 0 || !g.privateVerify(r) {
+			http.Error(w, "access denied", http.StatusForbidden)
+			return
+		}
+	} else {
+		if len(assertions) != 1 || len(assertions[0]) > 8192 {
+			log.Print("access_rejected=assertion_header")
+			http.Error(w, "access denied", http.StatusForbidden)
+			return
+		}
+		if g.verify == nil || !g.verify(r.Context(), assertions[0]) {
+			http.Error(w, "access denied", http.StatusForbidden)
+			return
+		}
 	}
 	if r.Method == http.MethodPost {
 		origins := r.Header.Values("Origin")
@@ -372,8 +381,19 @@ func main() {
 	flag.StringVar(&ca, "origin-ca", "", "existing pinned origin CA")
 	flag.StringVar(&cert, "cert", "", "management gateway leaf certificate")
 	flag.StringVar(&key, "key", "", "management gateway private key")
+	privateMode := registerPrivateFlags()
 	flag.Parse()
 	if !validManagementHost(host) { log.Fatal("invalid management hostname") }
+	accessExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "access-config" || f.Name == "team" || f.Name == "audience" || f.Name == "allow-email" {
+			accessExplicit = true
+		}
+	})
+	privateTLS, privateCheck, privateErr := privateMode(host, accessExplicit)
+	if privateErr != nil {
+		log.Fatal("invalid private management configuration")
+	}
 	if config != "" {
 		mixed := false
 		flag.Visit(func(f *flag.Flag) {
@@ -384,25 +404,33 @@ func main() {
 		team, audience, email, err = readAccessConfig(config)
 		if err != nil { log.Fatal("invalid private Access configuration") }
 	}
-	if host != edgeHost || config != "" {
+	if host != edgeHost || config != "" || privateTLS != nil {
 		pair, err := tls.LoadX509KeyPair(cert, key)
 		if err != nil || pair.Leaf == nil || pair.Leaf.VerifyHostname(host) != nil ||
 			time.Now().Before(pair.Leaf.NotBefore) || time.Now().After(pair.Leaf.NotAfter) {
 			log.Fatal("management certificate does not cover the configured hostname")
 		}
 	}
-	check, err := accessVerifier(team, audience, email)
-	if err != nil {
-		log.Fatal("invalid Access configuration")
+	var check func(context.Context, string) bool
+	if privateTLS == nil {
+		var err error
+		check, err = accessVerifier(team, audience, email)
+		if err != nil {
+			log.Fatal("invalid Access configuration")
+		}
 	}
 	pem, err := os.ReadFile(ca)
 	roots := x509.NewCertPool()
 	if err != nil || !roots.AppendCertsFromPEM(pem) {
 		log.Fatal("invalid management upstream trust file")
 	}
-	server := &http.Server{Addr: "127.0.0.1:18447", Handler: &gate{host: host, verify: check, proxy: sourceProxy(roots), budget: make(chan struct{}, 4)},
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
+	if privateTLS != nil {
+		tlsConfig = privateTLS
+	}
+	server := &http.Server{Addr: "127.0.0.1:18447", Handler: &gate{host: host, verify: check, privateVerify: privateCheck, proxy: sourceProxy(roots), budget: make(chan struct{}, 4)},
 		ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
-		MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+		MaxHeaderBytes: 16384, TLSConfig: tlsConfig,
 		ErrorLog: log.New(io.Discard, "", 0)}
 	if err := server.ListenAndServeTLS(cert, key); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal("management listener failed")

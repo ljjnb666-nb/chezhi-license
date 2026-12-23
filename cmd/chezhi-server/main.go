@@ -34,7 +34,7 @@ var purchaseHTML = webassets.PurchaseHTML
 var purchasePage = template.Must(template.New("purchase").Parse(purchaseHTML))
 
 var activationHTML = webassets.ActivationHTML
-var funcs = template.FuncMap{"plan": plan, "when": when, "localTime": localTime, "status": cardStatus, "money": money, "unitMoney": func(c int) string { return money(int64(c)) }, "channel": channelName, "auditLabel": auditLabel, "roleLabel": roleLabel, "viewAllowed": viewAllowed, "actionAllowed": actionAllowed}
+var funcs = template.FuncMap{"plan": plan, "when": when, "localTime": localTime, "status": cardStatus, "money": money, "unitMoney": func(c int) string { return money(int64(c)) }, "channel": channelName, "auditLabel": auditLabel, "roleLabel": roleLabel, "viewAllowed": viewAllowed, "actionAllowed": actionAllowed, "cloudReleaseTime": cloudReleaseTime}
 var page = newAdminPage()
 
 func newAdminPage() *template.Template {
@@ -105,7 +105,7 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	rw.Header().Set("Referrer-Policy", "same-origin")
 	rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	if r.Host != w.host {
-		http.Error(rw, "invalid host", 400)
+		browserError(rw, r, "invalid host", 400)
 		return
 	}
 	if isV2Path(r.URL.Path) {
@@ -132,13 +132,13 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	_, hasPrincipal := r.Context().Value(principalKey{}).(Principal)
 	if !hasPrincipal && (!ok || u != "admin" || subtle.ConstantTimeCompare([]byte(p), []byte(w.token)) != 1) {
 		rw.Header().Set("WWW-Authenticate", `Basic realm="CheZhi Local Prototype"`)
-		http.Error(rw, "authentication required", 401)
+		browserError(rw, r, "authentication required", 401)
 		return
 	}
 	if r.URL.Path == "/admin-ui.js" {
 		if r.Method != http.MethodGet {
 			rw.Header().Set("Allow", "GET")
-			http.Error(rw, "method not allowed", 405)
+			browserError(rw, r, "method not allowed", 405)
 			return
 		}
 		rw.Header().Set("Content-Type", "application/javascript; charset=utf-8")
@@ -162,7 +162,7 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path != "/" {
-		http.NotFound(rw, r)
+		browserNotFound(rw, r)
 		return
 	}
 	rw.Header().Set("Content-Security-Policy", adminWorkspaceCSP)
@@ -190,15 +190,15 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(rw, r.Body, 8192)
 		if e := parseScalarForm(r); e != nil {
-			http.Error(rw, "invalid form", 400)
+			browserError(rw, r, "invalid form", 400)
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(w.csrf)) != 1 {
-			http.Error(rw, "invalid form token", 403)
+			browserError(rw, r, "invalid form token", 403)
 			return
 		}
 		if !w.originOK(r) {
-			http.Error(rw, "invalid origin", 403)
+			browserError(rw, r, "invalid origin", 403)
 			return
 		}
 		f := r.PostForm.Get
@@ -277,7 +277,7 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 	} else if r.Method != http.MethodGet {
 		rw.Header().Set("Allow", "GET, POST")
-		http.Error(rw, "method not allowed", 405)
+		browserError(rw, r, "method not allowed", 405)
 		return
 	}
 	var err error
@@ -326,38 +326,38 @@ type ActivationView struct{ QQ, CSRF, Message, Error, Expiry string; Production 
 func (w Web) activate(rw http.ResponseWriter, r *http.Request) {
 	state, _, err := w.s.readView(r.Context(), false)
 	if err != nil {
-		http.Error(rw, "service unavailable", 503)
+		browserError(rw, r, "service unavailable", 503)
 		return
 	}
 	v := ActivationView{QQ: state.QQ, CSRF: w.activationCSRF(), Production: productionUI(r)}
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(rw, r.Body, 8192)
 		if err := parseScalarForm(r); err != nil {
-			http.Error(rw, "invalid form", 400)
+			browserError(rw, r, "invalid form", 400)
 			return
 		}
 		if !w.originOK(r) || subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(v.CSRF)) != 1 {
-			http.Error(rw, "invalid form origin or token", 403)
+			browserError(rw, r, "invalid form origin or token", 403)
 			return
 		}
-		if !w.consumeLicenseBudget(rw, r, func(status int, _ string) { http.Error(rw, http.StatusText(status), status) }) {
+		if !w.consumeLicenseBudget(rw, r, func(status int, _ string) { browserError(rw, r, http.StatusText(status), status) }) {
 			return
 		}
 		res, err := w.s.validateContext(r.Context(), r.PostForm.Get("key"), r.PostForm.Get("device"))
 		if err != nil {
 			v.Error = "授权服务暂不可用"
 		} else if !res.Valid {
-			v.Error = "授权拒绝：" + res.Reason
+			v.Error = "授权拒绝：" + browserLicenseReason(res.Reason)
 		} else {
 			v.Message = "授权验证成功"
 			v.Expiry = "永久"
 			if res.ExpiresAt != nil {
-				v.Expiry = when(res.ExpiresAt) + "（北京时间）"
+				v.Expiry = browserExpiry(res.ExpiresAt)
 			}
 		}
 	} else if r.Method != http.MethodGet {
 		rw.Header().Set("Allow", "GET, POST")
-		http.Error(rw, "method not allowed", 405)
+		browserError(rw, r, "method not allowed", 405)
 		return
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -1,0 +1,76 @@
+# Private management V2 candidate. Use with runtime-candidate only, never
+# with compose.admin-candidate.yml. No Access fallback or public ports.
+services:
+  admin-gateway:
+    profiles: [admin]
+    image: ${CHEZHI_ADMIN_GATEWAY_IMAGE:?approved admin image required}
+    pull_policy: never
+    network_mode: "service:postgres"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      origin:
+        condition: service_healthy
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+    command:
+      - -edge-host
+      - ${CHEZHI_ADMIN_HOST:?authorized exact management DNS hostname required}
+      - -private-client-ca
+      - /admin/client-ca
+      - -private-client-pin
+      - /admin/client-pin
+      - -origin-ca
+      - /admin/origin-ca
+      - -cert
+      - /admin/tls-cert
+      - -key
+      - /admin/tls-key
+    volumes:
+      - type: bind
+        source: ${CHEZHI_ADMIN_INPUTS:?protected management directory required}
+        target: /admin
+        read_only: true
+        bind:
+          create_host_path: false
+    stop_grace_period: 15s
+    restart: "no"
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  private-unix:
+    profiles: [admin]
+    image: ${CHEZHI_PRIVATE_UNIX_IMAGE:?approved immutable private transport image required}
+    pull_policy: never
+    network_mode: "service:postgres"
+    depends_on:
+      admin-gateway:
+        condition: service_started
+    user: "65535:${CHEZHI_PRIVATE_PEER_GID:?approved dedicated group required}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 32m
+    pids_limit: 32
+    command: ["serve", "${CHEZHI_PRIVATE_PEER_UID:?approved dedicated account required}"]
+    volumes:
+      - type: bind
+        source: /run/chezhi-private-admin
+        target: /run/chezhi-private-admin
+        read_only: false
+        bind:
+          create_host_path: false
+    stop_grace_period: 10s
+    restart: "no"
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"

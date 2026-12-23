@@ -119,7 +119,7 @@ func (p *postgresStore) readLeaseHistoryPage(ctx context.Context, deployment str
 func (w Web) serveLeaseHistory(rw http.ResponseWriter,r *http.Request,authenticated bool) {
 	who:=principal(r)
 	if !authenticated||who.Name!="admin"||who.Role!="owner"{http.Error(rw,"权限不足",403);return}
-	if r.Method!=http.MethodGet{rw.Header().Set("Allow","GET");http.Error(rw,"method not allowed",405);return}
+	if r.Method!=http.MethodGet{rw.Header().Set("Allow","GET");browserError(rw,r,"method not allowed",405);return}
 	actor,number,ok:=leaseHistoryQuery(r.URL.RawQuery)
 	if !ok||r.URL.ForceQuery||r.URL.RawPath!=""{http.Error(rw,"无效筛选条件",400);return}
 	if !w.leaseHistoryEnabled(r){http.Error(rw,"租约记录暂不可用",503);return}

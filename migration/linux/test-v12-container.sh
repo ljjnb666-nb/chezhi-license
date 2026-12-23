@@ -215,6 +215,7 @@ echo 'compose_admin_tls_default_deny_and_mount_isolation PASS'
 # Exercise the concrete shared host probe with real TLS and negative routes
 # before lifecycle interruption. Only the disposable project scope differs.
 PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/host_probe_fixture.py "$root"
+PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/private_admin_fixture.py "$root"
 PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/compose_lifecycle_fixture.py "$root"
 # M14: synthetic one-shot backup in the already verified private namespace.
 # The separate worker receives only its own privileged database credentials
@@ -381,6 +382,11 @@ PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/upgrade_switch_fixture.py --fi
 "${admin_compose[@]}" rm -f admin-gateway
 "${compose[@]}" down
 docker volume inspect "$prefix-data" >/dev/null
+# V2 uses a NEW, separately labeled synthetic clone of the now-stopped
+# fixture database. The source volume is mounted read-only, never reattached
+# to another serving container. No migration or publisher trust claim.
+PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/private_v2_lifecycle_fixture.py "$root"
+PYTHONDONTWRITEBYTECODE=1 python3 migration/linux/private_v2_lifecycle_fixture.py "$root" --monitored
 # A missing PG_VERSION must fail rather than silently initialize a new cluster.
 docker volume create "$prefix-empty" >/dev/null
 export CHEZHI_PG_VOLUME="$prefix-empty"
