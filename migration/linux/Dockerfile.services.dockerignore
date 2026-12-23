@@ -4,6 +4,7 @@
 !cmd/
 !cmd/chezhi-server/
 !cmd/chezhi-server/*.go
+!cmd/chezhi-server/fresh_empty.sql
 !web/
 !web/assets.go
 !web/assets_cloud.go
