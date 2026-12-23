@@ -187,19 +187,43 @@ func TestPostgresServerDashboardScale(t *testing.T) {
 			pgInitialize(t, s)
 			now := time.Now().UTC()
 			created := now.Add(-time.Hour)
+			// Fixture loading is maintenance work, not an interactive request.
+			// Give only this fresh test database's seed transaction a bounded
+			// larger statement budget; the application pool and measured
+			// dashboard queries retain the production 8s statement timeout.
+			seedCtx, cancelSeed := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancelSeed()
+			seed, err := s.pg.db.BeginTx(seedCtx, nil)
+			if err != nil { t.Fatal("scale fixture begin:", err) }
+			defer seed.Rollback()
+			seedExec := func(stage, query string, args ...any) {
+				t.Helper()
+				start := time.Now()
+				if _, err := seed.ExecContext(seedCtx, query, args...); err != nil {
+					t.Fatalf("scale fixture %s: %v", stage, err)
+				}
+				t.Logf("scale fixture %s elapsed=%s", stage, time.Since(start))
+			}
+			seedExec("local timeout", "SET LOCAL statement_timeout = '30s'")
 			// Ten cards per order; include unactivated, bound and revoked cards.
-			pgExec(t, s, `INSERT INTO chezhi_orders(ref,channel,cents,days,created)
+			seedExec("orders", `INSERT INTO chezhi_orders(ref,channel,cents,days,created)
                 SELECT 'scale-'||i,CASE WHEN i%3=0 THEN 'test' ELSE 'wechat' END,110,30,$2
                 FROM generate_series(1,$1::int/10) i`, size, sqlTime(created))
-			pgExec(t, s, `INSERT INTO chezhi_cards(id,hash,prefix,ref,created,days,activated,expires,device,revoked)
+			seedExec("cards", `INSERT INTO chezhi_cards(id,hash,prefix,ref,created,days,activated,expires,device,revoked)
                 SELECT left(hash,24),hash,'ABCDE','scale-'||((i-1)/10+1),$2::numeric,30,
                 CASE WHEN i%3=0 THEN $2::numeric END,
                 CASE WHEN i%3=0 THEN $2::numeric+2592000 END,
                 CASE WHEN i%3=0 THEN repeat('a',64) ELSE '' END,i%11=0
                 FROM (SELECT i,md5(i::text)||md5('scale'||i) AS hash FROM generate_series(1,$1::int) i) s`, size, sqlTime(created))
-			pgExec(t, s, `INSERT INTO chezhi_audit(occurred,action,card_id,actor,target)
+			seedExec("audit", `INSERT INTO chezhi_audit(occurred,action,card_id,actor,target)
                 SELECT created,'issue',id,'admin','' FROM chezhi_cards`)
+			if err := seed.Commit(); err != nil { t.Fatal("scale fixture commit:", err) }
+			cancelSeed()
 			pgExec(t, s, "ANALYZE")
+			var timeout string
+			if err := s.pg.db.QueryRow("SHOW statement_timeout").Scan(&timeout); err != nil || timeout != "8s" {
+				t.Fatalf("dashboard query timeout changed: %q, %v", timeout, err)
+			}
 			var before, after runtime.MemStats
 			runtime.GC()
 			runtime.ReadMemStats(&before)

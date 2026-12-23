@@ -1,0 +1,44 @@
+# Management isolation candidate: no external JWKS egress or ingress.
+# Not a production configuration. The base runtime must be healthy.
+services:
+  admin-gateway:
+    profiles: [admin]
+    image: ${CHEZHI_ADMIN_GATEWAY_IMAGE:?approved admin image required}
+    pull_policy: never
+    network_mode: "service:postgres"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      origin:
+        condition: service_healthy
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+    command:
+      - -edge-host
+      - ${CHEZHI_ADMIN_HOST:?authorized exact management DNS hostname required}
+      - -access-config
+      - /admin/access.conf
+      - -origin-ca
+      - /admin/origin-ca
+      - -cert
+      - /admin/tls-cert
+      - -key
+      - /admin/tls-key
+    volumes:
+      - type: bind
+        source: ${CHEZHI_ADMIN_INPUTS:?protected management directory required}
+        target: /admin
+        read_only: true
+        bind:
+          create_host_path: false
+    stop_grace_period: 15s
+    restart: "no"
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"

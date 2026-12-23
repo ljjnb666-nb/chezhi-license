@@ -1,0 +1,10 @@
+[Unit]
+Description=Check CheZhi cloud controller recorded state every 15 minutes
+[Timer]
+OnCalendar=*-*-* *:00/15:00 UTC
+Persistent=true
+AccuracySec=1min
+RandomizedDelaySec=30s
+Unit=chezhi-cloud-ops-status.service
+[Install]
+WantedBy=timers.target

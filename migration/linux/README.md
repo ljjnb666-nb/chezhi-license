@@ -8,9 +8,27 @@ Run `python3 migration/linux/preflight.py` as a normal authorized SSH user. It r
 Linux CI creates a matched amd64 origin, V2 gateway, management gateway and native POSIX getaddrinfo helper resolve-jwks (mode 0700 after install). Existing admin verifier requires this adjacent helper even on Linux. It retains the exact host/TLS/issuer/audience/email and application role checks; do not remove Access verification to accommodate deployment. The candidate includes portable M14 scripts and reviewed SQL grants, not the Termux-only controller scripts. No secret files or test receipts. Verify entire artifact digest and SHA256SUMS independently before use. It is unsigned, not a production installer.
 
 ## Remaining gates
-L2: native service account and systemd orchestration, PG18 loopback cluster/permissions, V12-aware backup timers and Linux M9 collector; verify resource bounds and lifecycle on disposable Ubuntu.
+L2 (maintainer-approved revised route): Docker Compose as the sole primary Linux delivery path. Native L1 binaries and verifier remain reusable; native systemd installer is deferred. See L2-COMPOSE.md. Verify container network, lifecycle, permissions, paired backup and resource bounds on disposable Ubuntu.
 L3: disposable V11 database restore with exact existing signing/lease scope, V12 migration and independent M14 recovery; prove existing client compatibility.
 L4: preflight actual Aliyun machine and domain/ICP/traffic billing/ingress requirements; authorize deployment of isolated candidate only. No existing DNS change.
 L5: approve cutover, quiesce all old writers, verify final source backup, restore/migrate target, validate identity and preserve client signing trust (no improvised key replacement), verify complete independent recovery, switch existing approved ingress exactly once. Never run old and new writable origins against divergent copies. Fail forward after committed V12; retain V11 frozen rollback material without overwriting newer writes.
 
 Keep the Windows client protocol and approved V5 layout unchanged. Do not start unrelated work or duplicate phone V12 migration. No automatic failover, purge or signing. See migration/card-reveal/PRODUCTION-HANDOFF.md and M14-PAIRED-BACKUP.md for invariant requirements.
+
+## L2 云端统一命令行（候选，只读开放）
+
+在审核过的 Linux 发布包内执行：
+
+```bash
+python3 migration/linux/chezhi_cloud.py --config /etc/chezhi-cloud/controller.json --config-sha256 <独立保管的配置SHA256> status
+python3 migration/linux/chezhi_cloud.py --config /etc/chezhi-cloud/controller.json --config-sha256 <独立保管的配置SHA256> preflight
+python3 migration/linux/chezhi_cloud.py --config /etc/chezhi-cloud/controller.json --config-sha256 <独立保管的配置SHA256> plan upgrade
+```
+
+以上为命令格式，不是实际部署指令；尖括号内容须替换为独立审核后保存的真实摘要。配置必须为 0400/0600 的常规文件，严格 JSON 字段：schema（chezhi.cloud.config.v1）、state_dir、bundle_root、manifest、manifest_sha256、database_sha256、release、signature、public_key、public_key_sha256、source_commit、minimum_sequence。路径使用绝对规范路径；配置中不保存私钥、口令或批准布尔值。配置摘要不能在未核验的配置旁临时自算并直接当作信任依据。
+
+status 只读事务历史，不证明当前服务健康；preflight 核验签名发布包及本机状态；plan 只展示流程。install/start/stop/upgrade/activate/resume 当前均拒绝直接从 CLI 执行（HOLD）。真实主机独立备份保管、恢复审核、外部写入隔离与网关验证接入尚未完成。受审查的主机集成代码可以调用固定 dispatch_reviewed API，仍须满足原有签名授权与实际证据要求。禁止把任意 JSON、环境变量或常量 True 作为可信回调。手机 Termux 部署不使用本入口。
+
+
+## 2026-12-11 L2 收官审查
+[冻结证据与剩余门禁](L2-CLOSEOUT.md)：工程候选 CONDITIONAL_PASS，生产 HOLD。真实变更 CLI、实际签名发布、独立保管/隔离、私有正向管理及目标机资源仍需验收。此记录不自动豁免原门禁或授权合并。
