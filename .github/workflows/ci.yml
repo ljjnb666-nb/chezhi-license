@@ -426,6 +426,17 @@ jobs:
             go mod verify
             go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
           ) | tee -a bin/security-verification.txt
+          (
+            echo 'Scanning Docker origin (cloud_admin_ui)'
+            GOTOOLCHAIN=local go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags=cloud_admin_ui ./cmd/chezhi-server
+          ) | tee -a bin/security-verification.txt
+          (
+            echo 'Scanning Docker admin gateway (cloud_private_admin)'
+            cd migration/termux/admin-gateway
+            GOTOOLCHAIN=local go mod download
+            GOTOOLCHAIN=local go mod verify
+            GOTOOLCHAIN=local go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags=cloud_private_admin .
+          ) | tee -a bin/security-verification.txt
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
