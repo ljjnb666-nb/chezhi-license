@@ -81,6 +81,10 @@ jobs:
           - os: ubuntu-24.04
             go: '1.23.x'
           - os: ubuntu-24.04
+            go: '1.26.11'
+          - os: windows-2025
+            go: '1.26.11'
+          - os: ubuntu-24.04
             go: '1.26.12'
           - os: windows-2025
             go: '1.26.12'
