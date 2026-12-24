@@ -53,7 +53,7 @@ namespace Chezhi.Licensing
         internal static byte[] VerifiedPublicBlob(CngKey opened, CngProvider provider)
         {
             bool platformMetadata = provider.Provider == "Microsoft Platform Crypto Provider" &&
-                opened.Algorithm.Algorithm == "ECDSA" && opened.KeySize == 0;
+                opened.Algorithm.Algorithm == "ECDSA" && (opened.KeySize == 0 || opened.KeySize == 256);
             if (opened.IsEphemeral || opened.IsMachineKey ||
                 !String.Equals(opened.Provider.Provider, provider.Provider, StringComparison.Ordinal) ||
                 (!platformMetadata && (opened.Algorithm.Algorithm != CngAlgorithm.ECDsaP256.Algorithm ||
