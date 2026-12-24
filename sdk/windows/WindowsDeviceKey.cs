@@ -37,21 +37,9 @@ namespace Chezhi.Licensing
 
         private WindowsDeviceKey(CngKey opened, CngProvider provider, string name, byte[] expected)
         {
-            if (opened.IsEphemeral || opened.IsMachineKey ||
-                !String.Equals(opened.KeyName, name, StringComparison.Ordinal) ||
-                !String.Equals(opened.Provider.Provider, provider.Provider, StringComparison.Ordinal) ||
-                !String.Equals(opened.Algorithm.Algorithm, CngAlgorithm.ECDsaP256.Algorithm, StringComparison.Ordinal) ||
-                opened.KeySize != 256 || opened.ExportPolicy != CngExportPolicies.None ||
-                opened.KeyUsage != CngKeyUsages.Signing)
-                throw new CryptographicException("Device key policy mismatch.");
-
-            byte[] blob = opened.Export(CngKeyBlobFormat.EccPublicBlob);
-            // BCRYPT_ECCKEY_BLOB: little-endian ECS1 magic and cbKey=32,
-            // then two unsigned 32-byte big-endian coordinates.
-            if (blob.Length != 72 || blob[0] != 0x45 || blob[1] != 0x43 ||
-                blob[2] != 0x53 || blob[3] != 0x31 ||
-                blob[4] != 32 || blob[5] != 0 || blob[6] != 0 || blob[7] != 0)
-                throw new CryptographicException("Invalid device public point.");
+            if (!String.Equals(opened.KeyName, name, StringComparison.Ordinal))
+                throw new CryptographicException("Device key name mismatch.");
+            byte[] blob = VerifiedPublicBlob(opened, provider);
             point = new byte[65];
             point[0] = 4;
             Buffer.BlockCopy(blob, 8, point, 1, 64);
@@ -60,6 +48,27 @@ namespace Chezhi.Licensing
                 throw new CryptographicException("Device identity changed; explicit recovery required.");
             signer = new ECDsaCng(opened);
             key = opened;
+        }
+
+        internal static byte[] VerifiedPublicBlob(CngKey opened, CngProvider provider)
+        {
+            bool platformMetadata = provider.Provider == "Microsoft Platform Crypto Provider" &&
+                opened.Algorithm.Algorithm == "ECDSA" && opened.KeySize == 0;
+            if (opened.IsEphemeral || opened.IsMachineKey ||
+                !String.Equals(opened.Provider.Provider, provider.Provider, StringComparison.Ordinal) ||
+                (!platformMetadata && (opened.Algorithm.Algorithm != CngAlgorithm.ECDsaP256.Algorithm ||
+                    opened.KeySize != 256)) || opened.ExportPolicy != CngExportPolicies.None ||
+                opened.KeyUsage != CngKeyUsages.Signing)
+                throw new CryptographicException("Device key policy mismatch.");
+
+            // Some platform providers report generic ECDSA and no key size.
+            // Always require the public CNG signing blob to identify P-256.
+            byte[] blob = opened.Export(CngKeyBlobFormat.EccPublicBlob);
+            if (blob.Length != 72 || blob[0] != 0x45 || blob[1] != 0x43 ||
+                blob[2] != 0x53 || blob[3] != 0x31 || blob[4] != 32 ||
+                blob[5] != 0 || blob[6] != 0 || blob[7] != 0)
+                throw new CryptographicException("Invalid device public point.");
+            return blob;
         }
 
         // Enrollment and reopening are intentionally different operations.

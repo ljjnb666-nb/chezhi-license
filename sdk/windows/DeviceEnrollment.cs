@@ -31,6 +31,23 @@ namespace Chezhi.Licensing
             new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
 
         internal DeviceEnrollment() : this(BasePath) {}
+        internal DeviceEnrollment(byte[] scope) : this(DeploymentPath(BasePath, scope)) {}
+
+        // A null scope is reserved for explicitly retained legacy builds.
+        // Scoped builds never read or rewrite the unscoped registry keys.
+        internal static string DeploymentPath(string basePath, byte[] scope)
+        {
+            if (scope == null) return basePath;
+            if (scope.Length != 32 || AllZero(scope))
+                throw new ArgumentException("Invalid deployment scope.", "scope");
+            return basePath + @"-Deployments\" + BitConverter.ToString(scope).Replace("-", "");
+        }
+
+        internal bool MayHaveHistory()
+        {
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(path))
+                return key != null;
+        }
         private DeviceEnrollment(string registryPath)
         {
             using (WindowsIdentity identity = WindowsIdentity.GetCurrent()) user = identity.User;
