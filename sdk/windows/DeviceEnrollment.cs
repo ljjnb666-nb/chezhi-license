@@ -31,6 +31,23 @@ namespace Chezhi.Licensing
             new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
 
         internal DeviceEnrollment() : this(BasePath) {}
+        internal DeviceEnrollment(byte[] scope) : this(DeploymentPath(BasePath, scope)) {}
+
+        // A null scope is reserved for explicitly retained legacy builds.
+        // Scoped builds never read or rewrite the unscoped registry keys.
+        internal static string DeploymentPath(string basePath, byte[] scope)
+        {
+            if (scope == null) return basePath;
+            if (scope.Length != 32 || AllZero(scope))
+                throw new ArgumentException("Invalid deployment scope.", "scope");
+            return basePath + @"-Deployments\" + BitConverter.ToString(scope).Replace("-", "");
+        }
+
+        internal bool MayHaveHistory()
+        {
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(path))
+                return key != null;
+        }
         private DeviceEnrollment(string registryPath)
         {
             using (WindowsIdentity identity = WindowsIdentity.GetCurrent()) user = identity.User;
@@ -43,10 +60,10 @@ namespace Chezhi.Licensing
 
 #if CHEZHI_SDK_TEST
         // Test-only isolated profile and fault hook are absent in production.
-        internal static DeviceEnrollment Fixture(Guid id)
+        internal static DeviceEnrollment Fixture(Guid id, byte[] scope = null)
         {
             if (id == Guid.Empty) throw new ArgumentException("fixture id");
-            return new DeviceEnrollment(BasePath + @"-Fixtures\" + id.ToString("N"));
+            return new DeviceEnrollment(DeploymentPath(BasePath + @"-Fixtures\" + id.ToString("N"), scope));
         }
         internal string FixturePath { get { return path; } }
         internal Action<int> FaultHook;
