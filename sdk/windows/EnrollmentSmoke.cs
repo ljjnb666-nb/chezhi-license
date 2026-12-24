@@ -48,8 +48,40 @@ internal static class EnrollmentSmoke
         Registry.CurrentUser.DeleteSubKeyTree(e.FixturePath,false);
     }
 
+    private static void CheckDeploymentScopes()
+    {
+        Guid id=Guid.NewGuid();
+        byte[] scopeA=new byte[32],scopeB=new byte[32];
+        scopeA[0]=1;scopeB[0]=2;
+        DeviceEnrollment legacy=DeviceEnrollment.Fixture(id);
+        DeviceEnrollment a=DeviceEnrollment.Fixture(id,scopeA),b=DeviceEnrollment.Fixture(id,scopeB);
+        try
+        {
+            byte[] first,second;
+            using(WindowsDeviceKey key=legacy.EnrollFirst(DeviceKeyPolicy.Software)) first=key.Fingerprint;
+            Require(legacy.MayHaveHistory()&&!a.MayHaveHistory()&&!b.MayHaveHistory(),"legacy blocked a new deployment");
+            Reject(delegate {using(WindowsDeviceKey key=a.OpenExisting()) {} },"new scope opened legacy device");
+            using(WindowsDeviceKey key=a.EnrollFirst(DeviceKeyPolicy.Software)) second=key.Fingerprint;
+            Require(a.MayHaveHistory()&&!b.MayHaveHistory(),"another scope inherited enrollment history");
+            Require(!System.Linq.Enumerable.SequenceEqual(first,second),"different scopes reused a device");
+            using(WindowsDeviceKey key=a.OpenExisting())
+                Require(System.Linq.Enumerable.SequenceEqual(second,key.Fingerprint),"scoped reopen changed device");
+            using(WindowsDeviceKey key=legacy.OpenExisting())
+                Require(System.Linq.Enumerable.SequenceEqual(first,key.Fingerprint),"scoped enrollment changed legacy device");
+            const string tpm="Microsoft Platform Crypto Provider";
+            Require(WindowsDeviceKey.MatchesP256Metadata(tpm,"ECDSA",0)&&
+                WindowsDeviceKey.MatchesP256Metadata(tpm,"ECDSA",256),"generic TPM create/reopen metadata rejected");
+            Require(!WindowsDeviceKey.MatchesP256Metadata(tpm,"ECDSA",384)&&
+                !WindowsDeviceKey.MatchesP256Metadata("Microsoft Software Key Storage Provider","ECDSA",0),
+                "unexpected metadata accepted");
+        }
+        finally {Cleanup(a);Cleanup(b);Cleanup(legacy);}
+        Console.WriteLine("PASS scoped and legacy enrollment separation, pinned reopen and TPM metadata");
+    }
+
     private static void Run()
     {
+        CheckDeploymentScopes();
         Guid id=Guid.NewGuid();
         DeviceEnrollment e=DeviceEnrollment.Fixture(id);
         try

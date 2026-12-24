@@ -60,10 +60,10 @@ namespace Chezhi.Licensing
 
 #if CHEZHI_SDK_TEST
         // Test-only isolated profile and fault hook are absent in production.
-        internal static DeviceEnrollment Fixture(Guid id)
+        internal static DeviceEnrollment Fixture(Guid id, byte[] scope = null)
         {
             if (id == Guid.Empty) throw new ArgumentException("fixture id");
-            return new DeviceEnrollment(BasePath + @"-Fixtures\" + id.ToString("N"));
+            return new DeviceEnrollment(DeploymentPath(BasePath + @"-Fixtures\" + id.ToString("N"), scope));
         }
         internal string FixturePath { get { return path; } }
         internal Action<int> FaultHook;

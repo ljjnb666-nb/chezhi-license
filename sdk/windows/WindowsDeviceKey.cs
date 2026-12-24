@@ -52,12 +52,10 @@ namespace Chezhi.Licensing
 
         internal static byte[] VerifiedPublicBlob(CngKey opened, CngProvider provider)
         {
-            bool platformMetadata = provider.Provider == "Microsoft Platform Crypto Provider" &&
-                opened.Algorithm.Algorithm == "ECDSA" && (opened.KeySize == 0 || opened.KeySize == 256);
             if (opened.IsEphemeral || opened.IsMachineKey ||
                 !String.Equals(opened.Provider.Provider, provider.Provider, StringComparison.Ordinal) ||
-                (!platformMetadata && (opened.Algorithm.Algorithm != CngAlgorithm.ECDsaP256.Algorithm ||
-                    opened.KeySize != 256)) || opened.ExportPolicy != CngExportPolicies.None ||
+                !MatchesP256Metadata(provider.Provider, opened.Algorithm.Algorithm, opened.KeySize) ||
+                opened.ExportPolicy != CngExportPolicies.None ||
                 opened.KeyUsage != CngKeyUsages.Signing)
                 throw new CryptographicException("Device key policy mismatch.");
 
@@ -69,6 +67,13 @@ namespace Chezhi.Licensing
                 blob[5] != 0 || blob[6] != 0 || blob[7] != 0)
                 throw new CryptographicException("Invalid device public point.");
             return blob;
+        }
+
+        internal static bool MatchesP256Metadata(string provider, string algorithm, int keySize)
+        {
+            return (algorithm == CngAlgorithm.ECDsaP256.Algorithm && keySize == 256) ||
+                (provider == "Microsoft Platform Crypto Provider" && algorithm == "ECDSA" &&
+                    (keySize == 0 || keySize == 256));
         }
 
         // Enrollment and reopening are intentionally different operations.
