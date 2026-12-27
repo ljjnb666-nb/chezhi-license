@@ -73,7 +73,7 @@ func run(args []string, out io.Writer, client *http.Client, now time.Time) (int,
 	}
 	mode := args[0]
 	flags := flag.NewFlagSet(mode, flag.ContinueOnError)
-	channel := flags.String("channel", "", "stable or internal")
+	channel := flags.String("channel", "", "stable, internal, or public-stable")
 	keyFile := flags.String("keys", "", "independently pinned hex Ed25519 public keys")
 	setupKeyFile := flags.String("setup-keys", "", "independent Ed25519 Setup public keys for self-signed package probing")
 	selfSigned := flags.Bool("self-signed", false, "select the independent Ed25519 Setup scope")
@@ -87,14 +87,17 @@ func run(args []string, out io.Writer, client *http.Client, now time.Time) (int,
 		flags.Uint64Var(&floor, "floor", 0, "minimum acceptable sequence")
 		flags.DurationVar(&duration, "warn-before", 48*time.Hour, "expiration warning threshold")
 	} else {
-		flags.DurationVar(&duration, "lifetime", 0, "renewal lifetime, no more than 168h")
+		flags.DurationVar(&duration, "lifetime", 0, "legacy renewal lifetime, no more than 168h; omit for public-stable")
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		return 1, err
 	}
-	if flags.NArg() > 0 || (*channel != "stable" && *channel != "internal") || *keyFile == "" ||
+	if flags.NArg() > 0 || !updatefeed.SupportedChannel(*channel) || *keyFile == "" ||
 		(mode == "watch" && floor == 0) || (mode == "plan-renewal" && (*envelope == "" || *digest == "")) {
 		return 1, errors.New("channel, pinned keys and a watch floor or local signed renewal source are required")
+	}
+	if *channel == updatefeed.PublicStable && (!*selfSigned || *envelope == "" || probePackage) {
+		return 1, errors.New("public-stable lifecycle requires a local signed envelope and self-signed mode")
 	}
 	if probePackage && (*envelope != "" || *digest == "") {
 		return 1, errors.New("package probe requires a live HTTPS catalog and a pinned digest")

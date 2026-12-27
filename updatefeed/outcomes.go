@@ -21,7 +21,7 @@ type OutcomeSummary struct {
 }
 
 func (s OutcomeSummary) Validate() error {
-	if s.Schema != OutcomeSchema || (s.Channel != "stable" && s.Channel != "internal") ||
+	if s.Schema != OutcomeSchema || !SupportedChannel(s.Channel) ||
 		len(s.Counts) == 0 || len(s.Counts) > 32 {
 		return errors.New("invalid outcome summary")
 	}

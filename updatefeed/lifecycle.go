@@ -93,8 +93,10 @@ func PlanRenewal(body []byte, keys []ed25519.PublicKey, channel, previousDigest 
 }
 
 func PlanRenewalForSchema(body []byte, keys []ed25519.PublicKey, schema, channel, previousDigest string, now time.Time, lifetime time.Duration) (Catalog, error) {
-	if !shaRE.MatchString(previousDigest) || lifetime <= 0 || lifetime > 7*24*time.Hour {
-		return Catalog{}, errors.New("expected prior catalog digest and explicit renewal lifetime")
+	publicAnnual := channel == PublicStable && schema == SelfSignedSchema
+	if !shaRE.MatchString(previousDigest) || (publicAnnual && lifetime != 0) ||
+		(!publicAnnual && (lifetime <= 0 || lifetime > 7*24*time.Hour)) {
+		return Catalog{}, errors.New("expected prior catalog digest and channel-appropriate renewal lifetime")
 	}
 	previous, checkpoint, err := authenticateEnvelopeForSchema(body, keys, schema, channel, now, true)
 	if err != nil {
@@ -104,6 +106,9 @@ func PlanRenewalForSchema(body []byte, keys []ed25519.PublicKey, schema, channel
 		return Catalog{}, errors.New("prior catalog digest or sequence invalid")
 	}
 	expires := now.Add(lifetime)
+	if publicAnnual {
+		expires = PublicExpiry(now)
+	}
 	if !expires.After(previous.Expires) {
 		return Catalog{}, errors.New("renewal must extend the validity window")
 	}

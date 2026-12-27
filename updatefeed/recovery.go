@@ -57,7 +57,7 @@ func VerifyRecoveryForSchema(raw, signature []byte, authority ed25519.PublicKey,
 	}
 	canonical, err := json.Marshal(grant)
 	if err != nil || !bytes.Equal(raw, canonical) || grant.Schema != expected || grant.Epoch < 2 ||
-		(channel != "internal" && channel != "stable") || grant.Channel != channel || grant.Floor != floor ||
+		!SupportedChannel(channel) || grant.Channel != channel || grant.Floor != floor ||
 		floor == 0 || len(keys) < 1 || len(keys) > 2 || len(grant.CatalogKeys) != len(keys) ||
 		len(grant.PackageKeys) != len(packageKeys) {
 		return RecoveryGrant{}, "", errors.New("recovery grant scope does not match build")

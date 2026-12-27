@@ -86,10 +86,10 @@ func AcceptForSchema(raw, signature []byte, keys []ed25519.PublicKey, schema, ch
 		return Catalog{}, checkpoint, errors.New("catalog is not canonical")
 	}
 	if (schema != Schema && schema != SelfSignedSchema) || result.Schema != schema ||
-		(channel != "stable" && channel != "internal") || channel != result.Channel || result.Sequence == 0 {
+		!SupportedChannel(channel) || channel != result.Channel || result.Sequence == 0 {
 		return Catalog{}, checkpoint, errors.New("invalid catalog scope")
 	}
-	if result.Issued.IsZero() || result.Expires.IsZero() || now.Before(result.Issued) || !now.Before(result.Expires) || result.Expires.Sub(result.Issued) > 7*24*time.Hour {
+	if result.Issued.IsZero() || result.Expires.IsZero() || now.Before(result.Issued) || !now.Before(result.Expires) || !validCatalogLifetime(result) {
 		return Catalog{}, checkpoint, errors.New("catalog outside validity window")
 	}
 	sum := sha256.Sum256(raw)

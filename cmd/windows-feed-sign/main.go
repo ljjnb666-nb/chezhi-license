@@ -61,6 +61,9 @@ func run(args []string) error {
 	if catalog.Schema != schema {
 		return errors.New("catalog schema does not match the signing command")
 	}
+	if catalog.Channel == updatefeed.PublicStable && catalog.Expires.IsZero() && !catalog.Issued.IsZero() {
+		catalog.Expires = updatefeed.PublicExpiry(catalog.Issued)
+	}
 	if catalog.Release == nil {
 		if len(args) != 3 {
 			return errors.New("withdrawal catalogs cannot include an installer")

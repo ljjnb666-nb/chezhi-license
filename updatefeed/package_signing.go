@@ -22,7 +22,7 @@ type packageClaim struct {
 }
 
 func selfSignedClaim(channel string, release Release) ([]byte, error) {
-	if (channel != "stable" && channel != "internal") || !versionRE.MatchString(release.Version) ||
+	if !SupportedChannel(channel) || !versionRE.MatchString(release.Version) ||
 		!commitRE.MatchString(release.Commit) || !shaRE.MatchString(release.PackageSHA256) ||
 		release.Bytes < 1 || release.Bytes > MaxPackage || release.PublisherSHA256 != "" {
 		return nil, errors.New("invalid Ed25519 package claim")
