@@ -55,7 +55,7 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if host == "" { host = edgeHost }
 	w.Header().Set("Cache-Control", "private, no-store, max-age=0")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if r.TLS == nil || r.Host != host || !allowedRoute(r) {
+	if r.TLS == nil || r.Host != host || !allowedRoute(r, g.privateVerify != nil) {
 		http.NotFound(w, r)
 		return
 	}
@@ -113,7 +113,7 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.proxy.ServeHTTP(w, r)
 }
 
-func allowedRoute(r *http.Request) bool {
+func allowedRoute(r *http.Request, private bool) bool {
 	if r.URL.IsAbs() || r.URL.EscapedPath() != r.URL.Path || r.URL.ForceQuery ||
 		len(r.URL.RawQuery) > 1024 || (r.Method != http.MethodGet && r.Method != http.MethodPost) {
 		return false
@@ -131,6 +131,11 @@ func allowedRoute(r *http.Request) bool {
 	case "/":
 		args, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
+			return false
+		}
+		if values, present := args["expiring_within"]; present &&
+			(!private || r.Method != http.MethodGet || args.Get("view") != "cards" ||
+				len(values) != 1 || values[0] != "7d") {
 			return false
 		}
 		if args.Get("view") == "client-releases" {
@@ -157,6 +162,9 @@ func allowedRoute(r *http.Request) bool {
 			return true // The origin validates the enumerated filters and owner role.
 		}
 		for name, values := range args {
+			if name == "expiring_within" {
+				continue
+			}
 			if name == "order_ref" {
 				if (args.Get("view") != "" && args.Get("view") != "cards") ||
 					len(values) != 1 || len(values[0]) == 0 || len(values[0]) > 80 ||

@@ -11,6 +11,12 @@ import (
 
 var beijing = time.FixedZone("UTC+8", 8*60*60)
 
+const (
+	expiringWithinParam  = "expiring_within"
+	expiringWithinValue  = "7d"
+	expiringWithinWindow = 7 * 24 * time.Hour
+)
+
 func when(t *time.Time) string {
 	if t == nil {
 		return "—"
@@ -41,6 +47,7 @@ type Dashboard struct {
 	Audits                                                []Audit
 	QQ                                                    string
 	Q, Status, Channel, OrderRef                          string
+	ExpiringWithin                                        string
 	Count, Page, Pages, AuditCount, AuditPage, AuditPages int
 	Prev, Next, AuditPrev, AuditNext                      string
 }
@@ -61,6 +68,9 @@ func pageNum(s string, n int) (int, int) {
 }
 func dashboardFilters(qq string, q url.Values) Dashboard {
 	d := Dashboard{QQ: qq, Q: strings.TrimSpace(q.Get("q")), Status: q.Get("status"), Channel: q.Get("channel"), OrderRef: q.Get("order_ref")}
+	if q.Get("view") == "cards" && hasExpiryWindow(q[expiringWithinParam]) {
+		d.ExpiringWithin = expiringWithinValue
+	}
 	if len(d.Q) > 80 {
 		d.Q = ""
 	}
@@ -77,8 +87,13 @@ func dashboardFilters(qq string, q url.Values) Dashboard {
 	return d
 }
 
+func hasExpiryWindow(values []string) bool {
+	return len(values) == 1 && values[0] == expiringWithinValue
+}
+
 func buildDashboard(s State, now time.Time, q url.Values) Dashboard {
 	d := dashboardFilters(s.QQ, q)
+	deadline := now.Add(expiringWithinWindow)
 	orders := map[string]bool{}
 	var filtered []Card
 	for i := len(s.Cards) - 1; i >= 0; i-- {
@@ -102,6 +117,10 @@ func buildDashboard(s State, now time.Time, q url.Values) Dashboard {
 			d.Stats.ManualCents += int64(c.AmountCents)
 		}
 		if d.OrderRef != "" && c.SaleRef != d.OrderRef || d.Status != "" && st != d.Status || d.Channel != "" && c.Channel != d.Channel {
+			continue
+		}
+		if d.ExpiringWithin != "" && (c.Activated == nil || c.Revoked || c.Expires == nil ||
+			!c.Expires.After(now) || c.Expires.After(deadline)) {
 			continue
 		}
 		if d.Q != "" && !strings.Contains(strings.ToLower(c.Prefix), strings.ToLower(d.Q)) && !strings.Contains(strings.ToLower(c.SaleRef), strings.ToLower(d.Q)) {
@@ -129,6 +148,9 @@ func (d *Dashboard) addLinks() {
 		v := url.Values{"view": {"cards"}, "q": {d.Q}, "status": {d.Status}, "channel": {d.Channel}, "page": {strconv.Itoa(p)}, "ap": {strconv.Itoa(ap)}}
 		if d.OrderRef != "" {
 			v.Set("order_ref", d.OrderRef)
+		}
+		if d.ExpiringWithin != "" {
+			v.Set(expiringWithinParam, d.ExpiringWithin)
 		}
 		return "/?" + v.Encode()
 	}

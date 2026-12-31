@@ -22,7 +22,7 @@ func TestExactOrderReferenceRoute(t *testing.T) {
 		{"GET", "/activate", false},
 		{"GET", "/purchase", false},
 	} {
-		if got := allowedRoute(httptest.NewRequest(test.method, test.path, nil)); got != test.want {
+		if got := allowedRoute(httptest.NewRequest(test.method, test.path, nil), false); got != test.want {
 			t.Errorf("%s %s: got %t, want %t", test.method, test.path, got, test.want)
 		}
 	}
