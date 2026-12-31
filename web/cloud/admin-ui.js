@@ -528,8 +528,19 @@ document.querySelectorAll('[data-status-ring]').forEach(ring => {
 
 // ─── 8. Cards view: Inspector Drawer (server-projected expiry badges only) ───
 {
-  // Do NOT compute expiry badges or counts from browser Date.now() or local
-  // timezone strings; wait for authoritative server-projected fields.
+  // Count only authoritative server-projected rows (data-expiring-soon="yes");
+  // never compute expiry from browser clock or parse Beijing-time text.
+  const soonHint = document.getElementById('expiring-soon-count');
+  if (soonHint) {
+    const soonCount = document.querySelectorAll('.card-list tbody tr[data-expiring-soon="yes"]').length;
+    if (soonCount > 0) {
+      soonHint.textContent = '本页 ' + soonCount + ' 张';
+      soonHint.hidden = false;
+    } else {
+      soonHint.textContent = '';
+      soonHint.hidden = true;
+    }
+  }
 
   // Frosted right Inspector Sheet
   const inspector = document.getElementById('card-inspector');
