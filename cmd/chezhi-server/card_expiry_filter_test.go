@@ -130,7 +130,7 @@ func checkCardExpiryFilter(t *testing.T, s *Store) {
 		}
 		q.Set("page", strconv.Itoa(3-wantPage))
 		q.Set("status", "")
-		q.Set("ap", "1")
+		q.Set("ap", strconv.Itoa(d.AuditPage))
 		if pager.Query().Encode() != q.Encode() {
 			t.Fatalf("pagination lost filters: %s", link)
 		}
