@@ -213,11 +213,17 @@ func validOwnerPassword(password string) bool {
 }
 
 func (p *postgresStore) initializeOwner(ctx context.Context, password string) error {
+	return p.transaction(ctx, nil, func(ctx context.Context, tx *sql.Tx) error {
+		return initializeOwnerInTransaction(ctx, tx, password)
+	})
+}
+
+func initializeOwnerInTransaction(ctx context.Context, tx *sql.Tx, password string) error {
 	if !validOwnerPassword(password) {
 		return errors.New("owner password must be 14 or more characters and at most 128 bytes")
 	}
 	credential := deriveOwnerCredential(password)
-	_, err := p.changeAccount(ctx, Audit{At: time.Now().UTC(), Action: "password_changed", Actor: "admin"},
+	_, err := changeAccountInTransaction(ctx, tx, Audit{At: time.Now().UTC(), Action: "password_changed", Actor: "admin"}, "admin",
 		func(ctx context.Context, tx *sql.Tx, revision int64) error {
 			if err := verifyMigratorRole(ctx, tx); err != nil {
 				return err

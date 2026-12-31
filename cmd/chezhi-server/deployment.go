@@ -150,75 +150,88 @@ func (p *postgresStore) checkDeployment(ctx context.Context, q rowQueryer) error
 }
 
 func (p *postgresStore) offlineSecurity(ctx context.Context, name, nextMode string) error {
-	var sessions, rates, challenges int
-	mode := nextMode
+	var result offlineSecurityResult
 	err := p.transaction(ctx, &sql.TxOptions{}, func(ctx context.Context, tx *sql.Tx) error {
-		var acquired bool
-		if tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock($1)", deploymentLock).Scan(&acquired) != nil {
-			return errDatabase
-		}
-		if !acquired {
-			return errors.New("PostgreSQL deployment is online; stop every instance first")
-		}
-		if err := verifyMigratorRole(ctx, tx); err != nil {
-			return err
-		}
-		var nameMatches bool
-		if tx.QueryRowContext(ctx, "SELECT current_database()=$1", name).Scan(&nameMatches) != nil {
-			return errDatabase
-		}
-		if !nameMatches {
-			return errors.New("confirmation does not match connected database name")
-		}
-		state, matched, err := deploymentState(ctx, tx)
-		if err != nil {
-			return err
-		}
-		var recoverySchema bool
-		if err := tx.QueryRowContext(ctx, "SELECT to_regnamespace('chezhi_card_recovery') IS NOT NULL").Scan(&recoverySchema); err != nil { return errDatabase }
-		if recoverySchema && ((state.mode!="test" && state.mode!="server") || (nextMode!="" && nextMode!=state.mode)) {
-			return errors.New("card recovery database cannot change deployment mode")
-		}
-		action := "runtime_mode_changed"
-		switch {
-		case nextMode == "":
-			if matched {
-				return errors.New("recovery requires a newly created restore database with a different identity")
-			}
-			mode, action = state.mode, "security_recovered"
-		case !matched:
-			return errors.New("restore security must be reset before changing modes")
-		case state.mode == nextMode:
-			return errors.New("requested PostgreSQL mode is already active")
-		}
-		if tx.QueryRowContext(ctx, `WITH removed AS (DELETE FROM chezhi_sessions RETURNING 1)
-            SELECT count(*) FROM removed`).Scan(&sessions) != nil {
-			return errDatabase
-		}
-		if tx.QueryRowContext(ctx, `WITH removed AS (DELETE FROM chezhi_rate_limits RETURNING 1)
-            SELECT count(*) FROM removed`).Scan(&rates) != nil {
-			return errDatabase
-		}
-		if tx.QueryRowContext(ctx, `WITH removed AS (DELETE FROM chezhi_challenges RETURNING 1)
-            SELECT count(*) FROM removed`).Scan(&challenges) != nil {
-			return errDatabase
-		}
-		if nextMode == "" {
-			if err := refreshSigningScope(ctx, tx); err != nil { return err }
-		}
-		if err := dbExec(ctx, tx, `UPDATE chezhi_deployment SET mode=$1,generation=generation+1,
-            database_name=current_database(), database_oid=(SELECT oid FROM pg_database WHERE datname=current_database()),
-            cluster_id=(SELECT system_identifier FROM pg_control_system())
-            WHERE singleton`, mode); err != nil {
-			return err
-		}
-		if err := appendAudit(ctx, tx, Audit{At: time.Now().UTC(), Action: action, Actor: "admin"}); err != nil {
-			return err
-		}
-		return nil
+		return offlineSecurityInTransaction(ctx, tx, name, nextMode, &result)
 	})
 	if err == nil {
-		fmt.Printf("Security state reset: mode=%s sessions=%d rate_buckets=%d challenges=%d\n", mode, sessions, rates, challenges)
+		fmt.Printf("Security state reset: mode=%s sessions=%d rate_buckets=%d challenges=%d\n", result.mode, result.sessions, result.rates, result.challenges)
 	}
 	return err
+}
+
+type offlineSecurityResult struct {
+	mode                        string
+	sessions, rates, challenges int
+}
+
+func offlineSecurityInTransaction(ctx context.Context, tx *sql.Tx, name, nextMode string, result *offlineSecurityResult) error {
+	*result = offlineSecurityResult{mode: nextMode}
+	var acquired bool
+	if tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock($1)", deploymentLock).Scan(&acquired) != nil {
+		return errDatabase
+	}
+	if !acquired {
+		return errors.New("PostgreSQL deployment is online; stop every instance first")
+	}
+	if err := verifyMigratorRole(ctx, tx); err != nil {
+		return err
+	}
+	var nameMatches bool
+	if tx.QueryRowContext(ctx, "SELECT current_database()=$1", name).Scan(&nameMatches) != nil {
+		return errDatabase
+	}
+	if !nameMatches {
+		return errors.New("confirmation does not match connected database name")
+	}
+	state, matched, err := deploymentState(ctx, tx)
+	if err != nil {
+		return err
+	}
+	var recoverySchema bool
+	if err := tx.QueryRowContext(ctx, "SELECT to_regnamespace('chezhi_card_recovery') IS NOT NULL").Scan(&recoverySchema); err != nil {
+		return errDatabase
+	}
+	if recoverySchema && ((state.mode != "test" && state.mode != "server") || (nextMode != "" && nextMode != state.mode)) {
+		return errors.New("card recovery database cannot change deployment mode")
+	}
+	action := "runtime_mode_changed"
+	switch {
+	case nextMode == "":
+		if matched {
+			return errors.New("recovery requires a newly created restore database with a different identity")
+		}
+		result.mode, action = state.mode, "security_recovered"
+	case !matched:
+		return errors.New("restore security must be reset before changing modes")
+	case state.mode == nextMode:
+		return errors.New("requested PostgreSQL mode is already active")
+	}
+	if tx.QueryRowContext(ctx, `WITH removed AS (DELETE FROM chezhi_sessions RETURNING 1)
+            SELECT count(*) FROM removed`).Scan(&result.sessions) != nil {
+		return errDatabase
+	}
+	if tx.QueryRowContext(ctx, `WITH removed AS (DELETE FROM chezhi_rate_limits RETURNING 1)
+            SELECT count(*) FROM removed`).Scan(&result.rates) != nil {
+		return errDatabase
+	}
+	if tx.QueryRowContext(ctx, `WITH removed AS (DELETE FROM chezhi_challenges RETURNING 1)
+            SELECT count(*) FROM removed`).Scan(&result.challenges) != nil {
+		return errDatabase
+	}
+	if nextMode == "" {
+		if err := refreshSigningScope(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if err := dbExec(ctx, tx, `UPDATE chezhi_deployment SET mode=$1,generation=generation+1,
+            database_name=current_database(), database_oid=(SELECT oid FROM pg_database WHERE datname=current_database()),
+            cluster_id=(SELECT system_identifier FROM pg_control_system())
+            WHERE singleton`, result.mode); err != nil {
+		return err
+	}
+	if err := appendAudit(ctx, tx, Audit{At: time.Now().UTC(), Action: action, Actor: "admin"}); err != nil {
+		return err
+	}
+	return nil
 }

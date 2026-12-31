@@ -106,42 +106,78 @@ func (p *postgresStore) configureSigner(ctx context.Context) (*serverSigner,erro
 // Change the signing policy only while every service is offline. Expected
 // current ID prevents accidental overwrites and reinitialization. Each
 // rotation changes the deployment scope; clients must update trust explicitly.
-func (p *postgresStore) setSigningPolicy(ctx context.Context,name,expected,publicHex string) error {
-	pub,err:=hex.DecodeString(publicHex)
-	if err!=nil || len(pub)!=ed25519.PublicKeySize || publicHex!=hex.EncodeToString(pub) {
+func (p *postgresStore) setSigningPolicy(ctx context.Context, name, expected, publicHex string) error {
+	return p.transaction(ctx, &sql.TxOptions{}, func(ctx context.Context, tx *sql.Tx) error {
+		return setSigningPolicyInTransaction(ctx, tx, name, expected, publicHex)
+	})
+}
+
+func setSigningPolicyInTransaction(ctx context.Context, tx *sql.Tx, name, expected, publicHex string) error {
+	pub, err := hex.DecodeString(publicHex)
+	if err != nil || len(pub) != ed25519.PublicKeySize || publicHex != hex.EncodeToString(pub) {
 		return errors.New("invalid signing public key")
 	}
 	var zero [32]byte
-	if string(pub)==string(zero[:]) { return errors.New("invalid signing public key") }
-	return p.transaction(ctx,&sql.TxOptions{},func(ctx context.Context,tx *sql.Tx) error {
-		var acquired,matchedName bool
-		if tx.QueryRowContext(ctx,"SELECT pg_try_advisory_xact_lock($1),current_database()=$2",deploymentLock,name).Scan(&acquired,&matchedName)!=nil { return errDatabase }
-		if !acquired || !matchedName { return errors.New("stop all services and confirm connected database name") }
-		if err:=verifyMigratorRole(ctx,tx);err!=nil { return err }
-		_,bound,err:=deploymentState(ctx,tx)
-		if err!=nil || !bound { return errDeployment }
-		if err:=verifySigningHistory(ctx,tx);err!=nil { return err }
-		old,err:=readSigningPolicy(ctx,tx)
-		if err!=nil { return err }
-		var reused bool
-		if tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT FROM chezhi_signing_history WHERE public_key=$1)",publicHex).Scan(&reused)!=nil { return errDatabase }
-		if reused { return errors.New("signing key has already been used") }
-		action:="initialize"
-		if old!=nil { action="rotate" }
-		if old==nil {
-			if expected!="none" { return errors.New("expected signing policy does not match") }
-		} else {
-			id:=sha256.Sum256(old.public)
-			if expected!=hex.EncodeToString(id[:]) || old.public.Equal(ed25519.PublicKey(pub)) { return errors.New("expected signing key mismatch or reused key") }
+	if string(pub) == string(zero[:]) {
+		return errors.New("invalid signing public key")
+	}
+	var acquired, matchedName bool
+	if tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock($1),current_database()=$2", deploymentLock, name).Scan(&acquired, &matchedName) != nil {
+		return errDatabase
+	}
+	if !acquired || !matchedName {
+		return errors.New("stop all services and confirm connected database name")
+	}
+	if err := verifyMigratorRole(ctx, tx); err != nil {
+		return err
+	}
+	_, bound, err := deploymentState(ctx, tx)
+	if err != nil || !bound {
+		return errDeployment
+	}
+	if err := verifySigningHistory(ctx, tx); err != nil {
+		return err
+	}
+	old, err := readSigningPolicy(ctx, tx)
+	if err != nil {
+		return err
+	}
+	var reused bool
+	if tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM chezhi_signing_history WHERE public_key=$1)", publicHex).Scan(&reused) != nil {
+		return errDatabase
+	}
+	if reused {
+		return errors.New("signing key has already been used")
+	}
+	action := "initialize"
+	if old != nil {
+		action = "rotate"
+	}
+	if old == nil {
+		if expected != "none" {
+			return errors.New("expected signing policy does not match")
 		}
-		scope,err:=freshSigningScope()
-		if err!=nil { return err }
-		if err:=dbExec(ctx,tx,`INSERT INTO chezhi_signing_policy(singleton,deployment,public_key)
-			VALUES(true,$1,$2) ON CONFLICT(singleton) DO UPDATE SET deployment=excluded.deployment,public_key=excluded.public_key`,scope,publicHex);err!=nil { return err }
-		if err:=dbExec(ctx,tx,"INSERT INTO chezhi_signing_history(deployment,public_key,action) VALUES($1,$2,$3)",scope,publicHex,action);err!=nil { return err }
-		if err:=dbExec(ctx,tx,"DELETE FROM chezhi_challenges");err!=nil { return err }
-		return dbExec(ctx,tx,"UPDATE chezhi_deployment SET generation=generation+1 WHERE singleton")
-	})
+	} else {
+		id := sha256.Sum256(old.public)
+		if expected != hex.EncodeToString(id[:]) || old.public.Equal(ed25519.PublicKey(pub)) {
+			return errors.New("expected signing key mismatch or reused key")
+		}
+	}
+	scope, err := freshSigningScope()
+	if err != nil {
+		return err
+	}
+	if err := dbExec(ctx, tx, `INSERT INTO chezhi_signing_policy(singleton,deployment,public_key)
+		VALUES(true,$1,$2) ON CONFLICT(singleton) DO UPDATE SET deployment=excluded.deployment,public_key=excluded.public_key`, scope, publicHex); err != nil {
+		return err
+	}
+	if err := dbExec(ctx, tx, "INSERT INTO chezhi_signing_history(deployment,public_key,action) VALUES($1,$2,$3)", scope, publicHex, action); err != nil {
+		return err
+	}
+	if err := dbExec(ctx, tx, "DELETE FROM chezhi_challenges"); err != nil {
+		return err
+	}
+	return dbExec(ctx, tx, "UPDATE chezhi_deployment SET generation=generation+1 WHERE singleton")
 }
 
 func refreshSigningScope(ctx context.Context,tx *sql.Tx) error {
