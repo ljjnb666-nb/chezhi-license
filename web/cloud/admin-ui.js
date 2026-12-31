@@ -526,44 +526,10 @@ document.querySelectorAll('[data-status-ring]').forEach(ring => {
   ring.dataset.chartState = 'ready';
 });
 
-// ─── 8. Cards view: expiring_within=7d badge + Inspector Drawer ───
+// ─── 8. Cards view: Inspector Drawer (server-projected expiry badges only) ───
 {
-  // Mark rows whose rendered expiry timestamp is within the next 7x24h
-  // (matches backend contract: activated, finite-term, non-revoked — including unbound).
-  const parseLocal = (txt) => {
-    const m = (txt || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/);
-    if (!m) return null;
-    const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
-    return Number.isNaN(dt.getTime()) ? null : dt;
-  };
-  const nowMs = Date.now();
-  const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
-  const cardRows = Array.from(document.querySelectorAll('.card-list tbody tr'));
-  let soonCount = 0;
-  cardRows.forEach(row => {
-    const cells = row.querySelectorAll('td');
-    if (cells.length < 10) return;
-    const statusText = (cells[5].querySelector('.pill')?.textContent || '').trim();
-    const expTimeEl = cells[8].querySelector('time');
-    if ((statusText !== '已激活' && statusText !== '已解绑') || !expTimeEl) return;
-    const expDt = parseLocal(expTimeEl.textContent);
-    if (!expDt) return;
-    const diff = expDt.getTime() - nowMs;
-    if (diff > 0 && diff <= sevenDaysMs) {
-      row.dataset.expiringSoon = 'yes';
-      soonCount++;
-      const daysLeft = Math.max(1, Math.ceil(diff / (24 * 60 * 60 * 1000)));
-      const badge = document.createElement('span');
-      badge.className = 'expiring-tag';
-      badge.textContent = daysLeft + ' 天内到期';
-      cells[8].appendChild(badge);
-    }
-  });
-  const soonHint = document.getElementById('expiring-soon-count');
-  if (soonHint && soonCount > 0) {
-    soonHint.textContent = '本页 ' + soonCount + ' 张';
-    soonHint.hidden = false;
-  }
+  // Do NOT compute expiry badges or counts from browser Date.now() or local
+  // timezone strings; wait for authoritative server-projected fields.
 
   // Frosted right Inspector Sheet
   const inspector = document.getElementById('card-inspector');

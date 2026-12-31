@@ -276,12 +276,19 @@ with tempfile.TemporaryDirectory() as tmp:
                     for bar in menus.all():
                         rect=bar.bounding_box()
                         assert rect and rect['x']>=0 and rect['x']+rect['width']<=width+1,(width,rect)
+                    from playwright.sync_api import expect
+                    prev_calls=len(calls)
                     menus.first.get_by_role('button',name='查看完整卡密').click()
                     modal=page.locator('#card-reveal-dialog')
                     modal.wait_for(state='visible')
-                    from playwright.sync_api import expect
+                    if cloud:
+                        # V4 two-step audit confirmation: first click sends 0 POSTs.
+                        assert len(calls)==prev_calls, calls
+                        expect(page.locator('#card-reveal-confirm')).to_be_visible()
+                        expect(page.locator('#card-reveal-value-wrap')).to_be_hidden()
+                        page.locator('#card-reveal-confirm').click()
                     expect(page.locator('#card-reveal-value')).to_have_value(fixture_card)
-                    assert calls[-1]=='a'*24
+                    assert len(calls)==prev_calls+1 and calls[-1]=='a'*24
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                     rect=modal.bounding_box()
                     assert rect['x']>=0 and rect['x']+rect['width']<=width+1
@@ -291,13 +298,32 @@ with tempfile.TemporaryDirectory() as tmp:
                     page.keyboard.press('Escape')
                     assert not modal.is_visible()
                     assert page.locator('#card-reveal-value').input_value()==''
-                    response_status=409
-                    menus.last.get_by_role('button',name='查看完整卡密').click()
-                    expect(page.locator('#card-reveal-note')).to_have_text('该卡密没有可恢复的完整记录。')
-                    assert calls[-1]=='b'*24
-                    assert page.locator('#card-reveal-copy').is_disabled()
-                    page.locator('#card-reveal-close').click()
-                    assert page.locator('#card-reveal-value').input_value()==''
+                    if cloud:
+                        for err_status, expected_text in (
+                            (409, '该卡签发时未启用密封备份或无可用记录，无法恢复明文。'),
+                            (403, '权限不足或登录已失效，请重新登录。'),
+                            (503, '卡密查看服务暂不可用，请稍后重试。'),
+                        ):
+                            response_status=err_status
+                            prev_calls=len(calls)
+                            menus.last.get_by_role('button',name='查看完整卡密').click()
+                            modal.wait_for(state='visible')
+                            assert len(calls)==prev_calls, calls
+                            page.locator('#card-reveal-confirm').click()
+                            expect(page.locator('#card-reveal-note')).to_have_text(expected_text)
+                            assert len(calls)==prev_calls+1 and calls[-1]=='b'*24
+                            assert fixture_card not in page.locator('#card-reveal-value').input_value()
+                            assert page.locator('#card-reveal-copy').is_disabled()
+                            page.locator('#card-reveal-close').click()
+                            assert page.locator('#card-reveal-value').input_value()==''
+                    else:
+                        response_status=409
+                        menus.last.get_by_role('button',name='查看完整卡密').click()
+                        expect(page.locator('#card-reveal-note')).to_have_text('该卡密没有可恢复的完整记录。')
+                        assert calls[-1]=='b'*24
+                        assert page.locator('#card-reveal-copy').is_disabled()
+                        page.locator('#card-reveal-close').click()
+                        assert page.locator('#card-reveal-value').input_value()==''
                     response_status=200
                     assert not errors,errors
                     results.append({'mode':'isolated-template','page':'card-reveal-modal','width':width,'status':'PASS','screenshot':None})
