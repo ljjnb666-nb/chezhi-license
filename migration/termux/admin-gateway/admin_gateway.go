@@ -291,7 +291,7 @@ func verifyAccessClaims(issuer, audience, email string, keys oidc.KeySet) func(c
 	}
 }
 
-func sourceProxy(roots *x509.CertPool) *httputil.ReverseProxy {
+func sourceProxy(roots *x509.CertPool, private bool) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 			TLSHandshakeTimeout: 3 * time.Second, ResponseHeaderTimeout: 8 * time.Second, MaxResponseHeaderBytes: 16384},
@@ -301,6 +301,9 @@ func sourceProxy(roots *x509.CertPool) *httputil.ReverseProxy {
 			p.Out.Host = sourceHost
 			// Forward only the application's own cookie and actual browser form headers.
 			p.Out.Header = make(http.Header)
+			if private {
+				p.Out.Header.Set("X-Chezhi-Admin-Capability", "card-expiry-filter")
+			}
 			for _, name := range []string{"Accept", "Accept-Language", "Content-Type"} {
 				if v := p.In.Header.Get(name); v != "" {
 					p.Out.Header.Set(name, v)
@@ -436,7 +439,7 @@ func main() {
 	if privateTLS != nil {
 		tlsConfig = privateTLS
 	}
-	server := &http.Server{Addr: "127.0.0.1:18447", Handler: &gate{host: host, verify: check, privateVerify: privateCheck, proxy: sourceProxy(roots), budget: make(chan struct{}, 4)},
+	server := &http.Server{Addr: "127.0.0.1:18447", Handler: &gate{host: host, verify: check, privateVerify: privateCheck, proxy: sourceProxy(roots, privateCheck != nil), budget: make(chan struct{}, 4)},
 		ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: 16384, TLSConfig: tlsConfig,
 		ErrorLog: log.New(io.Discard, "", 0)}

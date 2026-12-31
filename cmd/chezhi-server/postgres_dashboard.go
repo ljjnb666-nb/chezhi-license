@@ -133,12 +133,13 @@ func readCardsPage(ctx context.Context, tx *sql.Tx, now time.Time, d *Dashboard,
 	const from = ` FROM chezhi_cards c JOIN chezhi_orders o USING(ref)`
 	const filter = ` WHERE ($2='' OR ` + cardStatusSQL + `=$2)` + cardSearchSQL + ` AND ($4='' OR o.channel=$4) AND ($5='' OR c.ref=$5)
 	    AND ($6::numeric IS NULL OR (c.activated IS NOT NULL AND NOT c.revoked AND c.expires>$1::numeric AND c.expires<=$6::numeric))`
-	var deadline any
+	deadline := now.Add(expiringWithinWindow)
+	var cutoff any
 	if d.ExpiringWithin != "" {
-		deadline = sqlTime(now.Add(expiringWithinWindow))
+		cutoff = sqlTime(deadline)
 	}
-	args := []any{sqlTime(now), d.Status, strings.ToLower(d.Q), d.Channel, d.OrderRef, deadline}
-	if d.Status == "" && d.Q == "" && d.Channel == "" && d.OrderRef == "" && deadline == nil {
+	args := []any{sqlTime(now), d.Status, strings.ToLower(d.Q), d.Channel, d.OrderRef, cutoff}
+	if d.Status == "" && d.Q == "" && d.Channel == "" && d.OrderRef == "" && cutoff == nil {
 		if tx.QueryRowContext(ctx, "SELECT count(*) FROM chezhi_cards").Scan(&d.Count) != nil {
 			return errDatabase
 		}
@@ -149,6 +150,9 @@ func readCardsPage(ctx context.Context, tx *sql.Tx, now time.Time, d *Dashboard,
 	d.Page, d.Pages = pageNum(q.Get("page"), d.Count)
 	var err error
 	d.Cards, err = queryCards(ctx, tx, filter+" ORDER BY c.position DESC LIMIT 20 OFFSET $7", append(args, (d.Page-1)*20)...)
+	for i := range d.Cards {
+		d.Cards[i].ExpiringSoon = cardExpiringSoon(d.Cards[i], now, deadline)
+	}
 	d.addLinks()
 	return err
 }

@@ -129,11 +129,12 @@ func TestAccessJWTAndManagementBoundary(t *testing.T) {
 }
 
 func TestTranslatedBrowserRequestKeepsOnlyAppSession(t *testing.T) {
-	proxy := sourceProxy(x509.NewCertPool())
+	proxy := sourceProxy(x509.NewCertPool(), false)
 	in := httptest.NewRequest("POST", "https://"+edgeHost+"/?view=issue", strings.NewReader("csrf=fixture"))
 	in.Header.Set("Cf-Access-Jwt-Assertion", "must not reach backend")
 	in.Header.Set("X-Forwarded-For", "untrusted")
 	in.Header.Set("Authorization", "untrusted")
+	in.Header.Set("X-Chezhi-Admin-Capability", "untrusted")
 	in.Header.Set("Origin", "https://"+edgeHost)
 	in.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	in.Header.Set("Cookie", "CF_Authorization=discard; "+sessionName+"="+strings.Repeat("a", 64))
@@ -141,9 +142,15 @@ func TestTranslatedBrowserRequestKeepsOnlyAppSession(t *testing.T) {
 	proxy.Rewrite(&httputil.ProxyRequest{In: in, Out: out})
 	if out.Host != sourceHost || out.URL.Host != sourceHost || out.Header.Get("Origin") != "https://"+sourceHost ||
 		out.URL.RawQuery != "view=issue" || out.Header.Get("Authorization") != "" ||
+		out.Header.Get("X-Chezhi-Admin-Capability") != "" ||
 		out.Header.Get("Cf-Access-Jwt-Assertion") != "" || out.Header.Get("X-Forwarded-For") != "" ||
 		len(out.Cookies()) != 1 || out.Cookies()[0].Name != sessionName {
 		t.Fatal("unexpected upstream request")
+	}
+	privateOut := in.Clone(in.Context())
+	sourceProxy(x509.NewCertPool(), true).Rewrite(&httputil.ProxyRequest{In: in, Out: privateOut})
+	if values := privateOut.Header.Values("X-Chezhi-Admin-Capability"); len(values) != 1 || values[0] != "card-expiry-filter" {
+		t.Fatal("private gateway did not replace the browser header with its capability")
 	}
 	res := &http.Response{Header: make(http.Header)}
 	res.Header.Set("Location", "/login")
@@ -159,7 +166,7 @@ func TestTranslatedBrowserRequestKeepsOnlyAppSession(t *testing.T) {
 }
 
 func TestReleaseDraftConfirmationRedirectStaysOnItsExactRoute(t *testing.T) {
-	proxy := sourceProxy(x509.NewCertPool())
+	proxy := sourceProxy(x509.NewCertPool(), false)
 	const workspace = "/?view=client-releases"
 	tests := []struct {
 		name, method, path, location string

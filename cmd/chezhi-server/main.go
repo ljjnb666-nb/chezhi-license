@@ -75,6 +75,7 @@ type View struct {
 	OfflineIssuance      bool
 	OfflinePreview       *offlinePreview
 	CardRecoveryEnabled  bool
+	CardExpiryFilterEnabled bool
 	Production           bool
 	LeaseHistoryEnabled bool
 	LeaseHistory *leaseHistoryView
@@ -179,6 +180,7 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	rw.Header().Set("Content-Security-Policy", adminWorkspaceCSP)
 	v := View{Production: productionUI(r), LeaseHistoryEnabled:w.leaseHistoryEnabled(r), OwnerConfigured: principal(r).OwnerConfigured, CSRF: w.csrf, Now: w.s.now().UTC(), Section: adminSection(query), Principal: principal(r)}
+	v.CardExpiryFilterEnabled = cardExpiryFilterEnabled(r)
 	if settings,ok:=r.Context().Value(serverRequestKey{}).(serverRequest);ok && v.Principal.Role=="owner" && settings.secure {
 		v.OfflineIssuance=w.offlineIssuanceNav(r,v.Principal.Role)
 		v.CardRecoveryEnabled=hasPrincipal && cardRecoveryPreviewAvailable(settings,w.s.pg)

@@ -91,6 +91,11 @@ func hasExpiryWindow(values []string) bool {
 	return len(values) == 1 && values[0] == expiringWithinValue
 }
 
+func cardExpiringSoon(c Card, now, deadline time.Time) bool {
+	return c.Activated != nil && !c.Revoked && c.Expires != nil &&
+		c.Expires.After(now) && !c.Expires.After(deadline)
+}
+
 func buildDashboard(s State, now time.Time, q url.Values) Dashboard {
 	d := dashboardFilters(s.QQ, q)
 	deadline := now.Add(expiringWithinWindow)
@@ -119,8 +124,8 @@ func buildDashboard(s State, now time.Time, q url.Values) Dashboard {
 		if d.OrderRef != "" && c.SaleRef != d.OrderRef || d.Status != "" && st != d.Status || d.Channel != "" && c.Channel != d.Channel {
 			continue
 		}
-		if d.ExpiringWithin != "" && (c.Activated == nil || c.Revoked || c.Expires == nil ||
-			!c.Expires.After(now) || c.Expires.After(deadline)) {
+		c.ExpiringSoon = cardExpiringSoon(c, now, deadline)
+		if d.ExpiringWithin != "" && !c.ExpiringSoon {
 			continue
 		}
 		if d.Q != "" && !strings.Contains(strings.ToLower(c.Prefix), strings.ToLower(d.Q)) && !strings.Contains(strings.ToLower(c.SaleRef), strings.ToLower(d.Q)) {

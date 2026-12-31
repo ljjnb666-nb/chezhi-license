@@ -28,6 +28,7 @@ type Card struct {
 	Expires     *time.Time `json:"expires,omitempty"`
 	Device      string     `json:"device_hash,omitempty"`
 	Revoked     bool       `json:"revoked"`
+	ExpiringSoon bool      `json:"-"`
 }
 type Audit struct {
 	At     time.Time

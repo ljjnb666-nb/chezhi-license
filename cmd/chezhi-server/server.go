@@ -46,6 +46,27 @@ type serverRequest struct {
 	secure     bool
 }
 
+// The private gateway advertises the routes it already allows. This is only
+// a presentation capability. It does not authorize routes or requests.
+func cardExpiryFilterEnabled(r *http.Request) bool {
+	settings, shared := r.Context().Value(serverRequestKey{}).(serverRequest)
+	if !shared {
+		return true // Local workspace has no gateway in front of it.
+	}
+	if settings.config == nil {
+		return false
+	}
+	if settings.config.demo {
+		return true // Test mode requires direct loopback ingress.
+	}
+	if !settings.secure || r.TLS == nil || len(settings.config.proxy) != 0 || settings.config.host != "127.0.0.1:18443" {
+		return false
+	}
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	values := r.Header.Values("X-Chezhi-Admin-Capability")
+	return err == nil && peer.Addr().Unmap().IsLoopback() && len(values) == 1 && values[0] == "card-expiry-filter"
+}
+
 func listenAddress(raw string, allowZero bool) (netip.Addr, error) {
 	host, port, err := net.SplitHostPort(raw)
 	if err != nil {

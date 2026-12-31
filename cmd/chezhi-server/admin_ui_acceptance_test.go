@@ -16,7 +16,7 @@ func TestAdminUIAcceptanceFixtures(t *testing.T) {
 	root:=os.Getenv("CHEZHI_UI_FIXTURE_DIR")
 	now:=time.Date(2026,1,1,8,0,0,0,time.UTC)
 	base:=View{Production:true,OwnerConfigured:true,Principal:Principal{Name:"admin",Role:"owner",OwnerConfigured:true},
-		CSRF:"ui-fixture-not-a-token",Now:now,Plans:defaultPlans(),OfflineIssuance:true,LeaseHistoryEnabled:true}
+		CSRF:"ui-fixture-not-a-token",Now:now,Plans:defaultPlans(),OfflineIssuance:true,LeaseHistoryEnabled:true, CardExpiryFilterEnabled:true}
 	base.Dashboard.QQ="----------"
 	base.Operations.Trend=emptyTrend(now)
 	save:=func(name string,b *bytes.Buffer){
