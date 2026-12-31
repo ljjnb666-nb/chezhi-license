@@ -1,8 +1,101 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>登录 · 澈知科技</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#f5f5f7;color:#1d1d1f;font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}main{width:min(100%,400px);background:white;border:1px solid #e5e5ea;border-radius:22px;padding:36px;box-shadow:0 16px 48px #0000000b}.mark{background:#1d1d1f;color:white;border-radius:12px;width:44px;height:44px;display:grid;place-items:center;font-weight:700}h1{font-size:26px;margin:24px 0 4px;letter-spacing:-.03em}p{color:#6e6e73;margin:0 0 24px}label{display:block;font-weight:600;font-size:13px;margin:16px 0 6px}input{width:100%;border:1px solid #d7d7dc;border-radius:10px;background:#fafafa;font:inherit;padding:12px}button{width:100%;margin-top:24px;background:#0071e3;color:white;border:0;border-radius:10px;padding:13px;font:inherit;font-weight:600;cursor:pointer}button:hover{background:#0066cc}:focus-visible{outline:3px solid #78b5ff;outline-offset:2px}.error{background:#fff0ef;color:#a32220;padding:12px;border-radius:10px;margin-bottom:12px}footer{font-size:12px;color:#6e6e73;margin-top:22px;text-align:center}@media(max-width:420px){body{padding:14px}main{padding:24px}}/* Same palette and flat panel as the administrative workspace. */
-body{background:#f4f5f7;color:#1f2933;font-size:14px}
-main{border:1px solid #dde1e6;border-radius:12px;box-shadow:none}
-.mark{background:#1b5e9e;border-radius:8px;width:40px;height:40px}
-h1{font-size:24px;font-weight:650;letter-spacing:0}
-p,footer{color:#667380}input{border-color:#cdd3da;background:#fff;border-radius:8px}
-button{background:#1b5e9e;border-radius:8px;font-weight:500}button:hover{background:#164c80}
-</style></head><body><main><div class="mark">CZ</div><h1>登录授权管理</h1><p>澈知科技 · 云端管理工作台</p>{{if .Error}}<div role="alert" class="error">{{.Error}}</div>{{end}}<form method="post" action="/login"><input type="hidden" name="login_csrf" value="{{.CSRF}}"><label for="username">账号</label><input id="username" name="username" autocomplete="username" value="admin" required maxlength="80"><label for="password">密码</label><input type="password" id="password" name="password" autocomplete="current-password" required maxlength="128"><button>登录</button></form><footer>仅限授权管理员访问</footer></main></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登录 · 澈知科技</title>
+<style>
+:root{
+  color-scheme:light;
+  --bg:#F5F5F7;--surface:rgba(255,255,255,.82);--surface-solid:#FFFFFF;
+  --text:#1D1D1F;--muted:#6E6E73;--line:rgba(0,0,0,.09);
+  --blue:#0071E3;--blue-hover:#0062C4;--focus:rgba(0,113,227,.28);
+  --input-bg:#FFFFFF;--input-border:rgba(0,0,0,.14);
+  --red:#D70015;--red-bg:rgba(215,0,21,.08);--red-line:rgba(215,0,21,.2);
+  --shadow:0 24px 64px rgba(0,0,0,.08),0 2px 8px rgba(0,0,0,.04);
+}
+@media(prefers-color-scheme:dark){
+  :root{
+    color-scheme:dark;
+    --bg:#000000;--surface:rgba(28,28,30,.86);--surface-solid:#1C1C1E;
+    --text:#F5F5F7;--muted:#98989D;--line:rgba(255,255,255,.12);
+    --blue:#0A84FF;--blue-hover:#3399FF;--focus:rgba(10,132,255,.35);
+    --input-bg:#2C2C2E;--input-border:rgba(255,255,255,.16);
+    --red:#FF453A;--red-bg:rgba(255,69,58,.14);--red-line:rgba(255,69,58,.32);
+    --shadow:0 28px 72px rgba(0,0,0,.55),0 1px 0 rgba(255,255,255,.06) inset;
+  }
+}
+*{box-sizing:border-box}
+body{
+  margin:0;min-height:100svh;display:grid;place-items:center;padding:24px;
+  background:radial-gradient(circle at 20% 10%,rgba(0,113,227,.12),transparent 42%),
+             radial-gradient(circle at 80% 90%,rgba(48,209,88,.08),transparent 40%),
+             var(--bg);
+  color:var(--text);
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+main{
+  width:min(100%,400px);
+  background:var(--surface);
+  -webkit-backdrop-filter:saturate(180%) blur(28px);
+  backdrop-filter:saturate(180%) blur(28px);
+  border:1px solid var(--line);
+  border-radius:22px;
+  padding:36px 32px 28px;
+  box-shadow:var(--shadow);
+}
+.mark{
+  width:46px;height:46px;border-radius:13px;
+  background:linear-gradient(145deg,#0A84FF,#0071E3);
+  color:#FFFFFF;display:grid;place-items:center;
+  font-size:15px;font-weight:700;letter-spacing:-.02em;
+  box-shadow:0 6px 18px rgba(0,113,227,.32);
+}
+h1{font-size:24px;font-weight:700;letter-spacing:-.03em;margin:22px 0 6px;line-height:1.2}
+p{color:var(--muted);margin:0 0 24px;font-size:13px}
+label{display:block;font-weight:600;font-size:12px;color:var(--muted);margin:14px 0 6px}
+input{
+  width:100%;border:1px solid var(--input-border);border-radius:10px;
+  background:var(--input-bg);color:var(--text);font:inherit;
+  padding:11px 13px;min-height:42px;outline:none;transition:border-color .15s,box-shadow .15s;
+}
+input:focus{border-color:var(--blue);box-shadow:0 0 0 4px var(--focus)}
+button{
+  width:100%;margin-top:22px;background:var(--blue);color:#FFFFFF;
+  border:0;border-radius:999px;padding:12px 18px;min-height:44px;
+  font:inherit;font-weight:600;cursor:pointer;
+  transition:background-color .15s,transform .1s;
+}
+button:hover{background:var(--blue-hover)}
+button:active{transform:scale(.99)}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.error{
+  background:var(--red-bg);border:1px solid var(--red-line);color:var(--red);
+  padding:11px 13px;border-radius:12px;margin-bottom:14px;font-size:13px;font-weight:500;
+}
+footer{
+  font-size:12px;color:var(--muted);margin-top:22px;
+  padding-top:16px;border-top:1px solid var(--line);text-align:center;
+}
+@media(max-width:420px){body{padding:14px}main{padding:28px 22px 22px;border-radius:18px}}
+</style>
+</head>
+<body>
+<main>
+  <div class="mark" aria-hidden="true">CZ</div>
+  <h1>登录授权管理</h1>
+  <p>澈知科技 · 云端管理工作台</p>
+  {{if .Error}}<div role="alert" class="error">{{.Error}}</div>{{end}}
+  <form method="post" action="/login">
+    <input type="hidden" name="login_csrf" value="{{.CSRF}}">
+    <label for="username">账号</label>
+    <input id="username" name="username" autocomplete="username" value="admin" required maxlength="80">
+    <label for="password">密码</label>
+    <input id="password" type="password" name="password" autocomplete="current-password" required maxlength="128">
+    <button>登录</button>
+  </form>
+  <footer>仅限授权管理员访问</footer>
+</main>
+</body>
+</html>
