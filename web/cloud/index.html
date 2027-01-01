@@ -624,6 +624,41 @@ tbody tr[data-selected="yes"]{background:var(--blue-soft)}
 .channel-card-foot{margin-top:auto;padding-top:8px;border-top:1px solid var(--line);display:flex;justify-content:flex-end}
 .channel-card-foot a{font-size:12px;font-weight:600}
 .channel-empty-note{margin:0;font-size:12px;color:var(--muted);line-height:1.55}
+.source-card{
+  display:flex;flex-direction:column;gap:8px;min-width:0;
+  padding:12px;border-radius:var(--radius-sm);
+  border:1px solid var(--line);background:var(--surface);
+}
+.source-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.source-card-title{font-size:13px;font-weight:600;color:var(--text)}
+.source-badge{
+  display:inline-flex;align-items:center;gap:5px;
+  padding:2px 8px;border-radius:var(--radius-pill);
+  font-size:11px;font-weight:600;white-space:nowrap;
+  background:var(--bg-subtle);color:var(--text-secondary);
+}
+.source-badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0}
+.source-badge[data-status="valid"]{color:var(--green)}
+.source-badge[data-status="expired"],.source-badge[data-status="source_unavailable"]{color:var(--orange)}
+.source-badge[data-status="withdrawn"]{color:var(--red)}
+.source-badge[data-status="source_pending"],.source-badge[data-status="no_verified_catalog"]{color:var(--muted)}
+.source-digest{
+  display:block;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  margin-left:auto;
+}
+.source-warning{
+  margin:0;padding:6px 8px;border-radius:8px;
+  background:rgba(201,122,0,.1);color:var(--orange);font-size:11px;line-height:1.45;
+}
+.source-notes{
+  margin:4px 0 0;padding:8px;border-radius:8px;
+  background:var(--bg-subtle);border:1px solid var(--line);
+  font-size:11px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto;
+}
+.source-history-tag{
+  display:inline-flex;align-items:center;padding:1px 6px;border-radius:var(--radius-pill);
+  font-size:10px;font-weight:600;background:rgba(201,122,0,.14);color:var(--orange);margin-left:4px;
+}
 @media(max-width:960px){.channel-grid{grid-template-columns:minmax(0,1fr)}}
 .plan-toggle{
   display:inline-flex;align-items:center;gap:8px;cursor:pointer;
@@ -1287,76 +1322,77 @@ html[data-theme-switching="yes"] *::after{
 
       {{if eq .Section "client-releases"}}
       <div class="page-head"><div><h1>客户端版本管理</h1><p class="muted">公网自动更新当前处于延期状态（首批人工交付）。此处仅用于草稿与签名清单审核。</p></div><a class="button secondary" href="/?view=client-releases">刷新</a></div>
-      {{if .ClientReleases}}
+      {{if or .ClientReleases .ClientVersionGroups}}
       <nav class="section-tabs" data-section-tabs aria-label="版本管理分类">{{range .ClientReleases}}<a href="#release-{{.Channel}}">{{if eq .Channel "stable"}}正式版{{else if eq .Channel "internal"}}内部验收{{else}}其他渠道{{end}}</a>{{end}}<a href="#release-all">全部</a></nav>
       <div id="release-overview">
-        <section class="panel" style="margin-bottom:14px">
+        {{range .ClientVersionGroups}}
+        <section class="panel" style="margin-bottom:14px" data-version-group="{{.ID}}">
           <div class="panel-head client-group-head">
             <div class="client-group-meta">
-              <div class="client-group-title"><h2>澈知校园网客户端（Windows）</h2><span class="role-chip">单产品实例</span></div>
+              <div class="client-group-title"><h2>{{.Label}}</h2><span class="role-chip">单产品实例</span></div>
               <span class="caption">当前系统为单产品实例 · 未来多客户端将按产品独立分组</span>
             </div>
           </div>
           <div class="panel-body">
             <div class="channel-grid">
-              {{range .ClientReleases}}{{if eq .Channel "stable"}}
-              <article class="channel-card" data-channel="stable">
+              {{range .Tracks}}
+              <article class="channel-card" data-track="{{.ID}}">
                 <div class="channel-card-head">
-                  <div><h3>正式版（stable）</h3><div class="channel-card-sub">面向正式授权用户</div></div>
-                  <span class="pill {{if .Warning}}已过期{{else if and .Release .Active}}已激活{{else if .Release}}已过期{{else}}未激活{{end}}">{{if .Warning}}异常警告{{else if and .Release .Active}}有效已验签{{else if .Release}}已过期{{else}}未配置{{end}}</span>
+                  <div><h3>{{.Label}}</h3><div class="channel-card-sub">{{if eq .ID "official"}}正式授权渠道（各来源独立核验）{{else if eq .ID "preview"}}提前体验渠道（独立配置）{{else if eq .ID "internal"}}内部验收（内部候选）{{end}}</div></div>
                 </div>
-                <dl class="channel-rows">
-                  <div><dt>签名清单状态</dt><dd>{{if .State}}{{.State}}{{else}}未配置{{end}}{{if .Warning}}<div class="caption">{{.Warning}}</div>{{end}}</dd></div>
-                  <div><dt>分发回执</dt><dd class="muted">需独立核验</dd></div>
-                  {{if .Release}}
-                  <div><dt>清单版本</dt><dd class="mono">{{.Release.Version}}</dd></div>
-                  <div><dt>更新策略</dt><dd>{{if eq .Release.Policy "recommended"}}推荐更新{{else if eq .Release.Policy "normal"}}普通更新{{else}}未知策略{{end}}</dd></div>
-                  {{if .Release.MinimumVersion}}<div><dt>最低支持版本</dt><dd class="mono">{{.Release.MinimumVersion}}</dd></div>{{end}}
-                  <div><dt>灰度比例</dt><dd class="mono">{{if .Release.RolloutPercent}}{{.Release.RolloutPercent}}%{{else}}100%{{end}}</dd></div>
-                  {{if .Sequence}}<div><dt>清单到期时间</dt><dd class="mono">{{cloudReleaseTime .Expires}}</dd></div>{{end}}
+                {{if not .Sources}}
+                <div class="source-card">
+                  <div class="source-card-head">
+                    <span class="source-card-title">{{.EmptyLabel}}</span>
+                    <span class="source-badge" data-status="no_verified_catalog">未配置</span>
+                  </div>
+                  <p class="channel-empty-note">当前暂未配置独立先行版渠道，不会复用内部验收通道冒充。</p>
+                  <dl class="channel-rows">
+                    <div><dt>分发状态</dt><dd class="muted">未核验</dd></div>
+                  </dl>
+                </div>
+                {{else}}
+                {{range .Sources}}
+                <div class="source-card" data-channel="{{.Channel}}" data-source-status="{{.Status}}">
+                  <div class="source-card-head">
+                    <span class="source-card-title">{{.Label}}</span>
+                    <span class="source-badge" data-status="{{.Status}}">{{.State}}</span>
+                  </div>
+                  {{if .Warning}}<p class="source-warning" role="status">{{.Warning}}</p>{{end}}
+                  {{if eq .Status "source_pending"}}<p class="channel-empty-note">独立来源待接入，不使用其他通道补空。</p>{{end}}
+                  <dl class="channel-rows">
+                    <div><dt>分发状态</dt><dd class="muted">未核验</dd></div>
+                    {{if eq .Status "expired"}}<div><dt>清单性质</dt><dd><span class="source-history-tag">历史清单</span></dd></div>{{end}}
+                    {{with .Catalog}}
+                    <div><dt>清单序号</dt><dd class="mono">{{.Sequence}}</dd></div>
+                    <div><dt>签发时间</dt><dd class="mono">{{localTime .IssuedAt}}</dd></div>
+                    <div><dt>到期时间</dt><dd class="mono">{{cloudReleaseTime .Expires}}</dd></div>
+                    <div><dt>清单摘要</dt><dd><span class="mono source-digest" title="{{.Digest}}">{{.Digest}}</span></dd></div>
+                    {{with .Release}}
+                    <div><dt>版本</dt><dd class="mono">{{.Version}}</dd></div>
+                    <div><dt>更新策略</dt><dd>{{if eq .Policy "recommended"}}推荐更新{{else if eq .Policy "normal"}}普通更新{{else}}未知策略{{end}}</dd></div>
+                    <div><dt>灰度比例</dt><dd class="mono">{{if .RolloutPercent}}{{.RolloutPercent}}%{{else}}100%{{end}}</dd></div>
+                    {{if .MinimumVersion}}<div><dt>最低支持版本</dt><dd class="mono">{{.MinimumVersion}}</dd></div>{{end}}
+                    <div><dt>构建提交</dt><dd><span class="mono source-digest" title="{{.Commit}}">{{.Commit}}</span></dd></div>
+                    <div><dt>安装包大小</dt><dd class="mono">{{.Bytes}} 字节</dd></div>
+                    <div><dt>安装包 SHA256</dt><dd><span class="mono source-digest" title="{{.PackageSHA256}}">{{.PackageSHA256}}</span></dd></div>
+                    {{if .Notes}}<div><dt>更新说明</dt><dd><pre class="source-notes">{{.Notes}}</pre></dd></div>{{end}}
+                    {{end}}
+                    {{end}}
+                  </dl>
+                  {{if or (eq .Channel "stable") (eq .Channel "internal")}}
+                  <div class="channel-card-foot"><a href="#release-{{.Channel}}">管理草稿与历史 ›</a></div>
                   {{end}}
-                  <div><dt>版本草稿</dt><dd>{{if .Draft}}{{if .Draft.Revision}}<span class="mono">{{.Draft.Version}}</span> <span class="caption">（草稿 · 未发布）</span>{{else}}尚未创建{{end}}{{else}}待配置{{end}}</dd></div>
-                </dl>
-                <div class="channel-card-foot"><a href="#release-stable">管理正式版 ›</a></div>
-              </article>
-              {{end}}{{end}}
-              <article class="channel-card" data-channel="preview">
-                <div class="channel-card-head">
-                  <div><h3>先行版（preview / beta）</h3><div class="channel-card-sub">面向提前体验用户（独立渠道）</div></div>
-                  <span class="pill 未激活">未配置</span>
                 </div>
-                <p class="channel-empty-note">当前暂未配置独立先行版渠道，不会复用内部验收通道冒充。</p>
-                <dl class="channel-rows">
-                  <div><dt>签名清单状态</dt><dd class="muted">未配置 / 尚未发布</dd></div>
-                  <div><dt>分发回执</dt><dd class="muted">无分发回执</dd></div>
-                  <div><dt>版本草稿</dt><dd class="muted">暂不可用</dd></div>
-                </dl>
+                {{end}}
+                {{end}}
               </article>
-              {{range .ClientReleases}}{{if eq .Channel "internal"}}
-              <article class="channel-card" data-channel="internal">
-                <div class="channel-card-head">
-                  <div><h3>内部验收（internal）</h3><div class="channel-card-sub">内部验收（内部候选）</div></div>
-                  <span class="pill {{if .Warning}}已过期{{else if and .Release .Active}}已激活{{else if .Release}}已过期{{else}}未激活{{end}}">{{if .Warning}}异常警告{{else if and .Release .Active}}有效已验签{{else if .Release}}已过期{{else}}未配置{{end}}</span>
-                </div>
-                <dl class="channel-rows">
-                  <div><dt>签名清单状态</dt><dd>{{if .State}}{{.State}}{{else}}未配置{{end}}{{if .Warning}}<div class="caption">{{.Warning}}</div>{{end}}</dd></div>
-                  <div><dt>分发回执</dt><dd class="muted">需独立核验</dd></div>
-                  {{if .Release}}
-                  <div><dt>清单版本</dt><dd class="mono">{{.Release.Version}}</dd></div>
-                  <div><dt>更新策略</dt><dd>{{if eq .Release.Policy "recommended"}}推荐更新{{else if eq .Release.Policy "normal"}}普通更新{{else}}未知策略{{end}}</dd></div>
-                  {{if .Release.MinimumVersion}}<div><dt>最低支持版本</dt><dd class="mono">{{.Release.MinimumVersion}}</dd></div>{{end}}
-                  <div><dt>灰度比例</dt><dd class="mono">{{if .Release.RolloutPercent}}{{.Release.RolloutPercent}}%{{else}}100%{{end}}</dd></div>
-                  {{if .Sequence}}<div><dt>清单到期时间</dt><dd class="mono">{{cloudReleaseTime .Expires}}</dd></div>{{end}}
-                  {{end}}
-                  <div><dt>版本草稿</dt><dd>{{if .Draft}}{{if .Draft.Revision}}<span class="mono">{{.Draft.Version}}</span> <span class="caption">（草稿 · 未发布）</span>{{else}}尚未创建{{end}}{{else}}待配置{{end}}</dd></div>
-                </dl>
-                <div class="channel-card-foot"><a href="#release-internal">管理内部验收 ›</a></div>
-              </article>
-              {{end}}{{end}}
+              {{end}}
             </div>
           </div>
         </section>
-        <section class="panel"><div class="panel-head"><h2>发布流程</h2></div><div class="panel-body"><p>1. 准备安装包并保存版本草稿　→　2. 导入可信签名清单　→　3. 管理员审核　→　4. 在受信发布工作站完成分发。</p><p class="muted">本页不直接上传安装包或发布更新。签名清单、审批与实际分发分别核验；没有分发回执不能视为已发布。</p></div></section>
+        {{end}}
+        <section class="panel"><div class="panel-head"><h2>发布流程</h2></div><div class="panel-body"><p>1. 准备安装包并保存版本草稿　→　2. 导入可信签名清单　→　3. 管理员审核　→　4. 在受信发布工作站完成分发。</p><p class="muted">本页不直接上传安装包或发布更新。签名清单、审批与实际分发需独立核验；没有分发回执不能视为已发布。</p></div></section>
       </div>
       {{end}}
       {{range .ClientReleases}}<section class="section-stack" id="release-{{.Channel}}">
