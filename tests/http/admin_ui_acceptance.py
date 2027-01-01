@@ -33,6 +33,8 @@ if cloud:
     expected_tabs.pop('server')
     # V4 cloud edition titles the backup & export page accordingly.
     views['backup'] = '备份与导出'
+    # V4 cloud account page shows only account info and password tabs.
+    expected_tabs['account'] = ('#account-info','#account-password')
 results = []
 with tempfile.TemporaryDirectory() as tmp:
     env = {**os.environ, 'CHEZHI_MODE':'local', 'CHEZHI_STORAGE':'json', 'CHEZHI_LISTEN':'127.0.0.1:0'}

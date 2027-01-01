@@ -780,8 +780,9 @@ document.querySelectorAll('[data-section-tabs]').forEach(nav => {
     const selected = entries.find(x => x.link.hash === hash);
     const main = nav.closest('main');
     const error = main && main.querySelector('.error,[role="alert"],[aria-label="成员登录凭据"]');
-    const all = (allLink && hash === allLink.hash) || (!selected && Boolean(error));
-    const active = all ? null : (selected || entries[0]);
+    const errorEntry = error ? entries.find(x => x.panel.contains(error)) : null;
+    const all = (allLink && hash === allLink.hash) || (!selected && Boolean(error) && !errorEntry);
+    const active = all ? null : (selected || errorEntry || entries[0]);
     entries.forEach(({ link, panel }) => {
       if (active && panel !== active.panel) panel.dataset.sectionHidden = 'true';
       else delete panel.dataset.sectionHidden;
