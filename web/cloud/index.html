@@ -581,6 +581,8 @@ input:disabled{opacity:.55;background:var(--bg-subtle)}
 .filter-fold-body{display:flex;align-items:flex-end;gap:10px;flex-wrap:nowrap}
 .filter-fold-body .field{min-width:130px}
 .operations-filters{grid-template-columns:minmax(160px,2fr) minmax(120px,1fr) auto}
+.audit-filters{grid-template-columns:repeat(3,minmax(0,1fr));align-items:end}
+.audit-filters .filter-actions{grid-column:1/-1;justify-content:flex-end;flex-wrap:wrap}
 .filter-actions{display:flex;gap:8px;flex-wrap:nowrap}
 .filter-active-summary{display:none;font-size:11px;font-weight:600;color:var(--blue);background:var(--blue-soft);padding:1px 7px;border-radius:var(--radius-pill)}
 .list-summary{
@@ -1057,7 +1059,8 @@ dialog p{color:var(--muted);margin:0 0 12px;font-size:13px}
   .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .metric{padding:14px}
   .metric strong{font-size:22px}
-  .two,.operations-filters{grid-template-columns:minmax(0,1fr)}
+  .two,.operations-filters,.audit-filters{grid-template-columns:minmax(0,1fr)}
+  .filters.audit-filters .field label{position:static;width:auto;height:auto;overflow:visible;clip-path:none}
   .oa-steps{grid-template-columns:minmax(0,1fr)}
   .workspace-footer{display:grid}
   #card-inspector{width:100vw;border-radius:20px 20px 0 0;height:86svh;margin:auto 0 0 0}
@@ -1233,13 +1236,13 @@ html[data-theme-switching="yes"] *::after{
           <table role="table">
             <thead role="rowgroup"><tr role="row"><th scope="col">关联卡密</th><th scope="col">订单编号</th><th scope="col">首次激活</th><th scope="col">到期时间</th><th scope="col">授权状态</th><th scope="col">操作</th></tr></thead>
             <tbody role="rowgroup">
-              {{range .Operations.Devices}}<tr role="row">
-                <td role="cell" class="mono"><span class="adaptive-label" aria-hidden="true">关联卡密</span><div class="adaptive-value">{{.Card.Prefix}}-…</div></td>
+              {{range .Operations.Devices}}<tr role="row"{{if .Card.DeviceSummary}} data-device-summary="{{.Card.DeviceSummary}}"{{end}}{{if .Card.BindingState}} data-binding-state="{{.Card.BindingState}}"{{end}}>
+                <td role="cell" class="mono"><span class="adaptive-label" aria-hidden="true">关联卡密</span><div class="adaptive-value">{{.Card.Prefix}}-…{{if .Card.DeviceSummary}}<div class="caption mono">{{.Card.DeviceSummary}}</div>{{end}}</div></td>
                 <td role="cell" class="adaptive-wide"><span class="adaptive-label" aria-hidden="true">订单编号</span><div class="adaptive-value">{{.Card.SaleRef}}</div></td>
                 <td role="cell"><span class="adaptive-label" aria-hidden="true">首次激活</span><div class="adaptive-value">{{when .Card.Activated}}</div></td>
                 <td role="cell"><span class="adaptive-label" aria-hidden="true">到期时间</span><div class="adaptive-value">{{if eq .Card.Days 0}}永久{{else}}{{when .Card.Expires}}{{end}}</div></td>
                 <td role="cell"><span class="adaptive-label" aria-hidden="true">授权状态</span><div class="adaptive-value"><span class="pill {{.State}}">{{.State}}</span></div></td>
-                <td role="cell" class="adaptive-wide"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value"><a href="/?view=cards&amp;q={{urlquery .Card.Prefix}}#inspect={{urlquery .Card.Prefix}}">管理授权</a></div></td>
+                <td role="cell" class="adaptive-wide"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value"><a href="{{.CardURL}}">管理授权</a></div></td>
               </tr>{{else}}<tr role="row"><td colspan="6" class="empty">{{if or .Operations.Q .Operations.State}}<b>未找到匹配绑定记录</b>可调整条件或 <a href="/?view=devices">清空筛选</a>。{{else}}<b>尚无绑定记录</b>用户首次激活后可查看绑定情况。{{end}}</td></tr>{{end}}
             </tbody>
           </table>
@@ -1472,6 +1475,7 @@ html[data-theme-switching="yes"] *::after{
       </div>
       <section class="panel">
         {{if .Dashboard.OrderRef}}<p id="exact-order"><strong>仅显示订单：{{.Dashboard.OrderRef}}</strong><span class="inline">{{if .Dashboard.OrderReturnURL}}<a href="{{.Dashboard.OrderReturnURL}}">返回订单结果</a>{{end}}<a href="/?view=cards">返回全部卡密</a></span></p>{{end}}
+        {{if and .Dashboard.InspectorCardID (eq .Dashboard.Count 0)}}<p id="exact-order"><strong>未找到目标卡密：{{.Dashboard.InspectorCardID}}</strong><a href="/?view=cards">返回卡密列表</a></p>{{end}}
         {{if and .CardExpiryFilterEnabled (eq .Dashboard.ExpiringWithin "7d")}}<p id="expiring-filter-banner"><span><strong>已启用 7 天内到期筛选：</strong>仅显示未来 7×24 小时内到期、已激活（含已解绑）、有限期且未吊销的卡密。</span><a href="{{.Dashboard.ExpiryURL}}">取消筛选</a></p>{{end}}
         <form class="filters" method="get" action="/"><input type="hidden" name="view" value="cards"><input type="hidden" name="status" value="{{.Dashboard.Status}}">{{if .Dashboard.OrderRef}}<input type="hidden" name="order_ref" value="{{.Dashboard.OrderRef}}">{{end}}{{if and .CardExpiryFilterEnabled (eq .Dashboard.ExpiringWithin "7d")}}<input type="hidden" name="expiring_within" value="7d">{{end}}{{range $k, $vs := .Dashboard.CardOrderContext}}{{range $vs}}<input type="hidden" name="{{$k}}" value="{{.}}">{{end}}{{end}}
           <div class="field"><label for="q">搜索</label><input name="q" id="q" maxlength="80" value="{{.Dashboard.Q}}" placeholder="搜索卡密前缀或订单编号"></div>
@@ -1484,12 +1488,12 @@ html[data-theme-switching="yes"] *::after{
           </details>
         </form>
         <div class="list-summary"><span>匹配 {{.Dashboard.Count}} 张卡密</span>{{if eq .Principal.Role "owner"}}<label class="card-select-page"><input id="select-all" class="checkbox" type="checkbox">选择本页可操作卡密</label>{{end}}</div>
-        <div class="table-wrap data-list card-list" role="region" aria-label="卡密列表">
+        <div class="table-wrap data-list card-list" role="region" aria-label="卡密列表"{{if .Dashboard.InspectorCardID}} data-inspector-card-id="{{.Dashboard.InspectorCardID}}"{{end}}>
           <table role="table">
             <thead role="rowgroup"><tr role="row"><th scope="col" class="col-select">选择</th><th scope="col" class="col-prefix">卡密前缀</th><th scope="col" class="col-secondary">套餐</th><th scope="col">订单编号</th><th scope="col" class="col-secondary">付款 / 单价</th><th scope="col" class="col-status">状态</th><th scope="col" class="col-secondary">生成时间</th><th scope="col" class="col-secondary">激活时间</th><th scope="col" class="col-expires">到期时间</th><th scope="col" class="col-actions">操作</th></tr></thead>
             <tbody role="rowgroup">
-              {{range .Dashboard.Cards}}<tr role="row"{{if .ExpiringSoon}} data-expiring-soon="yes"{{end}} data-order-url="{{.OrderURL}}">
-                <td role="cell" class="card-select-row">{{if and (not .Revoked) (eq $.Principal.Role "owner")}}<input class="checkbox" form="batch" type="checkbox" name="ids" value="{{.ID}}" data-can-unbind="{{if .Device}}yes{{else}}no{{end}}" aria-label="选择 {{.Prefix}}">{{else}}<span class="caption">—</span>{{end}}</td>
+              {{range .Dashboard.Cards}}<tr role="row"{{if .ExpiringSoon}} data-expiring-soon="yes"{{end}} data-card-id="{{.ID}}" data-order-url="{{.OrderURL}}"{{if .DeviceSummary}} data-device-summary="{{.DeviceSummary}}"{{end}}{{if .BindingState}} data-binding-state="{{.BindingState}}"{{end}}{{if .RecoveryState}} data-recovery-state="{{.RecoveryState}}"{{end}}>
+                <td role="cell" class="card-select-row">{{if and (not .Revoked) (eq $.Principal.Role "owner")}}<input class="checkbox" form="batch" type="checkbox" name="ids" value="{{.ID}}" data-can-unbind="{{if eq .BindingState "bound"}}yes{{else}}no{{end}}" aria-label="选择 {{.Prefix}}">{{else}}<span class="caption">—</span>{{end}}</td>
                 <td role="cell" class="mono card-prefix nowrap-cell"><span class="card-mobile-label" aria-hidden="true">卡密前缀</span>{{.Prefix}}-…</td>
                 <td role="cell" class="col-secondary nowrap-cell"><span class="card-mobile-label" aria-hidden="true">套餐</span>{{plan .Days}}</td>
                 <td role="cell" class="card-order"><span class="card-mobile-label" aria-hidden="true">订单编号</span><span class="card-order-text" title="{{.SaleRef}}">{{.SaleRef}}</span></td>
@@ -1501,12 +1505,12 @@ html[data-theme-switching="yes"] *::after{
                 <td role="cell" class="card-row-actions">
                   <div class="card-action-bar">
                     <button type="button" class="secondary small-btn" data-inspect-card data-order-url="{{.OrderURL}}" aria-label="详情 {{.Prefix}}">详情</button>
-                    {{if and (eq $.Principal.Role "owner") (or (not .Revoked) $.CardRecoveryEnabled)}}
-                      <details class="card-action-menu"><summary aria-label="更多操作 {{.Prefix}}">更多 <span aria-hidden="true">⌄</span></summary><div class="card-action-options">{{if $.CardRecoveryEnabled}}<form class="inline card-recovery-form" method="post" action="/?view=card-reveal"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="card_id" value="{{.ID}}"><button class="secondary small-btn" name="confirmed" value="yes">查看完整卡密</button></form>{{end}}{{if not .Revoked}}<form class="inline" method="post" action="{{$.Dashboard.CardActionURL}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">{{if .Device}}<button class="secondary small-btn" name="action" value="unbind">解绑</button>{{end}}<button class="danger small-btn" name="action" value="revoke">吊销</button></form>{{if and $.OfflineIssuance (or (not .Expires) (.Expires.After $.Now))}}<a class="button secondary small-btn" href="/?view=offline-activation#card={{.ID}}">离线签发</a>{{end}}{{end}}</div></details>
+                    {{if and (eq $.Principal.Role "owner") (or (not .Revoked) (or (eq .RecoveryState "sealed") (and $.CardRecoveryEnabled (eq .RecoveryState ""))))}}
+                      <details class="card-action-menu"><summary aria-label="更多操作 {{.Prefix}}">更多 <span aria-hidden="true">⌄</span></summary><div class="card-action-options">{{if or (eq .RecoveryState "sealed") (and $.CardRecoveryEnabled (eq .RecoveryState ""))}}<form class="inline card-recovery-form" method="post" action="/?view=card-reveal"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="card_id" value="{{.ID}}"><button class="secondary small-btn" name="confirmed" value="yes">查看完整卡密</button></form>{{end}}{{if not .Revoked}}<form class="inline" method="post" action="{{$.Dashboard.CardActionURL}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">{{if eq .BindingState "bound"}}<button class="secondary small-btn" name="action" value="unbind">解绑</button>{{end}}<button class="danger small-btn" name="action" value="revoke">吊销</button></form>{{if and $.OfflineIssuance (or (not .Expires) (.Expires.After $.Now))}}<a class="button secondary small-btn" href="/?view=offline-activation#card={{.ID}}">离线签发</a>{{end}}{{end}}</div></details>
                     {{end}}
                   </div>
                 </td>
-              </tr>{{else}}<tr role="row"><td role="cell" colspan="10" class="empty"><b>无匹配记录</b>请调整筛选条件或生成新的卡密。</td></tr>{{end}}
+              </tr>{{else}}<tr role="row"><td role="cell" colspan="10" class="empty">{{if .Dashboard.InspectorCardID}}<b>未找到目标卡密</b>可 <a href="/?view=cards">返回卡密列表</a>。{{else}}<b>无匹配记录</b>请调整筛选条件或生成新的卡密。{{end}}</td></tr>{{end}}
             </tbody>
           </table>
         </div>
@@ -1529,7 +1533,7 @@ html[data-theme-switching="yes"] *::after{
         <div class="table-wrap data-list adaptive-list" tabindex="0" role="region" aria-label="订单列表">
           <table role="table">
             <thead role="rowgroup"><tr role="row"><th scope="col">订单编号</th><th scope="col">登记时间</th><th scope="col">付款方式</th><th scope="col">套餐</th><th scope="col">发卡数</th><th scope="col">曾激活 / 已吊销</th><th scope="col">登记金额</th><th scope="col">操作</th></tr></thead>
-            <tbody role="rowgroup">{{range .Operations.Orders}}<tr role="row"><td role="cell" class="adaptive-wide mono"><span class="adaptive-label" aria-hidden="true">订单编号</span><div class="adaptive-value"><span class="order-ellipsis" title="{{.Ref}}">{{.Ref}}</span></div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">登记时间</span><div class="adaptive-value"><time>{{localTime .Created}}</time></div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">付款方式</span><div class="adaptive-value">{{channel .Channel}}</div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">套餐</span><div class="adaptive-value">{{plan .Days}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">发卡数</span><div class="adaptive-value">{{.Count}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">曾激活 / 已吊销</span><div class="adaptive-value">{{.Activated}} / {{.Revoked}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">登记金额</span><div class="adaptive-value">¥{{money .Cents}}</div></td><td role="cell" class="adaptive-wide nowrap-cell"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value"><a href="{{.CardsURL}}">查看卡密</a></div></td></tr>{{else}}<tr role="row"><td colspan="8" class="empty">{{if or .Operations.Q .Operations.Channel}}<b>未找到匹配订单</b>可调整条件或 <a href="/?view=orders">清空筛选</a>。{{else}}<b>尚无订单记录</b>生成卡密后可在此查看关联订单。{{end}}</td></tr>{{end}}</tbody>
+            <tbody role="rowgroup">{{range .Operations.Orders}}<tr role="row"><td role="cell" class="adaptive-wide mono"><span class="adaptive-label" aria-hidden="true">订单编号</span><div class="adaptive-value"><span class="order-ellipsis" title="{{.Ref}}">{{.Ref}}</span></div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">登记时间</span><div class="adaptive-value"><time>{{localTime .Created}}</time></div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">付款方式</span><div class="adaptive-value">{{channel .Channel}}</div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">套餐</span><div class="adaptive-value">{{plan .Days}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">发卡数</span><div class="adaptive-value">{{.Count}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">曾激活 / 已吊销</span><div class="adaptive-value">{{.Activated}} / {{.Revoked}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">登记金额</span><div class="adaptive-value">¥{{money .Cents}}</div></td><td role="cell" class="adaptive-wide nowrap-cell"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value"><a href="{{.CardsURL}}">查看卡密</a></div></td></tr>{{else}}<tr role="row"><td colspan="8" class="empty">{{if .Operations.HasAnyOrders}}<b>未找到匹配订单</b>可调整条件或 <a href="/?view=orders">清空筛选</a>。{{else}}<b>台账尚无订单</b>生成卡密后可在此查看关联订单。{{end}}</td></tr>{{end}}</tbody>
           </table>
         </div>
         <div class="pager"><span>匹配 {{.Operations.Count}} 条 · 第 {{.Operations.Page}} / {{.Operations.Pages}} 页</span><div class="pager-links">{{if .Operations.Prev}}<a class="button secondary small-btn" href="{{.Operations.Prev}}">上一页</a>{{end}}{{if .Operations.Next}}<a class="button secondary small-btn" href="{{.Operations.Next}}">下一页</a>{{end}}</div></div>
@@ -1538,10 +1542,19 @@ html[data-theme-switching="yes"] *::after{
       {{else if eq .Section "audit"}}
       <div class="page-head"><div><h1>操作日志</h1><p class="muted">共 {{.Dashboard.AuditCount}} 条审计记录</p></div></div>
       <section class="panel">
+        <form class="filters audit-filters" method="get" action="/"><input type="hidden" name="view" value="audit">
+          <div class="field"><label for="aa">操作者</label><input id="aa" name="aa" maxlength="64" value="{{.Dashboard.AuditFilter.Actor}}" placeholder="精确操作者账号" autocomplete="off"></div>
+          <div class="field"><label for="ax">操作动作</label><select id="ax" name="ax"><option value="">全部动作</option>{{range .Dashboard.AuditActions}}<option value="{{.}}" {{if eq $.Dashboard.AuditFilter.Action .}}selected{{end}}>{{auditLabel .}}</option>{{end}}</select></div>
+          <div class="field"><label for="ac">卡密 ID</label><input id="ac" name="ac" maxlength="24" value="{{.Dashboard.AuditFilter.CardID}}" placeholder="24 位小写十六进制" autocomplete="off"></div>
+          <div class="field"><label for="ar">关联订单</label><input id="ar" name="ar" maxlength="80" value="{{.Dashboard.AuditFilter.OrderRef}}" placeholder="精确订单编号" autocomplete="off"></div>
+          <div class="field"><label for="af">开始日期</label><input id="af" name="af" type="date" value="{{.Dashboard.AuditFilter.From}}"></div>
+          <div class="field"><label for="at">结束日期</label><input id="at" name="at" type="date" value="{{.Dashboard.AuditFilter.To}}"></div>
+          <div class="filter-actions"><button>筛选</button>{{if .Dashboard.AuditFilter.Active}}<a class="button secondary" href="/?view=audit">清空筛选</a>{{end}}</div>
+        </form>
         <div class="table-wrap data-list adaptive-list">
           <table role="table" class="audit-table">
             <thead role="rowgroup"><tr role="row"><th scope="col">时间</th><th scope="col">操作者</th><th scope="col">操作</th><th scope="col">关联记录</th></tr></thead>
-            <tbody role="rowgroup">{{range .Dashboard.Audits}}<tr role="row"><td role="cell"><span class="adaptive-label" aria-hidden="true">时间</span><div class="adaptive-value"><time>{{localTime .At}}</time></div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">操作者</span><div class="adaptive-value">{{if and (eq .Actor "user") (eq .Action "bind")}}用户{{else if .Actor}}{{.Actor}}{{else}}历史记录{{end}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value">{{auditLabel .Action}}</div></td><td role="cell" class="adaptive-wide mono"><span class="adaptive-label" aria-hidden="true">关联记录</span><div class="adaptive-value">{{if .CardID}}{{.CardID}}{{else if .Target}}{{.Target}}{{else}}—{{end}}</div></td></tr>{{else}}<tr role="row"><td colspan="4" class="empty"><b>暂无操作记录</b>发卡和授权管理操作将显示在这里。</td></tr>{{end}}</tbody>
+            <tbody role="rowgroup">{{range .Dashboard.Audits}}<tr role="row"><td role="cell"><span class="adaptive-label" aria-hidden="true">时间</span><div class="adaptive-value"><time>{{localTime .At}}</time></div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">操作者</span><div class="adaptive-value">{{if and (eq .Actor "user") (eq .Action "bind")}}用户{{else if .Actor}}{{.Actor}}{{else}}历史记录{{end}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value">{{auditLabel .Action}}</div></td><td role="cell" class="adaptive-wide mono"><span class="adaptive-label" aria-hidden="true">关联记录</span><div class="adaptive-value">{{if .CardID}}{{.CardID}}{{else if .Target}}{{.Target}}{{else}}—{{end}}</div></td></tr>{{else}}<tr role="row"><td colspan="4" class="empty">{{if .Dashboard.AuditFilter.Active}}<b>未找到匹配记录</b>可调整筛选条件或 <a href="/?view=audit">清空筛选</a>。{{else}}<b>暂无操作记录</b>发卡和授权管理操作将显示在这里。{{end}}</td></tr>{{end}}</tbody>
           </table>
         </div>
         <div class="pager"><span>第 {{.Dashboard.AuditPage}} / {{.Dashboard.AuditPages}} 页</span><div class="pager-links">{{if .Dashboard.AuditPrev}}<a class="button secondary small-btn" href="{{.Dashboard.AuditPrev}}">上一页</a>{{end}}{{if .Dashboard.AuditNext}}<a class="button secondary small-btn" href="{{.Dashboard.AuditNext}}">下一页</a>{{end}}</div></div>

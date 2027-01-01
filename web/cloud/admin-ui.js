@@ -632,9 +632,18 @@ document.querySelectorAll('[data-status-ring]').forEach(ring => {
         dl.appendChild(wrap);
       };
       const orderUrl = row.dataset.orderUrl || row.querySelector('[data-inspect-card]')?.dataset.orderUrl || '';
+      const deviceSummary = row.dataset.deviceSummary || '';
+      const bindingState = row.dataset.bindingState || '';
+      const recoveryState = row.dataset.recoveryState || '';
+      const bindingLabel =
+        bindingState === 'bound' ? '已绑定' :
+        bindingState === 'unbound' ? '已解绑' :
+        bindingState === 'never_bound' ? '从未绑定' : '';
       addRow('套餐', planText);
       addRow('订单编号', orderRef, { mono: true, href: orderRef ? '/?view=cards&order_ref=' + encodeURIComponent(orderRef) : '' });
       addRow('付款 / 单价', payText);
+      if (bindingLabel) addRow('绑定状态', bindingLabel);
+      if (deviceSummary) addRow('设备摘要', deviceSummary, { mono: true });
       addRow('生成时间', created, { mono: true });
       addRow('激活时间', activated, { mono: true });
       addRow('到期时间', expires, { mono: true, badge: soonTag });
@@ -645,10 +654,15 @@ document.querySelectorAll('[data-status-ring]').forEach(ring => {
 
       // Mirror real row actions via native button click delegation (preserves CSRF & confirm-dialog).
       inspActions.textContent = '';
-      if (statusText === '已激活' || statusText === '已解绑') {
+      if (bindingState === 'bound' || statusText === '已激活') {
         const guide = document.createElement('p');
         guide.className = 'inspector-hint';
         guide.textContent = '解绑释放设备绑定、不延长原有效期；用户可在客户端用同一卡密重新激活。';
+        inspActions.appendChild(guide);
+      } else if (bindingState === 'unbound' || statusText === '已解绑') {
+        const guide = document.createElement('p');
+        guide.className = 'inspector-hint';
+        guide.textContent = '当前已解绑且不延长原有效期；用户可在客户端用同一卡密重新激活。';
         inspActions.appendChild(guide);
       }
       if (orderUrl) {
@@ -662,15 +676,17 @@ document.querySelectorAll('[data-status-ring]').forEach(ring => {
         b.type = 'button'; b.className = 'button'; b.textContent = '查看完整卡密';
         b.addEventListener('click', () => { inspector.close(); revealBtn.click(); });
         inspActions.appendChild(b);
-      } else if (document.body.dataset.role && document.body.dataset.role !== 'owner') {
-        const p = document.createElement('p');
-        p.className = 'inspector-hint';
-        p.textContent = '权限不足（仅主管理员可查看完整卡密）。';
-        inspActions.appendChild(p);
       } else {
         const p = document.createElement('p');
         p.className = 'inspector-hint';
-        p.textContent = '当前环境未启用卡密密封库，无法恢复完整卡密明文。';
+        p.textContent =
+          recoveryState === 'forbidden' ? '权限不足（仅主管理员可查看完整卡密）。' :
+          recoveryState === 'disabled' ? '当前环境未启用卡密密封库，无法恢复完整卡密明文。' :
+          recoveryState === 'missing' ? '历史卡签发时未启用密封备份，无可用记录，无法恢复明文。' :
+          recoveryState === 'unavailable' ? '密封状态暂不可核验，请稍后重试。' :
+          (document.body.dataset.role && document.body.dataset.role !== 'owner')
+            ? '权限不足（仅主管理员可查看完整卡密）。'
+            : '当前环境未启用卡密密封库，无法恢复完整卡密明文。';
         inspActions.appendChild(p);
       }
       const unbindBtn = row.querySelector('button[name="action"][value="unbind"]');
@@ -712,14 +728,13 @@ document.querySelectorAll('[data-status-ring]').forEach(ring => {
     });
     if (inspClose) inspClose.addEventListener('click', () => inspector.close());
     inspector.addEventListener('click', e => { if (e.target === inspector) inspector.close(); });
-    // Auto-open matching card Inspector when navigating from Devices (#inspect=PREFIX).
-    const inspectMatch = location.hash.match(/^#inspect=([^&]+)/);
-    if (inspectMatch) {
-      const targetPrefix = decodeURIComponent(inspectMatch[1]);
-      const targetRow = Array.from(document.querySelectorAll('.card-list tbody tr')).find(tr => {
-        const p = tr.querySelector('.card-prefix');
-        return p && p.textContent.includes(targetPrefix);
-      });
+    // Auto-open matching card Inspector strictly by exact full card_id from server projection.
+    const cardListEl = document.querySelector('.card-list[data-inspector-card-id]');
+    const inspectorCardID = cardListEl ? (cardListEl.dataset.inspectorCardId || '').trim() : '';
+    if (inspectorCardID) {
+      const targetRow = Array.from(document.querySelectorAll('.card-list tbody tr[data-card-id]')).find(
+        tr => tr.dataset.cardId === inspectorCardID
+      );
       if (targetRow) openForRow(targetRow);
     }
   }
