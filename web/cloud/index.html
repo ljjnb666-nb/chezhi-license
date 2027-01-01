@@ -149,7 +149,7 @@ a{color:var(--blue);text-decoration:none}
 a:hover{text-decoration:underline}
 button,input,select,textarea{font:inherit;color:inherit}
 button,a,input,select,textarea{touch-action:manipulation}
-:focus-visible{outline:3px solid var(--blue-ring);outline-offset:2px}
+:focus-visible{outline:2px solid var(--blue);outline-offset:1px;box-shadow:0 0 0 3px var(--blue-ring)}
 .mono,time{font-variant-numeric:tabular-nums;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
 .skip{position:absolute;left:-9999px;top:0;z-index:100}
 .skip:focus{left:12px;top:12px;background:var(--surface-solid);color:var(--text);padding:10px 14px;border-radius:var(--radius-sm);box-shadow:var(--shadow-pop)}
@@ -589,6 +589,39 @@ tbody tr[data-selected="yes"]{background:var(--blue-soft)}
   display:block;max-width:100%;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
+.orders-table th.col-num,.orders-table td.col-num,.plans-table th.col-num,.plans-table td.col-num{
+  text-align:right;font-variant-numeric:tabular-nums;
+}
+.orders-table .col-order{width:28%}
+.orders-table .col-time{width:17%}
+.orders-table .col-channel{width:9%}
+.orders-table .col-plan{width:9%}
+.orders-table .col-qty{width:8%}
+.orders-table .col-counts{width:11%}
+.orders-table .col-amount{width:10%}
+.orders-table .col-act{width:8%}
+.plans-table input[type="number"]{
+  text-align:right;font-variant-numeric:tabular-nums;max-width:180px;width:100%;
+}
+.plans-table td.col-num .adaptive-value{display:flex;justify-content:flex-end}
+.plan-toggle{
+  display:inline-flex;align-items:center;gap:8px;cursor:pointer;
+  font-size:13px;font-weight:500;color:var(--text-secondary);user-select:none;
+}
+.plan-toggle input[type="checkbox"]{
+  appearance:none;-webkit-appearance:none;position:relative;
+  width:38px;height:22px;border-radius:999px;flex-shrink:0;
+  background:var(--line-strong);border:0;cursor:pointer;margin:0;
+  transition:background .18s ease;
+}
+.plan-toggle input[type="checkbox"]::after{
+  content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;
+  border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.22);
+  transition:transform .18s ease;
+}
+.plan-toggle input[type="checkbox"]:checked{background:var(--blue)}
+.plan-toggle input[type="checkbox"]:checked::after{transform:translateX(16px)}
+.plan-toggle input[type="checkbox"]:focus-visible{box-shadow:0 0 0 3px var(--blue-ring)}
 .data-list .adaptive-label,.data-list .card-mobile-label{display:none}
 .adaptive-value{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .empty{text-align:center;padding:34px 20px;color:var(--muted)}
@@ -1028,6 +1061,9 @@ dialog p{color:var(--muted);margin:0 0 12px;font-size:13px}
   .metric strong{font-size:22px}
   .two,.operations-filters,.audit-filters{grid-template-columns:minmax(0,1fr)}
   .filters.audit-filters .field label{position:static;width:auto;height:auto;overflow:visible;clip-path:none}
+  .adaptive-list .order-ellipsis,.adaptive-list .card-order-text{white-space:normal;overflow-wrap:anywhere;text-overflow:clip}
+  .plans-table input[type="number"]{max-width:100%}
+  .plans-table td.col-num .adaptive-value{justify-content:flex-start}
   .oa-steps{grid-template-columns:minmax(0,1fr)}
   .workspace-footer{display:grid}
   #card-inspector{width:100vw;border-radius:20px 20px 0 0;height:86svh;margin:auto 0 0 0}
@@ -1284,14 +1320,14 @@ html[data-theme-switching="yes"] *::after{
       {{if .Message}}<div class="msg" role="status">{{.Message}}</div>{{end}}{{if .Error}}<div class="error" role="alert">{{.Error}}</div>{{end}}
       <section class="panel"><div class="panel-head"><h2>授权套餐</h2><span class="caption">留空表示咨询客服</span></div><div class="panel-body">
         <form method="post" action="/?view=plans"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="plans">
-          <div class="table-wrap data-list adaptive-list"><table role="table"><thead role="rowgroup"><tr role="row"><th scope="col">套餐</th><th scope="col">有效期</th><th scope="col">参考售价（元）</th><th scope="col">用户页展示</th></tr></thead><tbody role="rowgroup">{{range .Plans}}<tr role="row"><td role="cell"><span class="adaptive-label" aria-hidden="true">套餐</span><div class="adaptive-value">{{.Name}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">有效期</span><div class="adaptive-value">{{if eq .Days 0}}不限期{{else}}{{.Days}} 天{{end}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">参考售价（元）</span><div class="adaptive-value"><input aria-label="{{.Name}}参考售价" name="price_{{.Days}}" type="number" min="0" max="1000000" step="0.01" value="{{.Price}}" placeholder="咨询客服"></div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">用户页展示</span><div class="adaptive-value"><label><input type="checkbox" name="visible_{{.Days}}" value="yes" {{if .Visible}}checked{{end}}> 展示</label></div></td></tr>{{end}}</tbody></table></div>
+          <div class="table-wrap data-list adaptive-list"><table role="table" class="plans-table"><thead role="rowgroup"><tr role="row"><th scope="col">套餐</th><th scope="col">有效期</th><th scope="col" class="col-num">参考售价（元）</th><th scope="col">用户页展示</th></tr></thead><tbody role="rowgroup">{{range .Plans}}<tr role="row"><td role="cell"><span class="adaptive-label" aria-hidden="true">套餐</span><div class="adaptive-value">{{.Name}}</div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">有效期</span><div class="adaptive-value">{{if eq .Days 0}}不限期{{else}}{{.Days}} 天{{end}}</div></td><td role="cell" class="col-num"><span class="adaptive-label" aria-hidden="true">参考售价（元）</span><div class="adaptive-value"><input aria-label="{{.Name}}参考售价" name="price_{{.Days}}" type="number" min="0" max="1000000" step="0.01" value="{{.Price}}" placeholder="咨询客服"></div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">用户页展示</span><div class="adaptive-value"><label class="plan-toggle"><input type="checkbox" name="visible_{{.Days}}" value="yes" {{if .Visible}}checked{{end}}><span>展示</span></label></div></td></tr>{{end}}</tbody></table></div>
           <p class="caption" style="margin-top:12px">参考售价仅用于展示和发卡默认建议，不影响已生成卡密或历史订单。</p>
           <div class="actions"><button>保存套餐</button></div>
         </form>
       </div></section>
 
       {{else if eq .Section "members"}}
-      <div class="page-head"><div><h1>成员管理</h1><p class="muted">管理团队成员及其操作权限。</p></div></div>
+      <div class="page-head"><div><h1>成员管理</h1><p class="muted">管理团队成员及其操作权限。</p></div><a class="button" href="#members-add">＋ 添加成员</a></div>
       {{if .Message}}<div class="msg" role="status">{{.Message}}</div>{{end}}{{if .Error}}<div class="error" role="alert">{{.Error}}</div>{{end}}
       <nav class="section-tabs" data-section-tabs aria-label="成员管理分类"><a href="#members-list">成员列表</a><a href="#members-add">添加成员</a><a href="#members-all">全部</a></nav>
       <section id="members-add" class="panel narrow"><div class="panel-head"><h2>添加成员</h2></div><div class="panel-body"><form action="/members" method="post"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="member-create"><div class="two"><div class="field"><label for="member-name">登录账号</label><input name="name" id="member-name" required pattern="[a-zA-Z][a-zA-Z0-9_\-]{2,31}" maxlength="32" placeholder="3–32 位英文字母、数字或下划线"></div><div class="field"><label for="member-role">角色</label><select id="member-role" name="role"><option value="operator">发卡员</option><option value="viewer">只读成员</option></select></div></div><p class="caption">发卡员可登记订单、生成卡密及查看授权；只读成员仅可查看业务记录。敏感设置、解绑、吊销及备份由主管理员处理。</p><div class="actions"><button>添加成员</button></div></form></div></section>
@@ -1497,9 +1533,9 @@ html[data-theme-switching="yes"] *::after{
         </form>
         <div class="list-summary"><span>匹配 {{.Operations.Count}} 笔订单</span></div>
         <div class="table-wrap data-list adaptive-list" tabindex="0" role="region" aria-label="订单列表">
-          <table role="table">
-            <thead role="rowgroup"><tr role="row"><th scope="col">订单编号</th><th scope="col">登记时间</th><th scope="col">付款方式</th><th scope="col">套餐</th><th scope="col">发卡数</th><th scope="col">曾激活 / 已吊销</th><th scope="col">登记金额</th><th scope="col">操作</th></tr></thead>
-            <tbody role="rowgroup">{{range .Operations.Orders}}<tr role="row"><td role="cell" class="adaptive-wide mono"><span class="adaptive-label" aria-hidden="true">订单编号</span><div class="adaptive-value"><span class="order-ellipsis" title="{{.Ref}}">{{.Ref}}</span></div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">登记时间</span><div class="adaptive-value"><time>{{localTime .Created}}</time></div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">付款方式</span><div class="adaptive-value">{{channel .Channel}}</div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">套餐</span><div class="adaptive-value">{{plan .Days}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">发卡数</span><div class="adaptive-value">{{.Count}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">曾激活 / 已吊销</span><div class="adaptive-value">{{.Activated}} / {{.Revoked}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">登记金额</span><div class="adaptive-value">¥{{money .Cents}}</div></td><td role="cell" class="adaptive-wide nowrap-cell"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value"><a href="{{.CardsURL}}">查看卡密</a></div></td></tr>{{else}}<tr role="row"><td colspan="8" class="empty">{{if .Operations.HasAnyOrders}}<b>未找到匹配订单</b>可调整条件或 <a href="/?view=orders">清空筛选</a>。{{else}}<b>台账尚无订单</b>生成卡密后可在此查看关联订单。{{end}}</td></tr>{{end}}</tbody>
+          <table role="table" class="orders-table">
+            <thead role="rowgroup"><tr role="row"><th scope="col" class="col-order">订单编号</th><th scope="col" class="col-time">登记时间</th><th scope="col" class="col-channel">付款方式</th><th scope="col" class="col-plan">套餐</th><th scope="col" class="col-num col-qty">发卡数</th><th scope="col" class="col-num col-counts">曾激活 / 已吊销</th><th scope="col" class="col-num col-amount">登记金额</th><th scope="col" class="col-act">操作</th></tr></thead>
+            <tbody role="rowgroup">{{range .Operations.Orders}}<tr role="row"><td role="cell" class="adaptive-wide mono col-order nowrap-cell"><span class="adaptive-label" aria-hidden="true">订单编号</span><div class="adaptive-value"><span class="order-ellipsis" title="{{.Ref}}">{{.Ref}}</span></div></td><td role="cell" class="nowrap-cell col-time"><span class="adaptive-label" aria-hidden="true">登记时间</span><div class="adaptive-value"><time>{{localTime .Created}}</time></div></td><td role="cell" class="nowrap-cell col-channel"><span class="adaptive-label" aria-hidden="true">付款方式</span><div class="adaptive-value">{{channel .Channel}}</div></td><td role="cell" class="nowrap-cell col-plan"><span class="adaptive-label" aria-hidden="true">套餐</span><div class="adaptive-value">{{plan .Days}}</div></td><td role="cell" class="mono nowrap-cell col-num col-qty"><span class="adaptive-label" aria-hidden="true">发卡数</span><div class="adaptive-value">{{.Count}}</div></td><td role="cell" class="mono nowrap-cell col-num col-counts"><span class="adaptive-label" aria-hidden="true">曾激活 / 已吊销</span><div class="adaptive-value">{{.Activated}} / {{.Revoked}}</div></td><td role="cell" class="mono nowrap-cell col-num col-amount"><span class="adaptive-label" aria-hidden="true">登记金额</span><div class="adaptive-value">¥{{money .Cents}}</div></td><td role="cell" class="adaptive-wide nowrap-cell col-act"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value"><a href="{{.CardsURL}}">查看卡密</a></div></td></tr>{{else}}<tr role="row"><td colspan="8" class="empty">{{if .Operations.HasAnyOrders}}<b>未找到匹配订单</b>可调整条件或 <a href="/?view=orders">清空筛选</a>。{{else}}<b>台账尚无订单</b>生成卡密后可在此查看关联订单。{{end}}</td></tr>{{end}}</tbody>
           </table>
         </div>
         <div class="pager"><span>匹配 {{.Operations.Count}} 条 · 第 {{.Operations.Page}} / {{.Operations.Pages}} 页</span><div class="pager-links">{{if .Operations.Prev}}<a class="button secondary small-btn" href="{{.Operations.Prev}}">上一页</a>{{end}}{{if .Operations.Next}}<a class="button secondary small-btn" href="{{.Operations.Next}}">下一页</a>{{end}}</div></div>
