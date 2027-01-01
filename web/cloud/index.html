@@ -685,11 +685,14 @@ tbody tr[data-selected="yes"]{background:var(--blue-soft)}
 .panel:has(.card-action-menu[open]){overflow:visible}
 .card-list tr:has(.card-action-menu[open]){position:relative;z-index:4}
 
-/* Audit action semantic highlight */
-.audit-cell .adaptive-value[data-tone="danger"]{color:var(--red);font-weight:600}
-.audit-cell .adaptive-value[data-tone="ok"]{color:var(--green);font-weight:600}
-.audit-cell .adaptive-value[data-tone="warn"]{color:var(--orange);font-weight:600}
-.audit-cell .adaptive-value[data-tone="info"]{color:var(--blue);font-weight:600}
+/* Audit action semantic highlight (6px dot + text tone, no left accent bars) */
+.audit-table tbody td:nth-child(3) .adaptive-value[data-audit-tone]{display:inline-flex;align-items:center;gap:6px;font-weight:600}
+.audit-table tbody td:nth-child(3) .adaptive-value[data-audit-tone]::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0}
+.audit-table tbody td:nth-child(3) .adaptive-value[data-audit-tone="danger"]{color:var(--red)}
+.audit-table tbody td:nth-child(3) .adaptive-value[data-audit-tone="ok"]{color:var(--green)}
+.audit-table tbody td:nth-child(3) .adaptive-value[data-audit-tone="warn"]{color:var(--orange)}
+.audit-table tbody td:nth-child(3) .adaptive-value[data-audit-tone="info"]{color:var(--blue)}
+.audit-table tbody td:nth-child(4) .adaptive-value{font-variant-numeric:tabular-nums}
 
 /* ═══════════════════════════════════════════════════════════════════════
    6. Page Views
@@ -720,13 +723,14 @@ tbody tr[data-selected="yes"]{background:var(--blue-soft)}
 .seg-unbound{background:var(--blue)}
 .seg-expired{background:var(--orange)}
 .seg-revoked{background:var(--red)}
-.status-list{display:grid;gap:8px}
+.status-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:8px}
 .status-row{
-  display:flex;align-items:center;justify-content:space-between;gap:12px;
-  padding:8px 12px;border-radius:var(--radius-sm);background:var(--bg-subtle);
+  display:flex;align-items:center;justify-content:space-between;gap:6px;
+  padding:6px 10px;border-radius:var(--radius-pill);border:1px solid var(--line);
+  background:var(--bg-subtle);font-size:12px;white-space:nowrap;
 }
-.status-row strong{font-variant-numeric:tabular-nums}
-.status-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;background:var(--slate)}
+.status-row strong{font-variant-numeric:tabular-nums;font-size:13px}
+.status-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:var(--slate)}
 .status-dot.active{background:var(--green)}
 .status-dot.unbound{background:var(--blue)}
 .status-dot.expired{background:var(--orange)}
@@ -748,7 +752,9 @@ tbody tr[data-selected="yes"]{background:var(--blue-soft)}
 
 /* Cards Status Shortcuts + Expiring 7d Filter */
 .status-bar-wrap{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:14px}
-.status-shortcuts{display:flex;flex-wrap:wrap;gap:8px;flex:1 1 auto;min-width:0}
+.status-shortcuts{display:flex;flex-wrap:wrap;gap:8px;flex:0 1 auto;min-width:0}
+.audit-copy-btn{margin-left:6px;padding:1px 7px;min-height:22px;font-size:11px;border-radius:var(--radius-pill);border:1px solid var(--line-strong);background:var(--surface);color:var(--muted);cursor:pointer;vertical-align:middle}
+.audit-copy-btn:hover{color:var(--text);border-color:var(--blue)}
 .status-shortcut,.expiring-pill{
   display:inline-flex;align-items:center;gap:8px;
   padding:7px 12px;border-radius:var(--radius-pill);
@@ -787,6 +793,20 @@ tbody tr[data-selected="yes"]{background:var(--blue-soft)}
 /* Issue Dual-Column Workbench + Live Ticket Preview */
 .issue-grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(290px,.85fr);gap:18px;align-items:start}
 .issue-grid .panel{margin-bottom:0}
+.issue-review-bar{
+  display:none;margin:14px 0 6px;padding:10px 12px;
+  border:1px solid var(--line);border-radius:var(--radius-md);background:var(--bg-subtle);
+  font-size:12px;color:var(--text-secondary);gap:8px 14px;flex-wrap:wrap;align-items:center;justify-content:space-between;
+}
+.issue-review-bar strong{color:var(--text);font-variant-numeric:tabular-nums}
+.issue-review-bar .review-total{color:var(--blue);font-size:15px}
+@media(max-width:1120px){
+  .issue-grid .ticket-card{display:none}
+  .issue-review-bar{display:flex}
+}
+@media(min-width:1121px){
+  .issue-form-total{display:none}
+}
 .amount-preview{
   margin:18px 0 12px;padding:14px 16px;
   background:var(--bg-subtle);border:1px solid var(--line);border-radius:var(--radius-md);
@@ -1066,7 +1086,7 @@ html[data-theme-switching="yes"] *::after{
 </style>
 <script src="/admin-ui.js" defer></script>
 </head>
-<body data-workspace="cloud"{{if .Production}} class="production-workspace"{{end}}>
+<body data-workspace="cloud" data-role="{{.Principal.Role}}"{{if .Production}} class="production-workspace"{{end}}>
 <a class="skip" href="#main">跳至主要内容</a>
 <div class="app">
   <aside>
@@ -1156,11 +1176,13 @@ html[data-theme-switching="yes"] *::after{
       {{if .Ops}}{{template "serverOps" .Ops}}
 
       {{else if or (eq .Section "devices") (eq .Section "lease-history") (eq .Section "offline-activation")}}
+      {{if and (eq .Principal.Role "owner") (or .LeaseHistoryEnabled .OfflineIssuance)}}
       <nav class="segmented" aria-label="设备与租约分类">
         <a href="/?view=devices" {{if eq .Section "devices"}}aria-current="true"{{end}}>设备绑定</a>
-        {{if and (eq .Principal.Role "owner") .LeaseHistoryEnabled}}<a href="/?view=lease-history" {{if eq .Section "lease-history"}}aria-current="true"{{end}}>授权租约记录</a>{{end}}
-        {{if and (eq .Principal.Role "owner") .OfflineIssuance}}<a href="/?view=offline-activation" {{if eq .Section "offline-activation"}}aria-current="true"{{end}}>离线授权签发</a>{{end}}
+        {{if .LeaseHistoryEnabled}}<a href="/?view=lease-history" {{if eq .Section "lease-history"}}aria-current="true"{{end}}>授权租约记录</a>{{end}}
+        {{if .OfflineIssuance}}<a href="/?view=offline-activation" {{if eq .Section "offline-activation"}}aria-current="true"{{end}}>离线授权签发</a>{{end}}
       </nav>
+      {{end}}
       {{if eq .Section "offline-activation"}}{{template "offlineActivationContent" .}}
       {{else if eq .Section "lease-history"}}
       <div class="page-head">
@@ -1217,8 +1239,8 @@ html[data-theme-switching="yes"] *::after{
                 <td role="cell"><span class="adaptive-label" aria-hidden="true">首次激活</span><div class="adaptive-value">{{when .Card.Activated}}</div></td>
                 <td role="cell"><span class="adaptive-label" aria-hidden="true">到期时间</span><div class="adaptive-value">{{if eq .Card.Days 0}}永久{{else}}{{when .Card.Expires}}{{end}}</div></td>
                 <td role="cell"><span class="adaptive-label" aria-hidden="true">授权状态</span><div class="adaptive-value"><span class="pill {{.State}}">{{.State}}</span></div></td>
-                <td role="cell" class="adaptive-wide"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value"><a href="/?view=cards&amp;q={{urlquery .Card.Prefix}}">管理授权</a></div></td>
-              </tr>{{else}}<tr role="row"><td colspan="6" class="empty"><b>暂无匹配绑定记录</b>用户首次激活后可查看绑定情况。</td></tr>{{end}}
+                <td role="cell" class="adaptive-wide"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value"><a href="/?view=cards&amp;q={{urlquery .Card.Prefix}}#inspect={{urlquery .Card.Prefix}}">管理授权</a></div></td>
+              </tr>{{else}}<tr role="row"><td colspan="6" class="empty">{{if or .Operations.Q .Operations.State}}<b>未找到匹配绑定记录</b>可调整条件或 <a href="/?view=devices">清空筛选</a>。{{else}}<b>尚无绑定记录</b>用户首次激活后可查看绑定情况。{{end}}</td></tr>{{end}}
             </tbody>
           </table>
         </div>
@@ -1399,13 +1421,14 @@ html[data-theme-switching="yes"] *::after{
               <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="issue">
               <div class="two">
                 <div class="field"><label for="preset">授权套餐</label><select name="preset" id="preset"{{if .IssueDraft}} data-retained="yes"{{end}}>{{range .Plans}}<option value="{{.Days}}" data-price="{{.Price}}" {{if $.IssueDraft.SelectPreset .Days}}selected{{end}}>{{.Name}}</option>{{end}}<option value="custom"{{if and .IssueDraft (eq .IssueDraft.Preset "custom")}} selected{{end}}>自定义</option></select></div>
-                <div class="field"><label for="days">自定义有效期（天）</label><input name="days" id="days" type="number" min="0" max="3650" value="{{if .IssueDraft}}{{.IssueDraft.Days}}{{else}}30{{end}}" required><small class="caption">0 表示不限期</small></div>
+                <div class="field" id="days-field"><label for="days">自定义有效期（天）</label><input name="days" id="days" type="number" min="0" max="3650" value="{{if .IssueDraft}}{{.IssueDraft.Days}}{{else}}30{{end}}" required><small class="caption">0 表示不限期</small></div>
                 <div class="field"><label for="quantity">数量</label><input name="quantity" id="quantity" type="number" min="1" max="100" value="{{if .IssueDraft}}{{.IssueDraft.Quantity}}{{else}}1{{end}}" required><small class="caption">每次最多 100 张</small></div>
                 <div class="field"><label for="channel">付款方式</label><select name="channel" id="channel" required>{{if or .Production .IssueDraft}}<option value="" {{if or (not .IssueDraft) (eq .IssueDraft.Channel "")}}selected{{end}} disabled>请选择登记方式</option>{{end}}<option value="test" {{if and .IssueDraft (eq .IssueDraft.Channel "test")}}selected{{end}}>内部测试</option><option value="wechat" {{if and .IssueDraft (eq .IssueDraft.Channel "wechat")}}selected{{end}}>微信（人工登记）</option><option value="alipay" {{if and .IssueDraft (eq .IssueDraft.Channel "alipay")}}selected{{end}}>支付宝（人工登记）</option></select></div>
                 <div class="field" style="grid-column:1/-1"><div class="byte-row"><label for="sale_ref">订单编号</label><span class="byte-counter" id="sale-ref-counter">0 / 80 字节</span></div><input name="sale_ref" id="sale_ref" required placeholder="输入唯一订单编号" autocomplete="off" aria-describedby="sale-ref-hint" value="{{if .IssueDraft}}{{.IssueDraft.Ref}}{{end}}"><small class="caption" id="sale-ref-hint">最多 80 个 UTF-8 字节（常用汉字约 26 个）。请勿填写个人敏感信息</small></div>
                 <div class="field"><label for="amount">单价（元）</label><input name="amount_yuan" id="amount" type="number" min="0" max="1000000" step="0.01" value="{{if .IssueDraft}}{{.IssueDraft.Amount}}{{else}}0.00{{end}}" required><small class="caption">单张上限 1,000,000 元</small></div>
               </div>
-              <div class="amount-preview"><span>登记合计</span><strong id="amount-total">¥0.00</strong></div>
+              <div class="amount-preview issue-form-total"><span>登记合计</span><strong id="amount-total">¥0.00</strong></div>
+              <div class="issue-review-bar" id="mobile-issue-summary" aria-label="提交前复核摘要"><span>订单 <strong id="review-ref" class="mono">待填</strong></span><span>数量 <strong id="review-qty" class="mono">1 张</strong></span><span>合计 <strong id="review-total" class="mono review-total">¥0.00</strong></span></div>
               <label class="checkline"><input class="checkbox" name="confirmed" type="checkbox" value="yes" required>我已核对订单信息，确认生成卡密。</label>
               <div class="actions"><button>生成卡密</button></div>
             </form>
@@ -1506,7 +1529,7 @@ html[data-theme-switching="yes"] *::after{
         <div class="table-wrap data-list adaptive-list" tabindex="0" role="region" aria-label="订单列表">
           <table role="table">
             <thead role="rowgroup"><tr role="row"><th scope="col">订单编号</th><th scope="col">登记时间</th><th scope="col">付款方式</th><th scope="col">套餐</th><th scope="col">发卡数</th><th scope="col">曾激活 / 已吊销</th><th scope="col">登记金额</th><th scope="col">操作</th></tr></thead>
-            <tbody role="rowgroup">{{range .Operations.Orders}}<tr role="row"><td role="cell" class="adaptive-wide mono"><span class="adaptive-label" aria-hidden="true">订单编号</span><div class="adaptive-value"><span class="order-ellipsis" title="{{.Ref}}">{{.Ref}}</span></div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">登记时间</span><div class="adaptive-value"><time>{{localTime .Created}}</time></div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">付款方式</span><div class="adaptive-value">{{channel .Channel}}</div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">套餐</span><div class="adaptive-value">{{plan .Days}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">发卡数</span><div class="adaptive-value">{{.Count}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">曾激活 / 已吊销</span><div class="adaptive-value">{{.Activated}} / {{.Revoked}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">登记金额</span><div class="adaptive-value">¥{{money .Cents}}</div></td><td role="cell" class="adaptive-wide nowrap-cell"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value"><a href="{{.CardsURL}}">查看卡密</a></div></td></tr>{{else}}<tr role="row"><td colspan="8" class="empty"><b>暂无匹配订单</b>生成卡密后可在此查看关联订单。</td></tr>{{end}}</tbody>
+            <tbody role="rowgroup">{{range .Operations.Orders}}<tr role="row"><td role="cell" class="adaptive-wide mono"><span class="adaptive-label" aria-hidden="true">订单编号</span><div class="adaptive-value"><span class="order-ellipsis" title="{{.Ref}}">{{.Ref}}</span></div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">登记时间</span><div class="adaptive-value"><time>{{localTime .Created}}</time></div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">付款方式</span><div class="adaptive-value">{{channel .Channel}}</div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">套餐</span><div class="adaptive-value">{{plan .Days}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">发卡数</span><div class="adaptive-value">{{.Count}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">曾激活 / 已吊销</span><div class="adaptive-value">{{.Activated}} / {{.Revoked}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">登记金额</span><div class="adaptive-value">¥{{money .Cents}}</div></td><td role="cell" class="adaptive-wide nowrap-cell"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value"><a href="{{.CardsURL}}">查看卡密</a></div></td></tr>{{else}}<tr role="row"><td colspan="8" class="empty">{{if or .Operations.Q .Operations.Channel}}<b>未找到匹配订单</b>可调整条件或 <a href="/?view=orders">清空筛选</a>。{{else}}<b>尚无订单记录</b>生成卡密后可在此查看关联订单。{{end}}</td></tr>{{end}}</tbody>
           </table>
         </div>
         <div class="pager"><span>匹配 {{.Operations.Count}} 条 · 第 {{.Operations.Page}} / {{.Operations.Pages}} 页</span><div class="pager-links">{{if .Operations.Prev}}<a class="button secondary small-btn" href="{{.Operations.Prev}}">上一页</a>{{end}}{{if .Operations.Next}}<a class="button secondary small-btn" href="{{.Operations.Next}}">下一页</a>{{end}}</div></div>
@@ -1516,7 +1539,7 @@ html[data-theme-switching="yes"] *::after{
       <div class="page-head"><div><h1>操作日志</h1><p class="muted">共 {{.Dashboard.AuditCount}} 条审计记录</p></div></div>
       <section class="panel">
         <div class="table-wrap data-list adaptive-list">
-          <table role="table">
+          <table role="table" class="audit-table">
             <thead role="rowgroup"><tr role="row"><th scope="col">时间</th><th scope="col">操作者</th><th scope="col">操作</th><th scope="col">关联记录</th></tr></thead>
             <tbody role="rowgroup">{{range .Dashboard.Audits}}<tr role="row"><td role="cell"><span class="adaptive-label" aria-hidden="true">时间</span><div class="adaptive-value"><time>{{localTime .At}}</time></div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">操作者</span><div class="adaptive-value">{{if and (eq .Actor "user") (eq .Action "bind")}}用户{{else if .Actor}}{{.Actor}}{{else}}历史记录{{end}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value">{{auditLabel .Action}}</div></td><td role="cell" class="adaptive-wide mono"><span class="adaptive-label" aria-hidden="true">关联记录</span><div class="adaptive-value">{{if .CardID}}{{.CardID}}{{else if .Target}}{{.Target}}{{else}}—{{end}}</div></td></tr>{{else}}<tr role="row"><td colspan="4" class="empty"><b>暂无操作记录</b>发卡和授权管理操作将显示在这里。</td></tr>{{end}}</tbody>
           </table>

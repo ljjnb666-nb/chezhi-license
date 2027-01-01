@@ -152,8 +152,21 @@
   }
 }
 
-// ─── 2. Command Palette (⌘K / Ctrl+K) ───
+// ─── 2. Command Palette (⌘K / Ctrl K) + platform shortcut & `/` search ───
 {
+  const plat = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '');
+  const isApple = /Mac|iPhone|iPad|iPod/i.test(plat);
+  document.querySelectorAll('.cmd-trigger kbd').forEach(el => {
+    el.textContent = isApple ? '⌘K' : 'Ctrl K';
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+    if (['input', 'textarea', 'select'].includes(tag) || document.activeElement?.isContentEditable) return;
+    if (document.querySelector('dialog[open]')) return;
+    const search = document.getElementById('q') || document.getElementById('oq');
+    if (search) { e.preventDefault(); search.focus(); search.select(); }
+  });
   const palette = document.getElementById('command-palette');
   const input = document.getElementById('command-search');
   const list = document.getElementById('command-list');
@@ -162,6 +175,7 @@
   if (palette && input && list && typeof palette.showModal === 'function') {
     const items = Array.from(list.querySelectorAll('.cmd-item'));
     let activeIdx = 0;
+    let lastTrigger = null;
 
     const visibleItems = () => items.filter(el => !el.hidden);
     const syncActive = () => {
@@ -186,20 +200,28 @@
       activeIdx = 0;
       syncActive();
     };
-    const open = () => {
+    const open = (trigger) => {
       if (palette.open) return;
+      lastTrigger = trigger || document.activeElement;
       input.value = '';
       filter();
       palette.showModal();
       input.focus();
     };
-    triggers.forEach(btn => btn.addEventListener('click', open));
+    triggers.forEach(btn => btn.addEventListener('click', () => open(btn)));
     if (closeBtn) closeBtn.addEventListener('click', () => palette.close());
     palette.addEventListener('click', e => { if (e.target === palette) palette.close(); });
+    palette.addEventListener('close', () => {
+      const target = lastTrigger;
+      lastTrigger = null;
+      if (target && typeof target.focus === 'function') target.focus();
+    });
     input.addEventListener('input', filter);
     input.addEventListener('keydown', e => {
       const vis = visibleItems();
-      if (e.key === 'ArrowDown') {
+      if (e.key === 'Escape') {
+        e.preventDefault(); palette.close();
+      } else if (e.key === 'ArrowDown') {
         e.preventDefault(); activeIdx = vis.length ? (activeIdx + 1) % vis.length : -1; syncActive();
       } else if (e.key === 'ArrowUp') {
         e.preventDefault(); activeIdx = vis.length ? (activeIdx - 1 + vis.length) % vis.length : -1; syncActive();
@@ -210,7 +232,7 @@
     document.addEventListener('keydown', e => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        if (palette.open) palette.close(); else open();
+        if (palette.open) palette.close(); else open(triggers[0]);
       }
     });
   }
@@ -226,7 +248,12 @@ const saleRef = document.getElementById('sale_ref');
 const channelSelect = document.getElementById('channel');
 
 if (preset && days) {
-  const sync = () => { days.disabled = preset.value !== 'custom'; };
+  const daysField = document.getElementById('days-field');
+  const sync = () => {
+    const isCustom = preset.value === 'custom';
+    days.disabled = !isCustom;
+    if (daysField) daysField.hidden = !isCustom;
+  };
   preset.addEventListener('change', sync); sync();
 }
 
@@ -280,6 +307,12 @@ const syncTicket = () => {
     tkUnit.textContent = m && Number(price.value) <= 1000000 ? '¥' + m[1] + '.' + (m[2] || '').padEnd(2, '0') : '—';
   }
   if (total) tkTotal.textContent = total.textContent;
+  const revRef = document.getElementById('review-ref');
+  const revQty = document.getElementById('review-qty');
+  const revTot = document.getElementById('review-total');
+  if (revRef && saleRef) revRef.textContent = saleRef.value.trim() || '待填';
+  if (revQty && tkQty) revQty.textContent = tkQty.textContent;
+  if (revTot && total) revTot.textContent = total.textContent;
   if (tkState) {
     const ready = Boolean(saleRef && saleRef.value.trim() && byteLen <= 80 && channelSelect && channelSelect.value && total && total.textContent !== '—');
     tkState.textContent = ready ? '待二次确认' : '草稿预览';
@@ -612,6 +645,12 @@ document.querySelectorAll('[data-status-ring]').forEach(ring => {
 
       // Mirror real row actions via native button click delegation (preserves CSRF & confirm-dialog).
       inspActions.textContent = '';
+      if (statusText === '已激活' || statusText === '已解绑') {
+        const guide = document.createElement('p');
+        guide.className = 'inspector-hint';
+        guide.textContent = '解绑释放设备绑定、不延长原有效期；用户可在客户端用同一卡密重新激活。';
+        inspActions.appendChild(guide);
+      }
       if (orderUrl) {
         const oa = document.createElement('a');
         oa.className = 'button secondary'; oa.href = orderUrl; oa.textContent = '查看原订单';
@@ -623,6 +662,11 @@ document.querySelectorAll('[data-status-ring]').forEach(ring => {
         b.type = 'button'; b.className = 'button'; b.textContent = '查看完整卡密';
         b.addEventListener('click', () => { inspector.close(); revealBtn.click(); });
         inspActions.appendChild(b);
+      } else if (document.body.dataset.role && document.body.dataset.role !== 'owner') {
+        const p = document.createElement('p');
+        p.className = 'inspector-hint';
+        p.textContent = '权限不足（仅主管理员可查看完整卡密）。';
+        inspActions.appendChild(p);
       } else {
         const p = document.createElement('p');
         p.className = 'inspector-hint';
@@ -668,6 +712,16 @@ document.querySelectorAll('[data-status-ring]').forEach(ring => {
     });
     if (inspClose) inspClose.addEventListener('click', () => inspector.close());
     inspector.addEventListener('click', e => { if (e.target === inspector) inspector.close(); });
+    // Auto-open matching card Inspector when navigating from Devices (#inspect=PREFIX).
+    const inspectMatch = location.hash.match(/^#inspect=([^&]+)/);
+    if (inspectMatch) {
+      const targetPrefix = decodeURIComponent(inspectMatch[1]);
+      const targetRow = Array.from(document.querySelectorAll('.card-list tbody tr')).find(tr => {
+        const p = tr.querySelector('.card-prefix');
+        return p && p.textContent.includes(targetPrefix);
+      });
+      if (targetRow) openForRow(targetRow);
+    }
   }
 }
 
@@ -771,13 +825,30 @@ if (dialog && typeof dialog.showModal === 'function') {
   });
 }
 
-// ─── 10. Audit semantic highlighting ───
-document.querySelectorAll('.audit-action').forEach(el => {
+// ─── 10. Audit semantic highlighting & safe one-click ID copy ───
+document.querySelectorAll('.audit-table tbody td:nth-child(3) .adaptive-value').forEach(el => {
   const txt = el.textContent.trim();
-  if (txt.includes('吊销') || txt.includes('停用')) el.dataset.tone = 'danger';
-  else if (txt.includes('生成') || txt.includes('启用') || txt.includes('签发')) el.dataset.tone = 'ok';
-  else if (txt.includes('查看') || txt.includes('导出') || txt.includes('备份')) el.dataset.tone = 'warn';
-  else if (txt.includes('解绑') || txt.includes('重置') || txt.includes('更新')) el.dataset.tone = 'info';
+  if (txt.includes('吊销') || txt.includes('停用')) el.dataset.auditTone = 'danger';
+  else if (txt.includes('生成') || txt.includes('启用') || txt.includes('签发')) el.dataset.auditTone = 'ok';
+  else if (txt.includes('查看') || txt.includes('导出') || txt.includes('备份') || txt.includes('密码')) el.dataset.auditTone = 'warn';
+  else if (txt.includes('解绑') || txt.includes('重置') || txt.includes('更新')) el.dataset.auditTone = 'info';
+});
+document.querySelectorAll('.audit-table tbody td:nth-child(4) .adaptive-value').forEach(el => {
+  const idText = el.textContent.trim();
+  if (!idText || idText === '—' || !navigator.clipboard) return;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'audit-copy-btn';
+  btn.textContent = '复制';
+  btn.setAttribute('aria-label', '复制关联记录 ' + idText);
+  btn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(idText);
+      btn.textContent = '已复制';
+      setTimeout(() => { btn.textContent = '复制'; }, 1500);
+    } catch (_) {}
+  });
+  el.appendChild(btn);
 });
 
 // ─── 11. Offline request local .czrequest import ───
@@ -838,6 +909,11 @@ document.querySelectorAll('.audit-action').forEach(el => {
     };
     const adapt = () => { toggle.hidden = !narrow.matches; setExpanded(!narrow.matches); };
     toggle.addEventListener('click', () => setExpanded(toggle.getAttribute('aria-expanded') !== 'true'));
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && narrow.matches && navigation.dataset.collapsed === 'no' && !document.querySelector('dialog[open]')) {
+        e.preventDefault(); setExpanded(false); toggle.focus();
+      }
+    });
     if (narrow.addEventListener) narrow.addEventListener('change', adapt);
     else narrow.addListener(adapt);
     adapt();
@@ -946,7 +1022,7 @@ document.querySelectorAll('.card-action-menu').forEach(menu => {
   const copy = document.getElementById('card-reveal-copy');
   const close = document.getElementById('card-reveal-close');
   if (dialog && value && wrap && note && copy && close && typeof dialog.showModal === 'function' && typeof fetch === 'function' && typeof AbortController === 'function') {
-    let generation = 0, pending = null, pendingForm = null, copyTimer = null;
+    let generation = 0, pending = null, pendingForm = null, copyTimer = null, lastTrigger = null;
     const resetCopyLabel = () => {
       if (copyTimer) { clearTimeout(copyTimer); copyTimer = null; }
       copy.textContent = '一键复制';
@@ -969,7 +1045,13 @@ document.querySelectorAll('.card-action-menu').forEach(menu => {
       note.textContent = '';
       close.textContent = '取消';
     };
-    const dismiss = () => { erase(); if (dialog.open) dialog.close(); };
+    const dismiss = () => {
+      const returnTo = lastTrigger;
+      lastTrigger = null;
+      erase();
+      if (dialog.open) dialog.close();
+      if (returnTo && typeof returnTo.focus === 'function') returnTo.focus();
+    };
     window.__czClearReveal = dismiss;
 
     close.addEventListener('click', dismiss);
@@ -1049,8 +1131,9 @@ document.querySelectorAll('.card-action-menu').forEach(menu => {
         if (metaBox) metaBox.hidden = false;
       }
       dialog.showModal();
-      if (confirmBtn) confirmBtn.focus();
-      else close.focus();
+      // Default focus on Cancel to prevent accidental double-Enter audit reveals.
+      close.focus();
+      lastTrigger = (button && button.offsetParent) ? button : (row && row.querySelector('[data-inspect-card]')) || button;
     });
 
     copy.addEventListener('click', async () => {
