@@ -193,49 +193,6 @@ func adminSection(q url.Values) string {
 	}
 	return "overview"
 }
-func auditLabel(action string) string {
-	switch action {
-	case "login_success":
-		return "登录成功"
-	case "login_failed":
-		return "登录失败"
-	case "logout":
-		return "退出登录"
-	case "logout_all":
-		return "退出全部会话"
-	case "password_changed":
-		return "更新管理员密码"
-	case "runtime_mode_changed":
-		return "切换运行模式并清理会话"
-	case "security_recovered":
-		return "恢复后重置安全状态"
-	case "password_failed":
-		return "密码验证失败"
-	case "issue":
-		return "生成卡密"
-	case "bind":
-		return "绑定设备"
-	case "unbind":
-		return "解除绑定"
-	case "revoke":
-		return "吊销授权"
-	case "support_config":
-		return "更新客服设置"
-	case "plans_config":
-		return "更新套餐"
-	case "member-create":
-		return "添加成员"
-	case "member-reset":
-		return "重置成员凭据"
-	case "member-role":
-		return "调整成员角色"
-	case "member-disable":
-		return "停用成员"
-	case "member-enable":
-		return "启用成员"
-	}
-	return "其他操作"
-}
 func adminError(err error) string {
 	if strings.HasSuffix(err.Error(), "：请输入有效价格") {
 		return err.Error()

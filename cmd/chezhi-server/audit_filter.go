@@ -3,7 +3,6 @@ package main
 import (
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"time"
 )
@@ -11,17 +10,6 @@ import (
 type AuditFilter struct {
 	Actor, Action, CardID, OrderRef, From, To string
 	start, end                                time.Time
-}
-
-var auditActions = []string{
-	"issue", "bind", "unbind", "revoke",
-	"login_success", "login_failed", "logout", "logout_all",
-	"password_changed", "password_failed", "runtime_mode_changed", "security_recovered",
-	"support_config", "plans_config", "member-create", "member-reset", "member-role", "member-disable", "member-enable",
-}
-
-func (Dashboard) AuditActions() []string {
-	return auditActions
 }
 
 func (f AuditFilter) Active() bool {
@@ -62,7 +50,7 @@ func parseAuditFilter(q url.Values) (AuditFilter, bool) {
 	f := AuditFilter{Actor: q.Get("aa"), Action: q.Get("ax"), CardID: q.Get("ac"),
 		OrderRef: q.Get("ar"), From: q.Get("af"), To: q.Get("at")}
 	if (f.Actor != "" && !memberName.MatchString(f.Actor)) ||
-		(f.Action != "" && !slices.Contains(auditActions, f.Action)) ||
+		(f.Action != "" && auditEventFor(f.Action).code != f.Action) ||
 		(f.CardID != "" && !validInspectorCardID(f.CardID)) ||
 		(f.OrderRef != "" && !validOrderNavigationRef(f.OrderRef)) {
 		return AuditFilter{}, false

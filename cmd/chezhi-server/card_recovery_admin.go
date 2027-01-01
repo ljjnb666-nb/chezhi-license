@@ -10,6 +10,7 @@ import (
 )
 
 const cardRecoveryViewQuery = "view=card-reveal"
+const cardRevealEvent = "card_reveal"
 
 // The isolated fixture path is retained for existing tests. Production
 // requires explicit configuration plus a live server deployment lease.
@@ -81,7 +82,10 @@ func (g *adminGateway) handleCardRecovery(w http.ResponseWriter,r *http.Request,
 	if r.Header.Get("Accept")=="application/json" {
 		w.Header().Set("Content-Type","application/json; charset=utf-8")
 		w.Header().Set("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
-		_ = json.NewEncoder(w).Encode(struct{Card string `json:"card"`}{Card:raw})
+		_ = json.NewEncoder(w).Encode(struct {
+			Card  string `json:"card"`
+			Event string `json:"event"`
+		}{Card: raw, Event: cardRevealEvent})
 		return
 	}
 	var rendered bytes.Buffer
