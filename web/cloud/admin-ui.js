@@ -114,8 +114,6 @@
     c.addEventListener('click', (e) => {
       const next = c.dataset.themeSet;
       if (!order.includes(next)) return;
-      const pal = document.getElementById('command-palette');
-      if (pal && pal.open) pal.close();
       switchTheme(next, e, buttons[0] || c);
     });
   });
@@ -152,13 +150,8 @@
   }
 }
 
-// ─── 2. Command Palette (⌘K / Ctrl K) + platform shortcut & `/` search ───
+// ─── 2. List search shortcut (`/`) ───
 {
-  const plat = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent || '');
-  const isApple = /Mac|iPhone|iPad|iPod/i.test(plat);
-  document.querySelectorAll('.cmd-trigger kbd').forEach(el => {
-    el.textContent = isApple ? '⌘K' : 'Ctrl K';
-  });
   document.addEventListener('keydown', e => {
     if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
@@ -167,75 +160,6 @@
     const search = document.getElementById('q') || document.getElementById('oq');
     if (search) { e.preventDefault(); search.focus(); search.select(); }
   });
-  const palette = document.getElementById('command-palette');
-  const input = document.getElementById('command-search');
-  const list = document.getElementById('command-list');
-  const triggers = Array.from(document.querySelectorAll('[data-open-command]'));
-  const closeBtn = document.getElementById('command-close');
-  if (palette && input && list && typeof palette.showModal === 'function') {
-    const items = Array.from(list.querySelectorAll('.cmd-item'));
-    let activeIdx = 0;
-    let lastTrigger = null;
-
-    const visibleItems = () => items.filter(el => !el.hidden);
-    const syncActive = () => {
-      const vis = visibleItems();
-      if (!vis.length) { activeIdx = -1; return; }
-      activeIdx = Math.max(0, Math.min(activeIdx, vis.length - 1));
-      items.forEach(el => el.dataset.active = 'no');
-      vis[activeIdx].dataset.active = 'yes';
-      vis[activeIdx].scrollIntoView({ block: 'nearest' });
-    };
-    const filter = () => {
-      const q = input.value.trim().toLowerCase();
-      let any = false;
-      items.forEach(el => {
-        const hay = ((el.dataset.keywords || '') + ' ' + el.textContent).toLowerCase();
-        const show = !q || hay.includes(q);
-        el.hidden = !show;
-        if (show) any = true;
-      });
-      const empty = document.getElementById('command-empty');
-      if (empty) empty.hidden = any;
-      activeIdx = 0;
-      syncActive();
-    };
-    const open = (trigger) => {
-      if (palette.open) return;
-      lastTrigger = trigger || document.activeElement;
-      input.value = '';
-      filter();
-      palette.showModal();
-      input.focus();
-    };
-    triggers.forEach(btn => btn.addEventListener('click', () => open(btn)));
-    if (closeBtn) closeBtn.addEventListener('click', () => palette.close());
-    palette.addEventListener('click', e => { if (e.target === palette) palette.close(); });
-    palette.addEventListener('close', () => {
-      const target = lastTrigger;
-      lastTrigger = null;
-      if (target && typeof target.focus === 'function') target.focus();
-    });
-    input.addEventListener('input', filter);
-    input.addEventListener('keydown', e => {
-      const vis = visibleItems();
-      if (e.key === 'Escape') {
-        e.preventDefault(); palette.close();
-      } else if (e.key === 'ArrowDown') {
-        e.preventDefault(); activeIdx = vis.length ? (activeIdx + 1) % vis.length : -1; syncActive();
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault(); activeIdx = vis.length ? (activeIdx - 1 + vis.length) % vis.length : -1; syncActive();
-      } else if (e.key === 'Enter' && activeIdx >= 0 && vis[activeIdx]) {
-        e.preventDefault(); vis[activeIdx].click();
-      }
-    });
-    document.addEventListener('keydown', e => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        if (palette.open) palette.close(); else open(triggers[0]);
-      }
-    });
-  }
 }
 
 // ─── 3. Issue form: preset / days / price / live ticket preview ───
