@@ -175,12 +175,12 @@ func readDevicesPage(ctx context.Context, tx *sql.Tx, now time.Time, o *Operatio
 	return nil
 }
 
-const orderFilterSQL = ` WHERE ($1='' OR o.channel=$1) AND ($2='' OR strpos(lower(o.ref COLLATE "pg_c_utf8"),$2)>0)`
+const orderFilterSQL = ` WHERE ($1='' OR o.channel=$1) AND ($2='' OR strpos(lower(o.ref COLLATE "pg_c_utf8"),$2)>0) AND ($3='' OR o.ref=$3)`
 const ordersPageSQL = `WITH page AS (
     SELECT o.ref,o.channel,o.created,o.days,o.cents,last_card.position
     FROM chezhi_orders o
     JOIN LATERAL (SELECT c.position FROM chezhi_cards c WHERE c.ref=o.ref ORDER BY c.position DESC LIMIT 1) last_card ON true
-    ` + orderFilterSQL + ` ORDER BY last_card.position DESC LIMIT 20 OFFSET $3
+    ` + orderFilterSQL + ` ORDER BY last_card.position DESC LIMIT 20 OFFSET $4
 )
 SELECT p.ref,p.channel,p.created,p.days,q.cards,q.activated,q.revoked,q.cards::numeric*p.cents
 FROM page p CROSS JOIN LATERAL (
@@ -244,10 +244,10 @@ func (p *postgresStore) readUnfilteredOrdersPage(ctx context.Context, tx *sql.Tx
 }
 
 func (p *postgresStore) readOrdersPage(ctx context.Context, tx *sql.Tx, o *Operations, q url.Values) error {
-	if o.Channel == "" && o.Q == "" {
+	if o.Channel == "" && o.Q == "" && o.ExactOrderRef == "" {
 		return p.readUnfilteredOrdersPage(ctx, tx, o, q)
 	}
-	args := []any{o.Channel, strings.ToLower(o.Q)}
+	args := []any{o.Channel, strings.ToLower(o.Q), o.ExactOrderRef}
 	if tx.QueryRowContext(ctx, "SELECT count(*) FROM chezhi_orders o"+orderFilterSQL+
 		" AND EXISTS (SELECT 1 FROM chezhi_cards c WHERE c.ref=o.ref)", args...).Scan(&o.Count) != nil {
 		return errDatabase

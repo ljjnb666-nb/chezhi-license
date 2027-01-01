@@ -61,6 +61,7 @@ type Web struct {
 }
 type View struct {
 	IssueDraft *issueDraft
+	IssueOrderURL string
 	Dashboard            Dashboard
 	Operations           Operations
 	Section              string
@@ -151,10 +152,15 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/" {
 		var err error
 		query, err = url.ParseQuery(r.URL.RawQuery)
-		if (err != nil && adminSection(query) == "cards") ||
+		section := adminSection(query)
+		if (err != nil && (section == "cards" || section == "orders")) ||
 			(query.Has(expiringWithinParam) && (r.Method != http.MethodGet || len(query["view"]) != 1 ||
 				query.Get("view") != "cards" || !hasExpiryWindow(query[expiringWithinParam]))) {
 			http.Error(rw, "invalid card query", http.StatusBadRequest)
+			return
+		}
+		if !validOrderNavigation(r.Method, query) {
+			http.Error(rw, "订单查询无效", http.StatusBadRequest)
 			return
 		}
 	}
@@ -220,6 +226,14 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			http.Error(rw, "权限不足", 403)
 			return
 		}
+		if v.Section == "cards" && hasOrderListContext(query) {
+			switch f("action") {
+			case "revoke", "unbind", "batch-revoke", "batch-unbind":
+			default:
+				http.Error(rw, "订单查询操作无效", http.StatusBadRequest)
+				return
+			}
+		}
 		var e error
 		switch f("action") {
 		case "issue":
@@ -251,6 +265,9 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 				v.Message = "已生成，请立即复制卡密。"
 			} else {
 				v.IssueDraft = makeIssueDraft(r.PostForm)
+				if errors.Is(e, errOrderExists) {
+					v.IssueOrderURL = exactOrderURL(strings.TrimSpace(f("sale_ref")))
+				}
 			}
 		case "revoke", "unbind":
 			v.Section = "cards"

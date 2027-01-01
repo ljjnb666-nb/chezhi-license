@@ -5,9 +5,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type OrderRow struct {
+	CardsURL                        string
 	Ref, Channel                    string
 	Created                         time.Time
 	Days, Count, Activated, Revoked int
@@ -24,6 +26,7 @@ type TrendDay struct {
 	Height        int
 }
 type Operations struct {
+	ExactOrderRef      string
 	Orders             []OrderRow
 	Devices            []DeviceRow
 	Trend              []TrendDay
@@ -35,7 +38,8 @@ type Operations struct {
 // Read-only projections of the existing authoritative card records; no new state.
 func operationsFilters(q url.Values) Operations {
 	o := Operations{Q: strings.TrimSpace(q.Get("oq")), Channel: q.Get("oc"), State: q.Get("ds")}
-	if len(o.Q) > 80 {
+	o.ExactOrderRef = q.Get("order_exact")
+	if len(o.Q) > 80 || !utf8.ValidString(o.Q) || strings.ContainsRune(o.Q, 0) {
 		o.Q = ""
 	}
 	if o.Channel != "test" && o.Channel != "wechat" && o.Channel != "alipay" {
@@ -89,7 +93,8 @@ func buildOperations(s State, now time.Time, section string, q url.Values) Opera
 			o.Trend[j].Cents += int64(c.AmountCents)
 			dayOrders[j][c.SaleRef] = true
 		}
-		if section == "orders" && (o.Channel == "" || c.Channel == o.Channel) && match(c.SaleRef) {
+		if section == "orders" && (o.ExactOrderRef == "" || c.SaleRef == o.ExactOrderRef) &&
+			(o.Channel == "" || c.Channel == o.Channel) && match(c.SaleRef) {
 			j, ok := orderIndex[c.SaleRef]
 			if !ok {
 				j = len(o.Orders)
@@ -134,6 +139,17 @@ func buildOperations(s State, now time.Time, section string, q url.Values) Opera
 }
 
 func (o *Operations) addLinks(section string) {
+	if section == "orders" {
+		for i := range o.Orders {
+			query := url.Values{"view": {"cards"}, "order_ref": {o.Orders[i].Ref}}
+			if o.ExactOrderRef == "" {
+				query.Set("oq", o.Q)
+				query.Set("oc", o.Channel)
+				query.Set("op", strconv.Itoa(o.Page))
+			}
+			o.Orders[i].CardsURL = orderLink(query)
+		}
+	}
 	link := func(n int) string {
 		return "/?" + url.Values{"view": {section}, "oq": {o.Q}, "oc": {o.Channel}, "ds": {o.State}, "op": {strconv.Itoa(n)}}.Encode()
 	}

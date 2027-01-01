@@ -42,6 +42,7 @@ type Stats struct {
 	ManualCents                                              int64
 }
 type Dashboard struct {
+	CardOrderContext                                      url.Values
 	Stats                                                 Stats
 	Cards                                                 []Card
 	Audits                                                []Audit
@@ -68,6 +69,9 @@ func pageNum(s string, n int) (int, int) {
 }
 func dashboardFilters(qq string, q url.Values) Dashboard {
 	d := Dashboard{QQ: qq, Q: strings.TrimSpace(q.Get("q")), Status: q.Get("status"), Channel: q.Get("channel"), OrderRef: q.Get("order_ref")}
+	if q.Get("view") == "cards" && validOrderNavigationRef(d.OrderRef) {
+		d.CardOrderContext = cloneOrderListContext(q)
+	}
 	if q.Get("view") == "cards" && hasExpiryWindow(q[expiringWithinParam]) {
 		d.ExpiringWithin = expiringWithinValue
 	}
@@ -150,14 +154,10 @@ func buildDashboard(s State, now time.Time, q url.Values) Dashboard {
 
 func (d *Dashboard) addLinks() {
 	link := func(p, ap int) string {
-		v := url.Values{"view": {"cards"}, "q": {d.Q}, "status": {d.Status}, "channel": {d.Channel}, "page": {strconv.Itoa(p)}, "ap": {strconv.Itoa(ap)}}
-		if d.OrderRef != "" {
-			v.Set("order_ref", d.OrderRef)
-		}
-		if d.ExpiringWithin != "" {
-			v.Set(expiringWithinParam, d.ExpiringWithin)
-		}
-		return "/?" + v.Encode()
+		v := d.cardFilterQuery()
+		v.Set("page", strconv.Itoa(p))
+		v.Set("ap", strconv.Itoa(ap))
+		return orderLink(v)
 	}
 	if d.Page > 1 {
 		d.Prev = link(d.Page-1, d.AuditPage)
@@ -252,7 +252,7 @@ func adminError(err error) string {
 	case "sale reference required (max 80 bytes)":
 		return "请输入不超过 80 个 UTF-8 字节的订单编号（常用汉字最多约 26 个）。"
 	case "sale reference already issued":
-		return "该订单已生成卡密，原文无法再次查看。请核对原订单的交付情况，不要更改订单编号重复发卡。"
+		return "该订单已生成卡密，本次不会再次生成。请核对原订单的交付情况，不要更改订单编号重复发卡。"
 	case "confirm receipt / test before issuing":
 		return "请先确认订单信息。"
 	case "key collision; retry":
