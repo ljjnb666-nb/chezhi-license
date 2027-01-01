@@ -3,7 +3,7 @@
 // Package web embeds the separate cloud distribution assets.
 package web
 
-import _ "embed"
+import "embed"
 
 const CloudAdminUI = true
 
@@ -28,5 +28,22 @@ var PurchaseHTML string
 //go:embed cloud/activate.html
 var ActivationHTML string
 
-//go:embed cloud/login.html
-var LoginHTML string
+// The login HTML keeps the pattern valid while the optional script lands separately.
+//
+//go:embed cloud/login*
+var loginAssets embed.FS
+
+var LoginHTML = mustReadLoginHTML()
+
+func mustReadLoginHTML() string {
+	data, err := loginAssets.ReadFile("cloud/login.html")
+	if err != nil {
+		panic(err)
+	}
+	return string(data)
+}
+
+var LoginJS = func() string {
+	data, _ := loginAssets.ReadFile("cloud/login-ui.js")
+	return string(data)
+}()

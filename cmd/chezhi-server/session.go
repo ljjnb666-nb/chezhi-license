@@ -18,6 +18,8 @@ var loginHTML = webassets.LoginHTML
 var loginPage = template.Must(template.New("login").Parse(loginHTML))
 
 const sessionCookie = "chezhi_admin"
+const loginBaseCSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+const loginScriptPath = "/login-ui.js"
 
 type adminSession struct {
 	expiry     time.Time
@@ -66,6 +68,9 @@ func (g *adminGateway) loginToken() string {
 	return keyedDigest(g.w.csrf, "admin-login-v1")
 }
 func (g *adminGateway) renderLogin(rw http.ResponseWriter, status int, msg string) {
+	if webassets.CloudAdminUI && webassets.LoginJS != "" {
+		rw.Header().Set("Content-Security-Policy", loginBaseCSP+"; script-src 'self'")
+	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.WriteHeader(status)
 	_ = loginPage.Execute(rw, struct{ CSRF, Error string }{g.loginToken(), msg})
@@ -119,13 +124,31 @@ func (g *adminGateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	rw.Header().Set("Cache-Control", "no-store")
 	rw.Header().Set("X-Content-Type-Options", "nosniff")
 	rw.Header().Set("Referrer-Policy", "same-origin")
-	rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	rw.Header().Set("Content-Security-Policy", loginBaseCSP)
 	if g.loadErr != nil {
 		http.Error(rw, "账户配置无法读取", 503)
 		return
 	}
 	if r.Host != g.w.host {
 		browserError(rw, r, "invalid host", 400)
+		return
+	}
+	if webassets.CloudAdminUI && r.URL.Path == loginScriptPath {
+		if r.URL.IsAbs() || r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+			browserNotFound(rw, r)
+			return
+		}
+		if r.Method != http.MethodGet {
+			rw.Header().Set("Allow", http.MethodGet)
+			browserError(rw, r, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if webassets.LoginJS == "" {
+			browserNotFound(rw, r)
+			return
+		}
+		rw.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		_, _ = rw.Write([]byte(webassets.LoginJS))
 		return
 	}
 	if isV2Path(r.URL.Path) || strings.HasPrefix(r.URL.Path, "/api/v1/") || r.URL.Path == "/api/v1" {

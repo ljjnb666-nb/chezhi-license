@@ -31,3 +31,5 @@ var LoginHTML string
 
 // CloudAdminUI is fixed at build time; requests cannot select an edition.
 const CloudAdminUI = false
+
+const LoginJS = ""

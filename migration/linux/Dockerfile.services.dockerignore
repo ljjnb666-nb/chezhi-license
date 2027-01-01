@@ -13,6 +13,7 @@
 !web/cloud/
 !web/cloud/*.html
 !web/cloud/admin-ui.js
+!web/cloud/login-ui.js
 !database/
 !database/assets.go
 !database/postgres_*.sql

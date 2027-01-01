@@ -156,6 +156,9 @@ func TestPrivateAdminTLSIdentityAndRouteBoundary(t *testing.T) {
 		}
 	}
 	run(cfg, check, &valid, "GET", "/login", "", "", 200)
+	run(cfg, check, &valid, "GET", "/login-ui.js", "", "", 200)
+	run(cfg, check, &valid, "GET", "/login-ui.js", "", "forged", 403)
+	run(cfg, check, nil, "GET", "/login-ui.js", "", "", 0)
 	run(cfg, check, &valid, "POST", "/login", "https://"+host, "", 200)
 	run(cfg, check, &valid, "POST", "/login", "https://foreign.invalid", "", 403)
 	run(cfg, check, &valid, "GET", "/login", "", "forged", 403)
