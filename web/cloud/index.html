@@ -640,8 +640,8 @@ tbody tr[data-selected="yes"]{background:var(--blue-soft)}
 .source-badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0}
 .source-badge[data-status="valid"]{color:var(--green)}
 .source-badge[data-status="expired"],.source-badge[data-status="source_unavailable"]{color:var(--orange)}
-.source-badge[data-status="withdrawn"]{color:var(--red)}
-.source-badge[data-status="source_pending"],.source-badge[data-status="no_verified_catalog"]{color:var(--muted)}
+.source-badge[data-status="withdrawn"],.source-badge[data-status="no_verified_catalog"]{color:var(--red)}
+.source-badge[data-status="source_pending"],.source-badge[data-status="source_empty"]{color:var(--muted)}
 .source-digest{
   display:block;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   margin-left:auto;
@@ -1359,7 +1359,7 @@ html[data-theme-switching="yes"] *::after{
                     <span class="source-badge" data-status="{{.Status}}">{{.State}}</span>
                   </div>
                   {{if .Warning}}<p class="source-warning" role="status">{{.Warning}}</p>{{end}}
-                  {{if eq .Status "source_pending"}}<p class="channel-empty-note">独立来源待接入，不使用其他通道补空。</p>{{end}}
+                  {{if eq .Status "source_pending"}}<p class="channel-empty-note">独立来源待接入，不使用其他通道补空。</p>{{else if eq .Status "source_empty"}}<p class="channel-empty-note">目录为空，尚无发布文件。</p>{{else if eq .Status "source_unavailable"}}<p class="channel-empty-note">版本目录未供给或暂不可用。</p>{{else if eq .Status "no_verified_catalog"}}<p class="channel-empty-note">存在未通过签名或渠道核验的文件，未展示任何未验证版本。</p>{{end}}
                   <dl class="channel-rows">
                     <div><dt>分发状态</dt><dd class="muted">未核验</dd></div>
                     {{if eq .Status "expired"}}<div><dt>清单性质</dt><dd><span class="source-history-tag">历史清单</span></dd></div>{{end}}
@@ -1404,7 +1404,7 @@ html[data-theme-switching="yes"] *::after{
           {{if .Sequence}}<p>清单序号 {{.Sequence}} · 到期时间 {{cloudReleaseTime .Expires}}</p><p>清单 SHA256 <code>{{.Digest}}</code></p>{{end}}
           {{with .Release}}<p>更新策略：{{if eq .Policy "normal"}}普通更新{{else if eq .Policy "recommended"}}推荐更新{{else}}未知策略{{end}} · 安装包 {{.Bytes}} 字节</p><p>覆盖 {{if .RolloutPercent}}{{.RolloutPercent}}%{{else}}100%{{end}}{{if .MinimumVersion}} · 最低支持版本 {{.MinimumVersion}}{{end}}</p><p>提交 <code>{{.Commit}}</code></p><p>安装包 SHA256 <code>{{.PackageSHA256}}</code></p><pre>{{.Notes}}</pre>{{end}}
         </div></section>
-        <section class="panel"><div class="panel-head"><h3>版本草稿</h3></div><div class="panel-body">{{if .Draft}}
+        <section class="panel"><div class="panel-head"><h3>版本草稿</h3></div><div class="panel-body">{{if and .Draft .DraftEnabled}}
           {{if not .Draft.Revision}}<p class="muted">尚未创建版本草稿。填写以下资料可保存首个草稿；保存不会发布更新。</p>{{end}}
           {{if .Draft.Revision}}<p>修订 {{.Draft.Revision}} · {{.Draft.Actor}} · {{localTime .Draft.SavedAt}}</p>{{end}}
           {{if .Draft.ManifestDigest}}<p>已审核清单 <code>{{.Draft.ManifestDigest}}</code></p>{{end}}
@@ -1421,13 +1421,13 @@ html[data-theme-switching="yes"] *::after{
             <label>管理员密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
             <button name="action" value="save">保存草稿</button>
           </form>
-          {{if and .Draft.Revision .Digest .Active}}<form method="post" action="/?view=client-releases">
+          {{if and .Draft .ReviewEnabled .Draft.Revision .Digest .Active}}<form method="post" action="/?view=client-releases">
             <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="channel" value="{{.Channel}}"><input type="hidden" name="revision" value="{{.Draft.Revision}}"><input type="hidden" name="manifest_digest" value="{{.Digest}}">
             <input type="text" name="username" value="{{$.Principal.Name}}" autocomplete="username" hidden>
             <label>管理员密码 <input type="password" name="current_password" autocomplete="current-password" required></label>
             {{if .Release}}<button name="action" value="review">审核签名清单</button>{{else}}<button name="action" value="review-withdrawal">审核撤回清单</button>{{end}}
           </form>{{end}}
-        {{else}}<p><strong>版本草稿暂不可用</strong></p><p class="muted">草稿目录未配置或暂不可用。请联系部署维护人员检查服务账号私有版本目录、访问权限及草稿完整性。</p><p class="caption">登记草稿不要求先开通更新域名，也不会向用户推送安装包。</p>{{end}}</div></section>
+        {{else}}<p><strong>版本草稿暂不可用</strong></p><p class="muted">当前为只读或未配置可写草稿目录，不提供草稿编辑；历史审核记录仍可在下方查看。如需启用草稿，请联系部署维护人员检查服务账号私有版本目录、访问权限及草稿完整性。</p><p class="caption">登记草稿不要求先开通更新域名，也不会向用户推送安装包。</p>{{end}}</div></section>
         <section class="panel"><div class="panel-head"><h3>更新结果</h3>{{with .Outcomes}}<span class="caption">{{.Day}}（协调世界时） · 已导入样本</span>{{end}}</div>
           {{with .Outcomes}}<div class="table-wrap"><table aria-label="已导入的更新结果"><thead><tr><th>操作</th><th>结果或原因</th><th>次数</th></tr></thead><tbody>{{range .Rows}}<tr><td>{{.Action}}</td><td>{{.Result}}</td><td>{{.Count}}</td></tr>{{end}}</tbody></table></div>{{else}}<div class="panel-body"><p class="muted">暂无可信的已导入统计。</p></div>{{end}}
         </section>
