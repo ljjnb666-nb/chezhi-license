@@ -19,6 +19,8 @@ import (
 	"time"
 )
 
+const cloudAdminGateway = true
+
 var errPrivateMode = errors.New("private administrator identity rejected")
 
 func registerPrivateFlags() func(string, bool) (*tls.Config, func(*http.Request) bool, error) {

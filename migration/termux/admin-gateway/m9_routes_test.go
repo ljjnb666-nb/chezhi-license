@@ -117,7 +117,7 @@ func TestLeaseHistoryReadOnlyRoute(t *testing.T) {
 		{"GET","/?view=lease-history&actor=unknown",false},
 		{"GET","/?view=lease-history&other=x",false},
 	} {
-		if got:=allowedRoute(httptest.NewRequest(c.method,c.path,nil));got!=c.want {t.Errorf("%s %s: %v",c.method,c.path,got)}
+		if got:=allowedRoute(httptest.NewRequest(c.method,c.path,nil), false);got!=c.want {t.Errorf("%s %s: %v",c.method,c.path,got)}
 	}
 }
 
@@ -135,6 +135,6 @@ func TestReleaseHistoryPaginationReadOnly(t *testing.T) {
 		{"GET","/?view=client-releases&history=stable&page=10001",false},
 		{"GET","/?view=client-releases&history=stable&page=2&page=3",false},
 	}{
-		if got:=allowedRoute(httptest.NewRequest(c.method,c.path,nil));got!=c.want{t.Errorf("%s %s: %v",c.method,c.path,got)}
+		if got:=allowedRoute(httptest.NewRequest(c.method,c.path,nil), false);got!=c.want{t.Errorf("%s %s: %v",c.method,c.path,got)}
 	}
 }

@@ -18,6 +18,9 @@ var loginHTML = webassets.LoginHTML
 var loginPage = template.Must(template.New("login").Parse(loginHTML))
 
 const sessionCookie = "chezhi_admin"
+const loginBaseCSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+const loginScriptPath = "/login-ui.js"
+const loginBrandPath = "/login-brand.webp"
 
 type adminSession struct {
 	expiry     time.Time
@@ -66,6 +69,16 @@ func (g *adminGateway) loginToken() string {
 	return keyedDigest(g.w.csrf, "admin-login-v1")
 }
 func (g *adminGateway) renderLogin(rw http.ResponseWriter, status int, msg string) {
+	csp := loginBaseCSP
+	if webassets.CloudAdminUI && webassets.LoginJS != "" {
+		csp += "; script-src 'self'"
+	}
+	if webassets.CloudAdminUI && webassets.LoginBrandWebP != "" {
+		csp += "; img-src 'self'"
+	}
+	if csp != loginBaseCSP {
+		rw.Header().Set("Content-Security-Policy", csp)
+	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.WriteHeader(status)
 	_ = loginPage.Execute(rw, struct{ CSRF, Error string }{g.loginToken(), msg})
@@ -119,13 +132,35 @@ func (g *adminGateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	rw.Header().Set("Cache-Control", "no-store")
 	rw.Header().Set("X-Content-Type-Options", "nosniff")
 	rw.Header().Set("Referrer-Policy", "same-origin")
-	rw.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	rw.Header().Set("Content-Security-Policy", loginBaseCSP)
 	if g.loadErr != nil {
 		http.Error(rw, "账户配置无法读取", 503)
 		return
 	}
 	if r.Host != g.w.host {
 		browserError(rw, r, "invalid host", 400)
+		return
+	}
+	if webassets.CloudAdminUI && (r.URL.Path == loginScriptPath || r.URL.Path == loginBrandPath) {
+		if r.URL.IsAbs() || r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+			browserNotFound(rw, r)
+			return
+		}
+		if r.Method != http.MethodGet {
+			rw.Header().Set("Allow", http.MethodGet)
+			browserError(rw, r, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		content, mimeType := webassets.LoginJS, "application/javascript; charset=utf-8"
+		if r.URL.Path == loginBrandPath {
+			content, mimeType = webassets.LoginBrandWebP, "image/webp"
+		}
+		if content == "" {
+			browserNotFound(rw, r)
+			return
+		}
+		rw.Header().Set("Content-Type", mimeType)
+		_, _ = rw.Write([]byte(content))
 		return
 	}
 	if isV2Path(r.URL.Path) || strings.HasPrefix(r.URL.Path, "/api/v1/") || r.URL.Path == "/api/v1" {
@@ -325,7 +360,7 @@ func (g *adminGateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.URL.Path == "/" && r.URL.RawQuery == "view=client-releases" && r.Method == http.MethodPost {
-			g.handleReleaseDraft(rw, r, s, clientReleaseRoot())
+			g.handleReleaseDraftStorage(rw, r, s, configuredReleaseStorage())
 			return
 		}
 		rr := withPrincipal(r.Clone(r.Context()), p)

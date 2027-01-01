@@ -8,13 +8,14 @@ import (
 )
 
 type OrderRow struct {
+	CardsURL                        string
 	Ref, Channel                    string
 	Created                         time.Time
 	Days, Count, Activated, Revoked int
 	Cents                           int64
 }
 type DeviceRow struct {
-	Card  Card
+	Card  cardPageRow
 	State string
 }
 type TrendDay struct {
@@ -24,6 +25,8 @@ type TrendDay struct {
 	Height        int
 }
 type Operations struct {
+	HasAnyOrders       bool
+	ExactOrderRef      string
 	Orders             []OrderRow
 	Devices            []DeviceRow
 	Trend              []TrendDay
@@ -33,14 +36,8 @@ type Operations struct {
 }
 
 // Read-only projections of the existing authoritative card records; no new state.
-func operationsFilters(q url.Values) Operations {
-	o := Operations{Q: strings.TrimSpace(q.Get("oq")), Channel: q.Get("oc"), State: q.Get("ds")}
-	if len(o.Q) > 80 {
-		o.Q = ""
-	}
-	if o.Channel != "test" && o.Channel != "wechat" && o.Channel != "alipay" {
-		o.Channel = ""
-	}
+func operationsFilters(q adminReadQuery) Operations {
+	o := Operations{Q: q.order.search, Channel: q.order.channel, State: q.Get("ds"), ExactOrderRef: q.order.exact}
 	if o.State != "已激活" && o.State != "已过期" && o.State != "已吊销" {
 		o.State = ""
 	}
@@ -70,7 +67,7 @@ func (o *Operations) scaleTrend() {
 	}
 }
 
-func buildOperations(s State, now time.Time, section string, q url.Values) Operations {
+func buildOperations(s State, now time.Time, section string, q adminReadQuery) Operations {
 	o := operationsFilters(q)
 	o.Trend = emptyTrend(now)
 	match := func(v string) bool { return strings.Contains(strings.ToLower(v), strings.ToLower(o.Q)) }
@@ -89,7 +86,8 @@ func buildOperations(s State, now time.Time, section string, q url.Values) Opera
 			o.Trend[j].Cents += int64(c.AmountCents)
 			dayOrders[j][c.SaleRef] = true
 		}
-		if section == "orders" && (o.Channel == "" || c.Channel == o.Channel) && match(c.SaleRef) {
+		if section == "orders" && (o.ExactOrderRef == "" || c.SaleRef == o.ExactOrderRef) &&
+			(o.Channel == "" || c.Channel == o.Channel) && match(c.SaleRef) {
 			j, ok := orderIndex[c.SaleRef]
 			if !ok {
 				j = len(o.Orders)
@@ -106,8 +104,11 @@ func buildOperations(s State, now time.Time, section string, q url.Values) Opera
 				v.Revoked++
 			}
 		}
-		if section == "devices" && c.Device != "" && (o.State == "" || cardStatus(c, now) == o.State) && (match(c.Prefix) || match(c.SaleRef)) {
-			o.Devices = append(o.Devices, DeviceRow{Card: c, State: cardStatus(c, now)})
+		if section == "devices" && c.Device != "" && (match(c.Prefix) || match(c.SaleRef)) {
+			state := cardStatus(c, now)
+			if o.State == "" || state == o.State {
+				o.Devices = append(o.Devices, DeviceRow{Card: newCardPageRow(c), State: state})
+			}
 		}
 	}
 	for i := range o.Trend {
@@ -115,13 +116,14 @@ func buildOperations(s State, now time.Time, section string, q url.Values) Opera
 	}
 	o.scaleTrend()
 	if section == "orders" {
+		o.HasAnyOrders = len(s.Cards) > 0
 		o.Count = len(o.Orders)
 	} else if section == "devices" {
 		o.Count = len(o.Devices)
 	} else {
 		return o
 	}
-	o.Page, o.Pages = pageNum(q.Get("op"), o.Count)
+	o.Page, o.Pages = pageNum(q.order.page, o.Count)
 	start := (o.Page - 1) * 20
 	end := min(start+20, o.Count)
 	if section == "orders" {
@@ -134,6 +136,15 @@ func buildOperations(s State, now time.Time, section string, q url.Values) Opera
 }
 
 func (o *Operations) addLinks(section string) {
+	if section == "orders" {
+		for i := range o.Orders {
+			var filters url.Values
+			if o.ExactOrderRef == "" {
+				filters = url.Values{"oq": {o.Q}, "oc": {o.Channel}, "op": {strconv.Itoa(o.Page)}}
+			}
+			o.Orders[i].CardsURL = orderLink(cardOrderQuery(o.Orders[i].Ref, filters))
+		}
+	}
 	link := func(n int) string {
 		return "/?" + url.Values{"view": {section}, "oq": {o.Q}, "oc": {o.Channel}, "ds": {o.State}, "op": {strconv.Itoa(n)}}.Encode()
 	}

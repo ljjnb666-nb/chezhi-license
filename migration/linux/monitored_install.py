@@ -30,7 +30,7 @@ def execute(state_dir,raw,sig,key,operator_pin,expected,*,review,
                 and m.install_context(profile,ctx)==base,
                 "monitored_install_profile_changed")
         require(live_trust(copy.deepcopy(ctx),profile) is True
-                and directory_check() is True,"monitored_install_live_trust")
+                and directory_check() is True and m.verify_release_directories(profile) is True,"monitored_install_live_trust")
         original,monitored=render()
         require(m.verify_rendered(profile,original,monitored) is True,
                 "monitored_install_rendered")

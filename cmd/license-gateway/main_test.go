@@ -58,6 +58,8 @@ func TestExactRoutesAndHeaderIsolation(t *testing.T) {
 	for _,p:=range []string{"/","/login","/backup","/export","/purchase","/activate","/readyz","/healthz","/metrics","/admin-ui.js","/api/v1/licenses/activate","/api/demo/activate","/api/v2/licenses/unknown","/api/v2/licenses/decision/lease/challenge","/api/v2/licenses/decision/lease/%72enew","/api/v2/licenses/decision/lease/renew?x=1","/api/v2/licenses/decision/challenge","/api/v2/licenses/decision/unknown","/api/v2/licenses/decision/renew/","/api/v2/licenses/decision/%72enew","/api/v2/licenses/decision/renew?x=1","/api/v2/licenses/lease/challenge","/api/v2/licenses/lease/unknown","/api/v2/licenses/lease/renew/","/api/v2/licenses/lease/%72enew","/api/v2/licenses/lease/renew?x=1","/api/v2/licenses/renew/","/api/v2/licenses/%72enew","/api/v2/licenses//renew","/api/v2/licenses/../licenses/renew","/api/v2/licenses/renew?x=1","/api/v2/licenses/renew?"} {
 		test("POST",p,host,"{}",nil,true,404)
 	}
+	test("GET","/login-ui.js",host,"",nil,true,404)
+	test("GET","/login-brand.webp",host,"",nil,true,404)
 	path:="/api/v2/licenses/renew"
 	test("GET",path,host,"",nil,true,405)
 	test("OPTIONS",path,host,"",nil,true,405)

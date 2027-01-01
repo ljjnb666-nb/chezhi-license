@@ -99,6 +99,11 @@ def verify_upgrade(root,cfg,old_review,old,previous,system_id,run,*,host):
         commit=release["source_commit"],minimum_sequence=release["sequence"])
     compat=txn.record_digest(["fixture-monitored-same-schema",old.manifest_sha256,trust.sha(target)])
     old_checked,new,transition,changed=upgrade.transition(old_review,new_review,compat)
+    storage=old.data.get("release_storage")
+    require(new.data.get("release_storage")==storage,"monitored_fixture_upgrade_release_mode")
+    if storage:
+        from monitored_release_storage_fixture import capture, verify_rebuild_restore, verify_release_mount_flags
+        version_state=capture(storage)
     require(old_checked==old and changed==("origin",),"monitored_upgrade_fixture_transition")
     expected=dict(host_sha256=ctx["host_sha256"],database_sha256=ctx["database_sha256"],
         system_identifier=system_id,deployment_id=ctx["deployment_id"],transaction_id=secrets.token_hex(16),
@@ -179,18 +184,20 @@ def verify_upgrade(root,cfg,old_review,old,previous,system_id,run,*,host):
     here=Path(old_review["root"])/"migration/linux"
     compose=["compose","-p",plan.PROJECT,"--env-file","/dev/null","-f",str(here/"compose.runtime-candidate.yml"),
              "-f",str(here/"compose.private-admin-candidate.yml"),"--profile","runtime","--profile","admin"]
-    full=compose+["-f",str(Path(old_review["root"])/m.OVERLAY)]
+    def full(profile):
+        bundle=Path(new_review["root"] if profile==new else old_review["root"])
+        return compose+[arg for overlay in profile.overlays() for arg in ("-f",str(bundle/overlay))]
     def configured(profile,args):
         current=dict(env)
         current["CHEZHI_ORIGIN_IMAGE"]=candidate if profile==new else env["CHEZHI_ORIGIN_IMAGE"]
-        current.update(monitoring.expected_env(profile.data["node_id"],profile.base["deployment_id"],
-                                              profile.manifest_sha256))
+        current.pop(m.RELEASE_ENV,None)
+        current.update({k:val for k,val in profile.environment().items() if k in (*monitoring.ENV_KEYS,m.RELEASE_ENV)})
         result=subprocess.run(base.DOCKER+args,env=current,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,check=True,timeout=90)
         require(len(result.stdout)<=262144,"monitored_upgrade_fixture_compose_output")
         return result.stdout.decode().strip()
     def render(profile):
-        return tuple(json.loads(configured(profile,c+["config","--format","json"])) for c in (compose,full))
+        return tuple(json.loads(configured(profile,c+["config","--format","json"])) for c in (compose,full(profile)))
     def trust_live(c,a,b):
         return c==expected and a==old and b==new and host_custody.observe_host(run)["host_sha256"]==ctx["host_sha256"]
     effects=[]
@@ -202,7 +209,7 @@ def verify_upgrade(root,cfg,old_review,old,previous,system_id,run,*,host):
         nonlocal interrupted
         require(profile==new,"monitored_upgrade_fixture_switch_profile")
         effects.append(tuple(args))
-        configured(profile,full+args)
+        configured(profile,full(profile)+args)
         if not interrupted:
             interrupted=True
             raise LostSwitch()
@@ -260,6 +267,10 @@ def verify_upgrade(root,cfg,old_review,old,previous,system_id,run,*,host):
                     and all(ids[r]==old_ids[r] for r in driver.ROLES if r!="origin")
                     and healthy(len(driver.STEPS),ids),"monitored_upgrade_fixture_final")
             print("U3_REAL_MONITORED_SIGNED_UPGRADE_LOST_SWITCH_NO_REPLAY PASS",flush=True)
+            if storage:
+                verify_release_mount_flags(ids["origin"],storage,run,
+                    lambda pid: (Path("/proc")/pid/"mountinfo").read_bytes())
+                verify_rebuild_restore(root,new,ids,env,version_state)
             aid=secrets.token_hex(16)
             report_sha=txn.record_digest(["hosted-fixture-review",committed,ids])
             data=dict(schema=proof.SCHEMA,host_sha256=ctx["host_sha256"],deployment_id=ctx["deployment_id"],

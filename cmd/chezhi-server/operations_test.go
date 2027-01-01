@@ -13,24 +13,24 @@ func TestOperationsProjection(t *testing.T) {
 	now := time.Date(2026, 11, 27, 1, 0, 0, 0, time.UTC)
 	prev := now.Add(-24 * time.Hour)
 	s := State{Cards: []Card{{SaleRef: "O-1", Channel: "wechat", Days: 30, AmountCents: 990, Created: now, Device: "private-device-hash", Activated: &prev, Prefix: "AAAAA"}, {SaleRef: "O-1", Channel: "wechat", Days: 30, AmountCents: 990, Created: now, Revoked: true}, {SaleRef: "O-2", Channel: "test", Created: now, AmountCents: 100}, {SaleRef: "old", Channel: "alipay", Created: now.AddDate(0, 0, -7), AmountCents: 100}}}
-	o := buildOperations(s, now, "orders", url.Values{"oc": {"wechat"}})
+	o := buildOperations(s, now, "orders", testAdminReadQuery(t, url.Values{"oc": {"wechat"}}))
 	if o.Count != 1 || o.Orders[0].Count != 2 || o.Orders[0].Cents != 1980 || o.Orders[0].Activated != 1 || o.Orders[0].Revoked != 1 {
 		t.Fatal(o)
 	}
 	if o.Trend[6].Cents != 1980 || o.Trend[6].Orders != 1 || o.Trend[6].Cards != 2 || o.Trend[6].Height != 100 || o.Trend[0].Cards != 0 {
 		t.Fatal(o.Trend)
 	}
-	d := buildOperations(s, now, "devices", url.Values{"oq": {"aaaa"}})
+	d := buildOperations(s, now, "devices", testAdminReadQuery(t, url.Values{"oq": {"aaaa"}}))
 	if d.Count != 1 || d.Devices[0].State != "已激活" {
 		t.Fatal(d)
 	}
-	if d = buildOperations(s, now, "devices", url.Values{"ds": {"已过期"}}); d.Count != 0 {
+	if d = buildOperations(s, now, "devices", testAdminReadQuery(t, url.Values{"ds": {"已过期"}})); d.Count != 0 {
 		t.Fatal(d)
 	}
 	for i := 0; i < 25; i++ {
 		s.Cards = append(s.Cards, Card{SaleRef: fmt.Sprintf("p-%02d", i), Channel: "wechat", Created: now})
 	}
-	o = buildOperations(s, now, "orders", url.Values{"oq": {"p-"}, "op": {"999"}})
+	o = buildOperations(s, now, "orders", testAdminReadQuery(t, url.Values{"oq": {"p-"}, "op": {"999"}}))
 	if o.Count != 25 || o.Page != 2 || len(o.Orders) != 5 || o.Prev == "" || o.Next != "" {
 		t.Fatal(o)
 	}

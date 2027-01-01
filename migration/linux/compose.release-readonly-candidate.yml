@@ -1,0 +1,12 @@
+services:
+  origin:
+    environment:
+      CHEZHI_RELEASE_STORAGE: readonly
+    volumes:
+      - type: bind
+        source: /var/lib/chezhi-cloud/releases/inputs
+        target: /release-inputs
+        read_only: true
+        bind:
+          create_host_path: false
+          propagation: rprivate

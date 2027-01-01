@@ -2,6 +2,7 @@ import copy
 import json
 import subprocess
 import unittest
+from unittest.mock import patch
 
 import monitored_manifest as m
 import cloud_monitoring_contract as monitoring
@@ -106,3 +107,39 @@ class MonitoredManifestTests(unittest.TestCase):
             with self.assertRaises(Hold):
                 m.verify_inventory(p,changed,n)
         print("U3_MONITORED_INVENTORY_EXACT_EXTRA_MOUNTS_LEGACY_REJECTS PASS")
+
+    def test_release_storage_signed_mount_and_mode_binding(self):
+        self.data["release_storage"]="drafts"
+        self.sign()
+        profile=self.verify()
+        self.assertEqual(profile.overlays(),(m.OVERLAY,m.release_overlay("drafts")))
+        self.assertEqual(profile.environment()[m.RELEASE_ENV],"drafts")
+        fixture=inventory.PrivateAdoptionTests()
+        fixture.setUp()
+        containers,network=fixture.c,fixture.n
+        for role,container in containers.items():
+            container["Image"]=profile.images[role]
+        origin=containers["origin"]
+        pins=monitoring.expected_env(profile.data["node_id"],profile.base["deployment_id"],profile.manifest_sha256)
+        pins[m.RELEASE_ENV]="drafts"
+        origin["Config"]["Env"] += [k+"="+v for k,v in pins.items()]
+        mounts={p:(p,True) for p in monitoring.DIRECTORIES}|m.release_mounts("drafts")
+        for target,(source,ro) in mounts.items():
+            origin["Mounts"].append(dict(Type="bind",Source=source,Destination=target,RW=not ro,Propagation="rprivate"))
+        origin["HostConfig"]["Mounts"]=[dict(Type="bind",Source=x["Source"],Target=x["Destination"],ReadOnly=not x["RW"],
+                                             BindOptions=dict(Propagation="rprivate")) for x in origin["Mounts"]]
+        with patch.object(m,"verify_release_directories",return_value=True):
+            self.assertEqual(m.verify_inventory(profile,containers,network)["lifecycle"],"running")
+            for alter in (lambda c:c["Mounts"][-2].update(RW=True),
+                          lambda c:c["Mounts"][-1].update(Source="/var/lib/other"),
+                          lambda c:c["HostConfig"]["Mounts"][-1].update(ReadOnly=True),
+                          lambda c:c["HostConfig"]["Mounts"][-1]["BindOptions"].update(CreateMountpoint=True),
+                          lambda c:c["Config"]["Env"].remove(m.RELEASE_ENV+"=drafts")):
+                changed=copy.deepcopy(containers)
+                alter(changed["origin"])
+                with self.assertRaises(Hold):
+                    m.verify_inventory(profile,changed,network)
+        self.data["release_storage"]="write-anywhere"
+        self.sign()
+        with self.assertRaises(Hold):
+            self.verify()

@@ -11,6 +11,12 @@ import (
 
 var beijing = time.FixedZone("UTC+8", 8*60*60)
 
+const (
+	expiringWithinParam  = "expiring_within"
+	expiringWithinValue  = "7d"
+	expiringWithinWindow = 7 * 24 * time.Hour
+)
+
 func when(t *time.Time) string {
 	if t == nil {
 		return "—"
@@ -36,11 +42,15 @@ type Stats struct {
 	ManualCents                                              int64
 }
 type Dashboard struct {
+	InspectorCardID                                       string
+	AuditFilter                                           AuditFilter
+	CardOrderContext                                      url.Values
 	Stats                                                 Stats
-	Cards                                                 []Card
+	Cards                                                 []cardPageRow
 	Audits                                                []Audit
 	QQ                                                    string
 	Q, Status, Channel, OrderRef                          string
+	ExpiringWithin                                        string
 	Count, Page, Pages, AuditCount, AuditPage, AuditPages int
 	Prev, Next, AuditPrev, AuditNext                      string
 }
@@ -59,8 +69,13 @@ func pageNum(s string, n int) (int, int) {
 	}
 	return p, pages
 }
-func dashboardFilters(qq string, q url.Values) Dashboard {
-	d := Dashboard{QQ: qq, Q: strings.TrimSpace(q.Get("q")), Status: q.Get("status"), Channel: q.Get("channel"), OrderRef: q.Get("order_ref")}
+func dashboardFilters(qq string, q adminReadQuery) Dashboard {
+	d := Dashboard{QQ: qq, Q: strings.TrimSpace(q.Get("q")), Status: q.Get("status"), Channel: q.Get("channel"), OrderRef: q.order.ref, CardOrderContext: q.order.returnFilters}
+	d.InspectorCardID = q.Get("card_id")
+	d.AuditFilter, _ = parseAuditFilter(q.Values)
+	if q.Get("view") == "cards" && hasExpiryWindow(q.Values[expiringWithinParam]) {
+		d.ExpiringWithin = expiringWithinValue
+	}
 	if len(d.Q) > 80 {
 		d.Q = ""
 	}
@@ -77,8 +92,27 @@ func dashboardFilters(qq string, q url.Values) Dashboard {
 	return d
 }
 
-func buildDashboard(s State, now time.Time, q url.Values) Dashboard {
+func hasExpiryWindow(values []string) bool {
+	return len(values) == 1 && values[0] == expiringWithinValue
+}
+
+// The card window is (now, now+168h] and includes otherwise eligible unbound cards.
+type cardExpiryWindow struct {
+	start, end time.Time
+}
+
+func expiryWindowAt(now time.Time) cardExpiryWindow {
+	return cardExpiryWindow{start: now, end: now.Add(expiringWithinWindow)}
+}
+
+func (window cardExpiryWindow) contains(c Card) bool {
+	return c.Activated != nil && !c.Revoked && c.Expires != nil &&
+		c.Expires.After(window.start) && !c.Expires.After(window.end)
+}
+
+func buildDashboard(s State, now time.Time, q adminReadQuery) Dashboard {
 	d := dashboardFilters(s.QQ, q)
+	window := expiryWindowAt(now)
 	orders := map[string]bool{}
 	var filtered []Card
 	for i := len(s.Cards) - 1; i >= 0; i-- {
@@ -101,7 +135,11 @@ func buildDashboard(s State, now time.Time, q url.Values) Dashboard {
 			orders[c.SaleRef] = true
 			d.Stats.ManualCents += int64(c.AmountCents)
 		}
-		if d.OrderRef != "" && c.SaleRef != d.OrderRef || d.Status != "" && st != d.Status || d.Channel != "" && c.Channel != d.Channel {
+		if d.InspectorCardID != "" && c.ID != d.InspectorCardID ||
+			d.OrderRef != "" && c.SaleRef != d.OrderRef || d.Status != "" && st != d.Status || d.Channel != "" && c.Channel != d.Channel {
+			continue
+		}
+		if d.ExpiringWithin != "" && !window.contains(c) {
 			continue
 		}
 		if d.Q != "" && !strings.Contains(strings.ToLower(c.Prefix), strings.ToLower(d.Q)) && !strings.Contains(strings.ToLower(c.SaleRef), strings.ToLower(d.Q)) {
@@ -114,35 +152,29 @@ func buildDashboard(s State, now time.Time, q url.Values) Dashboard {
 	d.Page, d.Pages = pageNum(q.Get("page"), d.Count)
 	start := (d.Page - 1) * 20
 	end := min(start+20, len(filtered))
-	d.Cards = filtered[start:end]
-	d.AuditCount = len(s.Audit)
-	d.AuditPage, d.AuditPages = pageNum(q.Get("ap"), d.AuditCount)
-	for i := d.AuditCount - 1 - (d.AuditPage-1)*20; i >= 0 && len(d.Audits) < 20; i-- {
-		d.Audits = append(d.Audits, s.Audit[i])
-	}
+	d.Cards = cardPageRows(filtered[start:end], window)
+	d.readLocalAudit(s, q.Get("ap"))
 	d.addLinks()
 	return d
 }
 
 func (d *Dashboard) addLinks() {
-	link := func(p, ap int) string {
-		v := url.Values{"view": {"cards"}, "q": {d.Q}, "status": {d.Status}, "channel": {d.Channel}, "page": {strconv.Itoa(p)}, "ap": {strconv.Itoa(ap)}}
-		if d.OrderRef != "" {
-			v.Set("order_ref", d.OrderRef)
-		}
-		return "/?" + v.Encode()
+	link := func(p int) string {
+		v := d.cardFilterQuery()
+		v.Set("page", strconv.Itoa(p))
+		return orderLink(v)
 	}
 	if d.Page > 1 {
-		d.Prev = link(d.Page-1, d.AuditPage)
+		d.Prev = link(d.Page-1)
 	}
 	if d.Page < d.Pages {
-		d.Next = link(d.Page+1, d.AuditPage)
+		d.Next = link(d.Page+1)
 	}
 	if d.AuditPage > 1 {
-		d.AuditPrev = "/?view=audit&ap=" + strconv.Itoa(d.AuditPage-1)
+		d.AuditPrev = d.AuditFilter.pageURL(d.AuditPage-1)
 	}
 	if d.AuditPage < d.AuditPages {
-		d.AuditNext = "/?view=audit&ap=" + strconv.Itoa(d.AuditPage+1)
+		d.AuditNext = d.AuditFilter.pageURL(d.AuditPage+1)
 	}
 }
 
@@ -159,49 +191,6 @@ func adminSection(q url.Values) string {
 		return "audit"
 	}
 	return "overview"
-}
-func auditLabel(action string) string {
-	switch action {
-	case "login_success":
-		return "登录成功"
-	case "login_failed":
-		return "登录失败"
-	case "logout":
-		return "退出登录"
-	case "logout_all":
-		return "退出全部会话"
-	case "password_changed":
-		return "更新管理员密码"
-	case "runtime_mode_changed":
-		return "切换运行模式并清理会话"
-	case "security_recovered":
-		return "恢复后重置安全状态"
-	case "password_failed":
-		return "密码验证失败"
-	case "issue":
-		return "生成卡密"
-	case "bind":
-		return "绑定设备"
-	case "unbind":
-		return "解除绑定"
-	case "revoke":
-		return "吊销授权"
-	case "support_config":
-		return "更新客服设置"
-	case "plans_config":
-		return "更新套餐"
-	case "member-create":
-		return "添加成员"
-	case "member-reset":
-		return "重置成员凭据"
-	case "member-role":
-		return "调整成员角色"
-	case "member-disable":
-		return "停用成员"
-	case "member-enable":
-		return "启用成员"
-	}
-	return "其他操作"
 }
 func adminError(err error) string {
 	if strings.HasSuffix(err.Error(), "：请输入有效价格") {
@@ -225,7 +214,7 @@ func adminError(err error) string {
 	case "sale reference required (max 80 bytes)":
 		return "请输入不超过 80 个 UTF-8 字节的订单编号（常用汉字最多约 26 个）。"
 	case "sale reference already issued":
-		return "该订单已生成卡密，原文无法再次查看。请核对原订单的交付情况，不要更改订单编号重复发卡。"
+		return "该订单已生成卡密，本次不会再次生成。请核对原订单的交付情况，不要更改订单编号重复发卡。"
 	case "confirm receipt / test before issuing":
 		return "请先确认订单信息。"
 	case "key collision; retry":

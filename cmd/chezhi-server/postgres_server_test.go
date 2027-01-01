@@ -80,11 +80,11 @@ func TestPostgresServerProjectionParity(t *testing.T) {
 				t.Fatal(err)
 			}
 			v := View{Section: test.section, Now: now}
-			if err := s.pg.dashboardPage(context.Background(), &v, q); err != nil {
+			if err := s.pg.dashboardPage(context.Background(), &v, testAdminReadQuery(t, q)); err != nil {
 				t.Fatal(err)
 			}
-			d := buildDashboard(state, now, q)
-			o := buildOperations(state, now, test.section, q)
+			d := buildDashboard(state, now, testAdminReadQuery(t, q))
+			o := buildOperations(state, now, test.section, testAdminReadQuery(t, q))
 			switch test.section {
 			case "overview":
 				if v.Dashboard.Stats != d.Stats || !reflect.DeepEqual(v.Operations.Trend, o.Trend) {
@@ -131,11 +131,11 @@ func TestPostgresOverviewEmptyAndTestOnly(t *testing.T) {
 		state := pgSnapshot(t, s)
 		v := View{Section: "overview", Now: now}
 		q := url.Values{}
-		if err := s.pg.dashboardPage(context.Background(), &v, q); err != nil {
+		if err := s.pg.dashboardPage(context.Background(), &v, testAdminReadQuery(t, q)); err != nil {
 			t.Fatal(err)
 		}
-		want := buildDashboard(state, now, q)
-		ops := buildOperations(state, now, "overview", q)
+		want := buildDashboard(state, now, testAdminReadQuery(t, q))
+		ops := buildOperations(state, now, "overview", testAdminReadQuery(t, q))
 		if v.Dashboard.Stats != want.Stats || !reflect.DeepEqual(v.Operations.Trend, ops.Trend) {
 			t.Fatalf("overview empty/test-only parity failed: got=%+v want=%+v", v.Dashboard.Stats, want.Stats)
 		}
@@ -160,8 +160,8 @@ func TestPostgresUnfilteredOrderCountAndPage(t *testing.T) {
 		for _, raw := range []string{"", "1", "2", "3", "99", "0", "-1", "invalid", "9999999999999999999999999999999"} {
 			q := url.Values{"op": {raw}}
 			v := View{Section:"orders", Now:now}
-			if err := s.pg.dashboardPage(context.Background(), &v, q); err != nil { t.Fatal(raw,err) }
-			want := buildOperations(state, now, "orders", q)
+			if err := s.pg.dashboardPage(context.Background(), &v, testAdminReadQuery(t, q)); err != nil { t.Fatal(raw,err) }
+			want := buildOperations(state, now, "orders", testAdminReadQuery(t, q))
 			got := v.Operations
 			if got.Count != want.Count || got.Page != want.Page || got.Pages != want.Pages ||
 				got.Prev != want.Prev || got.Next != want.Next || !reflect.DeepEqual(got.Orders,want.Orders) {
@@ -181,6 +181,19 @@ func TestPostgresServerDashboardScale(t *testing.T) {
 	const readers = 16
 	const perSection = 32
 	sections := []string{"overview", "cards", "orders", "devices", "audit"}
+	queries := make([]adminReadQuery, len(sections))
+	for i, section := range sections {
+		query := url.Values{"view": {section}}
+		switch section {
+		case "orders", "devices":
+			query.Set("op", "5")
+		case "audit":
+			query.Set("ap", "5")
+		case "cards":
+			query.Set("page", "5")
+		}
+		queries[i] = testAdminReadQuery(t, query)
+	}
 	for _, size := range []int{10_000, 100_000} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			s, _ := postgresFixture(t)
@@ -256,10 +269,10 @@ func TestPostgresServerDashboardScale(t *testing.T) {
 				go func(worker int) {
 					defer wg.Done()
 					for i := worker; i < count; i += readers {
-						view := View{Section: sections[i%len(sections)], Now: now}
-						query := url.Values{"page": {"5"}, "op": {"5"}, "ap": {"5"}}
+						sectionIndex := i % len(sections)
+						view := View{Section: sections[sectionIndex], Now: now}
 						start := time.Now()
-						err := s.pg.dashboardPage(context.Background(), &view, query)
+						err := s.pg.dashboardPage(context.Background(), &view, queries[sectionIndex])
 						durations[i] = time.Since(start)
 						if err == nil {
 							switch view.Section {

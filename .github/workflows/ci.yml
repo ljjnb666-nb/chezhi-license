@@ -116,8 +116,19 @@ jobs:
           retention-days: 14
           if-no-files-found: error
   compose-service-images:
+    name: ${{ matrix.job }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - job: compose-service-images
+            storage: default
+          - job: compose-service-images (readonly)
+            storage: readonly
+          - job: compose-service-images (drafts)
+            storage: drafts
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -155,6 +166,8 @@ jobs:
       - name: Build independent browser proxy for hosted end-to-end fixture
         run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/chezhi-private-browser-proxy" ./migration/linux/private-browser-proxy
       - name: Real fresh V12 origin and V2 gateway integration
+        env:
+          CHEZHI_HOSTED_RELEASE_STORAGE: ${{ matrix.storage }}
         run: bash migration/linux/test-v12-container.sh
   go:
     name: Go regression (${{ matrix.os }}, Go ${{ matrix.go }})
@@ -504,7 +517,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/cloud-ui-fixtures" "$RUNNER_TEMP/cloud-ui-evidence"
           CGO_ENABLED=0 go build -tags cloud_admin_ui -trimpath -o bin/chezhi-cloud-ui-linux-amd64 ./cmd/chezhi-server
-          CHEZHI_UI_FIXTURE_DIR="$RUNNER_TEMP/cloud-ui-fixtures" go test -tags cloud_admin_ui -run '^(TestAdminUIAcceptanceFixtures|TestCloudAdminUIEdition|TestCloudBrowserLocalization|TestCloudAdvancedOpsUI|TestCloudOpsEntryContract|TestOpsOwnerSessionBoundary|TestAdminSectionsAndIssuedKeyIsolation|TestOperationalUIMode)$' -count=1 ./cmd/chezhi-server
+          CHEZHI_UI_FIXTURE_DIR="$RUNNER_TEMP/cloud-ui-fixtures" go test -tags cloud_admin_ui -count=1 ./...
           timeout 300s .ci-venv/bin/python tests/http/admin_ui_acceptance.py ./bin/chezhi-cloud-ui-linux-amd64 "$RUNNER_TEMP/cloud-ui-fixtures" "$RUNNER_TEMP/cloud-ui-evidence" --cloud
       - name: Actual host resource publish and non-writable Go reader
         run: |

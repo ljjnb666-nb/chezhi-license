@@ -18,8 +18,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 )
@@ -55,7 +57,7 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if host == "" { host = edgeHost }
 	w.Header().Set("Cache-Control", "private, no-store, max-age=0")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if r.TLS == nil || r.Host != host || !allowedRoute(r) {
+	if r.TLS == nil || r.Host != host || !allowedRoute(r, g.privateVerify != nil) {
 		http.NotFound(w, r)
 		return
 	}
@@ -113,7 +115,7 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.proxy.ServeHTTP(w, r)
 }
 
-func allowedRoute(r *http.Request) bool {
+func allowedRoute(r *http.Request, private bool) bool {
 	if r.URL.IsAbs() || r.URL.EscapedPath() != r.URL.Path || r.URL.ForceQuery ||
 		len(r.URL.RawQuery) > 1024 || (r.Method != http.MethodGet && r.Method != http.MethodPost) {
 		return false
@@ -124,6 +126,8 @@ func allowedRoute(r *http.Request) bool {
 	switch r.URL.Path {
 	case "/login":
 		return true
+	case "/login-ui.js", "/login-brand.webp":
+		return cloudAdminGateway && r.Host != edgeHost && r.Method == http.MethodGet
 	case "/admin-ui.js", "/server.webmanifest", "/admin-preview/activate", "/admin-preview/purchase":
 		return r.Method == http.MethodGet
 	case "/logout", "/logout-all", "/members", "/account/password":
@@ -131,6 +135,25 @@ func allowedRoute(r *http.Request) bool {
 	case "/":
 		args, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
+			return false
+		}
+		if args.Has("card_id") {
+			return r.Method == http.MethodGet && len(args) == 2 &&
+				len(args["view"]) == 1 && args.Get("view") == "cards" &&
+				len(args["card_id"]) == 1 && inspectorCardID.MatchString(args.Get("card_id"))
+		}
+		if hasAuditFilters(args) {
+			return r.Method == http.MethodGet && validAuditFilters(args)
+		}
+		if args.Has("order_exact") {
+			ref := args.Get("order_exact")
+			return r.Method == http.MethodGet && len(args) == 2 && len(args["view"]) == 1 &&
+				args.Get("view") == "orders" && len(args["order_exact"]) == 1 &&
+				validNavigationRef(ref)
+		}
+		if values, present := args["expiring_within"]; present &&
+			(!private || r.Method != http.MethodGet || args.Get("view") != "cards" ||
+				len(values) != 1 || values[0] != "7d") {
 			return false
 		}
 		if args.Get("view") == "client-releases" {
@@ -157,6 +180,9 @@ func allowedRoute(r *http.Request) bool {
 			return true // The origin validates the enumerated filters and owner role.
 		}
 		for name, values := range args {
+			if name == "expiring_within" {
+				continue
+			}
 			if name == "order_ref" {
 				if (args.Get("view") != "" && args.Get("view") != "cards") ||
 					len(values) != 1 || len(values[0]) == 0 || len(values[0]) > 80 ||
@@ -170,6 +196,24 @@ func allowedRoute(r *http.Request) bool {
 			}
 		}
 		view := args.Get("view")
+		if view == "" && args.Has("order_ref") && (args.Has("oq") || args.Has("oc") || args.Has("op")) {
+			return false
+		}
+		if view == "cards" && (args.Has("oq") || args.Has("oc") || args.Has("op")) {
+			if !validNavigationRef(args.Get("order_ref")) || !validCardOrderListContext(args) {
+				return false
+			}
+			if r.Method == http.MethodPost {
+				for name := range args {
+					switch name {
+					case "view", "order_ref", "oq", "oc", "op":
+					default:
+						return false
+					}
+				}
+				return true
+			}
+		}
 		if r.Method == http.MethodPost {
 			return len(args) == 1 && (view == "issue" || view == "cards" || view == "plans" || view == "settings") ||
 				len(args) == 2 && view == "cards" && args.Has("order_ref")
@@ -178,6 +222,29 @@ func allowedRoute(r *http.Request) bool {
 	default:
 		return false
 	}
+}
+
+func validNavigationRef(ref string) bool {
+	return len(ref) > 0 && len(ref) <= 80 && utf8.ValidString(ref) &&
+		strings.TrimSpace(ref) == ref && !strings.ContainsRune(ref, 0)
+}
+
+func validCardOrderListContext(args url.Values) bool {
+	search := args.Get("oq")
+	if len(search) > 80 || !utf8.ValidString(search) || strings.ContainsRune(search, 0) {
+		return false
+	}
+	switch args.Get("oc") {
+	case "", "test", "wechat", "alipay":
+	default:
+		return false
+	}
+	if !args.Has("op") {
+		return true
+	}
+	page := args.Get("op")
+	n, err := strconv.ParseInt(page, 10, 32)
+	return err == nil && n > 0 && strconv.FormatInt(n, 10) == page
 }
 
 func accessVerifier(team, audience, email string) (func(context.Context, string) bool, error) {
@@ -283,7 +350,7 @@ func verifyAccessClaims(issuer, audience, email string, keys oidc.KeySet) func(c
 	}
 }
 
-func sourceProxy(roots *x509.CertPool) *httputil.ReverseProxy {
+func sourceProxy(roots *x509.CertPool, private bool) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 			TLSHandshakeTimeout: 3 * time.Second, ResponseHeaderTimeout: 8 * time.Second, MaxResponseHeaderBytes: 16384},
@@ -293,6 +360,9 @@ func sourceProxy(roots *x509.CertPool) *httputil.ReverseProxy {
 			p.Out.Host = sourceHost
 			// Forward only the application's own cookie and actual browser form headers.
 			p.Out.Header = make(http.Header)
+			if private {
+				p.Out.Header.Set("X-Chezhi-Admin-Capability", "card-expiry-filter")
+			}
 			for _, name := range []string{"Accept", "Accept-Language", "Content-Type"} {
 				if v := p.In.Header.Get(name); v != "" {
 					p.Out.Header.Set(name, v)
@@ -428,7 +498,7 @@ func main() {
 	if privateTLS != nil {
 		tlsConfig = privateTLS
 	}
-	server := &http.Server{Addr: "127.0.0.1:18447", Handler: &gate{host: host, verify: check, privateVerify: privateCheck, proxy: sourceProxy(roots), budget: make(chan struct{}, 4)},
+	server := &http.Server{Addr: "127.0.0.1:18447", Handler: &gate{host: host, verify: check, privateVerify: privateCheck, proxy: sourceProxy(roots, privateCheck != nil), budget: make(chan struct{}, 4)},
 		ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: 16384, TLSConfig: tlsConfig,
 		ErrorLog: log.New(io.Discard, "", 0)}

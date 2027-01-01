@@ -71,6 +71,7 @@ def execute(state_dir,raw,sig,key,operator_pin,expected,*,old_review,new_review,
                 and directory_check() is True and live_trust(copy.deepcopy(ctx),old,new) is True,
                 "monitored_upgrade_live_trust")
         for profile in (old,new):
+            require(m.verify_release_directories(profile) is True,"monitored_upgrade_release_directories")
             base,rendered=render(profile)
             require(m.verify_rendered(profile,base,rendered) is True,"monitored_upgrade_render")
         return True

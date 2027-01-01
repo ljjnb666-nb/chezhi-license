@@ -84,12 +84,13 @@ func (p *postgresStore) readLeaseHistoryPage(ctx context.Context, deployment str
 		query:=`WITH recent AS (
 			SELECT nonce,card_id,device,revision,issued_at,expires_at,actor
 			FROM chezhi_offline_activation.issuance WHERE deployment=$1`
-		args:=[]any{deployment,now.Unix()}
-		if actor!=""{query+=" AND actor=$3";args=append(args,actor)}
+		// The card table and issuance ledger use different time encodings.
+		args:=[]any{deployment,now.Unix(),sqlTime(now)}
+		if actor!=""{query+=" AND actor=$4";args=append(args,actor)}
 		query+=` ORDER BY issued_at DESC,nonce DESC LIMIT 21 OFFSET `+strconv.Itoa((number-1)*leaseHistoryPageSize)+`)
 		SELECT c.prefix,c.ref,r.actor,left(r.device,12),r.revision,r.issued_at,r.expires_at,
 			CASE WHEN c.revoked THEN '卡密已吊销'
-			WHEN c.expires<=$2::numeric THEN '卡密已过期'
+			WHEN c.expires<=$3::numeric THEN '卡密已过期'
 			WHEN r.revision<>c.auth_epoch OR r.device<>c.device THEN '授权版本或绑定已变化'
 			WHEN r.expires_at<=$2 THEN '租约已到期'
 			WHEN r.issued_at>$2 THEN '签发时间异常'

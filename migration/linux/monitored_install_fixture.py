@@ -58,19 +58,25 @@ def prepare_review(root,manifest,images,run,compose,host,operator_pin,settings):
     release,release_sig=sign(dict(schema=v.RELEASE,source_commit=commit,sequence=1,platform="linux/amd64",
         images=release_images,files={n:trust.sha((bundle/n).read_bytes()) for n in v.FILES}),"publisher")
     node=secrets.token_hex(16)
-    raw,sig=sign(dict(schema=m.SCHEMA,scope=m.SCOPE,base_manifest=manifest,node_id=node,
-        host_sha256=host["host_sha256"],release_sha256=trust.sha(release)),"review")
+    profile_data=dict(schema=m.SCHEMA,scope=m.SCOPE,base_manifest=manifest,node_id=node,
+                      host_sha256=host["host_sha256"],release_sha256=trust.sha(release))
+    if settings["release_storage"]:
+        profile_data["release_storage"]=settings["release_storage"]
+    raw,sig=sign(profile_data,"review")
     review=dict(raw=raw,signature=sig,key=keys["review"],review_pin=trust.sha(keys["review"]),
         expected_digest=trust.sha(raw),expected_host=host["host_sha256"],expected_release=trust.sha(release),
         release_raw=release,release_signature=release_sig,publisher_key=keys["publisher"],
         publisher_pin=trust.sha(keys["publisher"]),commit=commit,minimum_sequence=1,root=bundle,
         operator_pin=operator_pin,custody_pin=trust.sha(keys["custody"]))
     profile=m.verify(**review)
-    settings["env"].update(monitoring.expected_env(node,manifest["deployment_id"],profile.manifest_sha256))
+    require(profile.data.get("release_storage")==settings["release_storage"],
+            "monitored_fixture_signed_release_mode")
+    settings["env"].update({k:val for k,val in profile.environment().items() if k in (*monitoring.ENV_KEYS,m.RELEASE_ENV)})
     # Compare actual rendered base and candidate. Both use the reviewed
     # source bytes; local CI tags are bound separately by the fixture.
     original=list(compose)
-    compose.extend(["-f",str(bundle/m.OVERLAY)])
+    for overlay in profile.overlays():
+        compose.extend(["-f",str(bundle/overlay)])
     def render():
         return (json.loads(run(original+["config","--format","json"],timeout=15)),
                 json.loads(run(compose+["config","--format","json"],timeout=15)))

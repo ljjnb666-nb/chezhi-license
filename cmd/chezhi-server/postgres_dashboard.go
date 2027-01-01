@@ -17,7 +17,7 @@ const cardStatusSQL = `CASE WHEN c.revoked THEN '已吊销'
 
 // dashboardPage reads at most one page of rows, within the same transaction as
 // its counts. SQL fragments are fixed by the section and user values are bound.
-func (p *postgresStore) dashboardPage(ctx context.Context, v *View, q url.Values) error {
+func (p *postgresStore) dashboardPage(ctx context.Context, v *View, q adminReadQuery) error {
 	return p.transaction(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}, func(ctx context.Context, tx *sql.Tx) error {
 		d, o := dashboardFilters("", q), operationsFilters(q)
 		var err error
@@ -25,13 +25,13 @@ func (p *postgresStore) dashboardPage(ctx context.Context, v *View, q url.Values
 		case "overview":
 			err = p.readOverview(ctx, tx, v.Now, &d, &o)
 		case "cards":
-			err = readCardsPage(ctx, tx, v.Now, &d, q)
+			err = readCardsPage(ctx, tx, v.Now, &d, q.Values)
 		case "orders":
 			err = p.readOrdersPage(ctx, tx, &o, q)
 		case "devices":
 			err = readDevicesPage(ctx, tx, v.Now, &o, q)
 		case "audit":
-			err = readAuditPage(ctx, tx, &d, q)
+			err = readAuditPage(ctx, tx, &d, q.Values)
 		case "settings":
 			if tx.QueryRowContext(ctx, "SELECT qq FROM chezhi_config WHERE singleton").Scan(&d.QQ) != nil {
 				err = errDatabase
@@ -130,10 +130,24 @@ const cardSearchSQL = ` AND ($3='' OR strpos(lower(c.prefix COLLATE "pg_c_utf8")
     OR strpos(lower(c.ref COLLATE "pg_c_utf8"),$3)>0)`
 
 func readCardsPage(ctx context.Context, tx *sql.Tx, now time.Time, d *Dashboard, q url.Values) error {
+	window := expiryWindowAt(now)
+	if d.InspectorCardID != "" {
+		if tx.QueryRowContext(ctx, "SELECT count(*) FROM chezhi_cards").Scan(&d.Stats.Total) != nil {
+			return errDatabase
+		}
+		cards, err := queryCards(ctx, tx, " WHERE c.id=$1", d.InspectorCardID)
+		d.Cards, d.Count, d.Page, d.Pages = cardPageRows(cards, window), len(cards), 1, 1
+		return err
+	}
 	const from = ` FROM chezhi_cards c JOIN chezhi_orders o USING(ref)`
-	const filter = ` WHERE ($2='' OR ` + cardStatusSQL + `=$2)` + cardSearchSQL + ` AND ($4='' OR o.channel=$4) AND ($5='' OR c.ref=$5)`
-	args := []any{sqlTime(now), d.Status, strings.ToLower(d.Q), d.Channel, d.OrderRef}
-	if d.Status == "" && d.Q == "" && d.Channel == "" && d.OrderRef == "" {
+	const filter = ` WHERE ($2='' OR ` + cardStatusSQL + `=$2)` + cardSearchSQL + ` AND ($4='' OR o.channel=$4) AND ($5='' OR c.ref=$5)
+	    AND ($6::numeric IS NULL OR (c.activated IS NOT NULL AND NOT c.revoked AND c.expires>$1::numeric AND c.expires<=$6::numeric))`
+	var cutoff any
+	if d.ExpiringWithin != "" {
+		cutoff = sqlTime(window.end)
+	}
+	args := []any{sqlTime(window.start), d.Status, strings.ToLower(d.Q), d.Channel, d.OrderRef, cutoff}
+	if d.Status == "" && d.Q == "" && d.Channel == "" && d.OrderRef == "" && cutoff == nil {
 		if tx.QueryRowContext(ctx, "SELECT count(*) FROM chezhi_cards").Scan(&d.Count) != nil {
 			return errDatabase
 		}
@@ -142,36 +156,36 @@ func readCardsPage(ctx context.Context, tx *sql.Tx, now time.Time, d *Dashboard,
 		return errDatabase
 	}
 	d.Page, d.Pages = pageNum(q.Get("page"), d.Count)
-	var err error
-	d.Cards, err = queryCards(ctx, tx, filter+" ORDER BY c.position DESC LIMIT 20 OFFSET $6", append(args, (d.Page-1)*20)...)
+	cards, err := queryCards(ctx, tx, filter+" ORDER BY c.position DESC LIMIT 20 OFFSET $7", append(args, (d.Page-1)*20)...)
+	d.Cards = cardPageRows(cards, window)
 	d.addLinks()
 	return err
 }
 
-func readDevicesPage(ctx context.Context, tx *sql.Tx, now time.Time, o *Operations, q url.Values) error {
+func readDevicesPage(ctx context.Context, tx *sql.Tx, now time.Time, o *Operations, q adminReadQuery) error {
 	const filter = ` WHERE c.device<>'' AND ($2='' OR ` + cardStatusSQL + `=$2)` + cardSearchSQL
 	args := []any{sqlTime(now), o.State, strings.ToLower(o.Q)}
 	if tx.QueryRowContext(ctx, "SELECT count(*) FROM chezhi_cards c"+filter, args...).Scan(&o.Count) != nil {
 		return errDatabase
 	}
-	o.Page, o.Pages = pageNum(q.Get("op"), o.Count)
+	o.Page, o.Pages = pageNum(q.order.page, o.Count)
 	cards, err := queryCards(ctx, tx, filter+" ORDER BY c.position DESC LIMIT 20 OFFSET $4", append(args, (o.Page-1)*20)...)
 	if err != nil {
 		return err
 	}
 	for _, c := range cards {
-		o.Devices = append(o.Devices, DeviceRow{Card: c, State: cardStatus(c, now)})
+		o.Devices = append(o.Devices, DeviceRow{Card: newCardPageRow(c), State: cardStatus(c, now)})
 	}
 	o.addLinks("devices")
 	return nil
 }
 
-const orderFilterSQL = ` WHERE ($1='' OR o.channel=$1) AND ($2='' OR strpos(lower(o.ref COLLATE "pg_c_utf8"),$2)>0)`
+const orderFilterSQL = ` WHERE ($1='' OR o.channel=$1) AND ($2='' OR strpos(lower(o.ref COLLATE "pg_c_utf8"),$2)>0) AND ($3='' OR o.ref=$3)`
 const ordersPageSQL = `WITH page AS (
     SELECT o.ref,o.channel,o.created,o.days,o.cents,last_card.position
     FROM chezhi_orders o
     JOIN LATERAL (SELECT c.position FROM chezhi_cards c WHERE c.ref=o.ref ORDER BY c.position DESC LIMIT 1) last_card ON true
-    ` + orderFilterSQL + ` ORDER BY last_card.position DESC LIMIT 20 OFFSET $3
+    ` + orderFilterSQL + ` ORDER BY last_card.position DESC LIMIT 20 OFFSET $4
 )
 SELECT p.ref,p.channel,p.created,p.days,q.cards,q.activated,q.revoked,q.cards::numeric*p.cents
 FROM page p CROSS JOIN LATERAL (
@@ -200,7 +214,7 @@ SELECT t.n,d.ref IS NOT NULL,coalesce(d.ref,''),coalesce(d.channel,''),coalesce(
     coalesce(d.days,0),coalesce(d.cards,0),coalesce(d.activated,0),coalesce(d.revoked,0),coalesce(d.cents,0)
 FROM totals t LEFT JOIN details d ON true ORDER BY d.position DESC`
 
-func (p *postgresStore) readUnfilteredOrdersPage(ctx context.Context, tx *sql.Tx, o *Operations, q url.Values) error {
+func (p *postgresStore) readUnfilteredOrdersPage(ctx context.Context, tx *sql.Tx, o *Operations, q adminReadQuery) error {
 	query, err := p.dashboardQuery(ordersUnfilteredPageSQL, projectionOrders)
 	if err != nil {
 		return err
@@ -229,21 +243,22 @@ func (p *postgresStore) readUnfilteredOrdersPage(ctx context.Context, tx *sql.Tx
 		o.Orders = append(o.Orders, order)
 	}
 	if rows.Err() != nil || !seen { return errDatabase }
-	o.Page, o.Pages = pageNum(q.Get("op"), o.Count)
+	o.HasAnyOrders = o.Count > 0
+	o.Page, o.Pages = pageNum(q.order.page, o.Count)
 	o.addLinks("orders")
 	return nil
 }
 
-func (p *postgresStore) readOrdersPage(ctx context.Context, tx *sql.Tx, o *Operations, q url.Values) error {
-	if o.Channel == "" && o.Q == "" {
+func (p *postgresStore) readOrdersPage(ctx context.Context, tx *sql.Tx, o *Operations, q adminReadQuery) error {
+	if o.Channel == "" && o.Q == "" && o.ExactOrderRef == "" {
 		return p.readUnfilteredOrdersPage(ctx, tx, o, q)
 	}
-	args := []any{o.Channel, strings.ToLower(o.Q)}
+	args := []any{o.Channel, strings.ToLower(o.Q), o.ExactOrderRef}
 	if tx.QueryRowContext(ctx, "SELECT count(*) FROM chezhi_orders o"+orderFilterSQL+
 		" AND EXISTS (SELECT 1 FROM chezhi_cards c WHERE c.ref=o.ref)", args...).Scan(&o.Count) != nil {
 		return errDatabase
 	}
-	o.Page, o.Pages = pageNum(q.Get("op"), o.Count)
+	o.Page, o.Pages = pageNum(q.order.page, o.Count)
 	rows, err := tx.QueryContext(ctx, ordersPageSQL, append(args, (o.Page-1)*20)...)
 	if err != nil {
 		return errDatabase
@@ -264,17 +279,38 @@ func (p *postgresStore) readOrdersPage(ctx context.Context, tx *sql.Tx, o *Opera
 	if rows.Err() != nil {
 		return errDatabase
 	}
+	o.HasAnyOrders = o.Count > 0
+	if !o.HasAnyOrders && tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT FROM chezhi_cards)").Scan(&o.HasAnyOrders) != nil {
+		return errDatabase
+	}
 	o.addLinks("orders")
 	return nil
 }
 
 func readAuditPage(ctx context.Context, tx *sql.Tx, d *Dashboard, q url.Values) error {
-	if tx.QueryRowContext(ctx, "SELECT count(*) FROM chezhi_audit").Scan(&d.AuditCount) != nil {
+	filter := ""
+	var args []any
+	if f := d.AuditFilter; f.Active() {
+		filter = ` WHERE ($1='' OR actor=$1) AND ($2='' OR action=$2) AND ($3='' OR card_id=$3)
+			AND ($4='' OR EXISTS (SELECT FROM chezhi_cards c WHERE c.id=chezhi_audit.card_id AND c.ref=$4))
+			AND ($5::numeric IS NULL OR occurred >= $5::numeric)
+			AND ($6::numeric IS NULL OR occurred < $6::numeric)`
+		var start, end any
+		if !f.start.IsZero() {
+			start = sqlTime(f.start)
+		}
+		if !f.end.IsZero() {
+			end = sqlTime(f.end)
+		}
+		args = []any{f.Actor, f.Action, f.CardID, f.OrderRef, start, end}
+	}
+	if tx.QueryRowContext(ctx, "SELECT count(*) FROM chezhi_audit"+filter, args...).Scan(&d.AuditCount) != nil {
 		return errDatabase
 	}
 	d.AuditPage, d.AuditPages = pageNum(q.Get("ap"), d.AuditCount)
 	var err error
-	d.Audits, err = queryAudit(ctx, tx, " ORDER BY position DESC LIMIT 20 OFFSET $1", (d.AuditPage-1)*20)
+	offset := " ORDER BY position DESC LIMIT 20 OFFSET $" + strconv.Itoa(len(args)+1)
+	d.Audits, err = queryAudit(ctx, tx, filter+offset, append(args, (d.AuditPage-1)*20)...)
 	d.addLinks()
 	return err
 }

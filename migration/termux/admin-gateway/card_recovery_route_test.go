@@ -16,6 +16,6 @@ func TestCardRecoveryRouteExactPostOnly(t *testing.T) {
 		{http.MethodPost,"/login?view=card-reveal",false},
 	}{
 		r:=httptest.NewRequest(tc.method,tc.path,nil)
-		if allowedRoute(r)!=tc.want {t.Fatalf("route mismatch: %s %s",tc.method,tc.path)}
+		if allowedRoute(r, false)!=tc.want {t.Fatalf("route mismatch: %s %s",tc.method,tc.path)}
 	}
 }

@@ -16,7 +16,7 @@ func TestAdminUIAcceptanceFixtures(t *testing.T) {
 	root:=os.Getenv("CHEZHI_UI_FIXTURE_DIR")
 	now:=time.Date(2026,1,1,8,0,0,0,time.UTC)
 	base:=View{Production:true,OwnerConfigured:true,Principal:Principal{Name:"admin",Role:"owner",OwnerConfigured:true},
-		CSRF:"ui-fixture-not-a-token",Now:now,Plans:defaultPlans(),OfflineIssuance:true,LeaseHistoryEnabled:true}
+		CSRF:"ui-fixture-not-a-token",Now:now,Plans:defaultPlans(),OfflineIssuance:true,LeaseHistoryEnabled:true, CardExpiryFilterEnabled:true}
 	base.Dashboard.QQ="----------"
 	base.Operations.Trend=emptyTrend(now)
 	save:=func(name string,b *bytes.Buffer){
@@ -84,9 +84,9 @@ func TestAdminUIAcceptanceFixtures(t *testing.T) {
 	// reveal endpoint is tested independently against PostgreSQL.
 	for _,role:=range []string{"owner","viewer"}{
 		v:=base;v.Section="cards";v.Production=false;v.CardRecoveryEnabled=role=="owner";v.Principal.Role=role
-		v.Dashboard=Dashboard{Cards:[]Card{
-			{ID:strings.Repeat("a",24),Prefix:"ABCDE",Days:30,SaleRef:"fixture-order",Created:now},
-			{ID:strings.Repeat("b",24),Prefix:"FGHJK",Days:30,SaleRef:"fixture-revoked",Created:now,Revoked:true},
+		v.Dashboard=Dashboard{Cards:[]cardPageRow{
+			newCardPageRow(Card{ID:strings.Repeat("a",24),Prefix:"ABCDE",Days:30,SaleRef:"fixture-order",Created:now}),
+			newCardPageRow(Card{ID:strings.Repeat("b",24),Prefix:"FGHJK",Days:30,SaleRef:"fixture-revoked",Created:now,Revoked:true}),
 		},Count:2,Page:1,Pages:1,Stats:Stats{Total:2,Unused:1,Revoked:1}}
 		var rendered bytes.Buffer
 		if err:=page.Execute(&rendered,v);err!=nil{t.Fatal(err)}

@@ -20,17 +20,32 @@ import (
 const selfSignedReleaseDir = ".chezhi-client-updates-self-signed"
 
 type clientReleaseView struct {
-	Channel  string
-	State    string
-	Sequence uint64
-	Expires  string
-	Digest   string
-	Warning  string
-	Active   bool
-	Release  *updatefeed.Release
-	Draft    *releaseDraft
-	Outcomes *releaseOutcomeReport
-	History  *releaseHistory
+	clientVersionCatalogView
+	releaseSourceDiagnostic
+	Channel                     string
+	State                       string
+	Status                      string
+	Warning                     string
+	Active                      bool
+	Draft                       *releaseDraft
+	DraftEnabled, ReviewEnabled bool
+	Outcomes                    *releaseOutcomeReport
+	History                     *releaseHistory
+}
+
+func (row clientReleaseView) Catalog() *clientVersionCatalogView {
+	if row.Sequence == 0 {
+		return nil
+	}
+	return &row.clientVersionCatalogView
+}
+
+func (row clientReleaseView) HistoryURL() string {
+	return releaseHistoryEntryURL(row.Channel)
+}
+
+func (row clientReleaseView) HistoryAnchor() string {
+	return releaseHistoryAnchor(row.Channel)
 }
 
 func clientReleaseRoot() string {
@@ -53,7 +68,7 @@ type releaseCatalogTrust struct {
 func loadReleaseCatalogTrust(root string) releaseCatalogTrust {
 	keys, _ := updatefeed.ParsePublicKeys(readReleaseFile(root, "catalog-public-key.hex", 1024))
 	trust := releaseCatalogTrust{schema: updatefeed.Schema, keys: keys}
-	if filepath.Base(root) == selfSignedReleaseDir {
+	if filepath.Base(root) == selfSignedReleaseDir || root == cloudReleaseInputs {
 		trust.schema = updatefeed.SelfSignedSchema
 		trust.packages, _ = updatefeed.ParsePublicKeys(readReleaseFile(root, "setup-public-key.hex", 1024))
 		for _, key := range trust.packages {
@@ -87,48 +102,89 @@ func (w Web) serveClientReleases(rw http.ResponseWriter, r *http.Request, who Pr
 		browserError(rw, r, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	channel,number,ok:=releaseHistoryQuery(r.URL.RawQuery)
-	if !ok || r.URL.ForceQuery || r.URL.RawPath!="" {
+	channel, number, ok := releaseHistoryQuery(r.URL.RawQuery)
+	if !ok || r.URL.ForceQuery || r.URL.RawPath != "" {
 		http.NotFound(rw, r)
 		return
 	}
-	var entries []clientReleaseView
-	if root := clientReleaseRoot(); root != "" {
-		entries = clientReleaseEntriesPage(root, time.Now(),channel,number)
-	}
+	storage := configuredReleaseStorage()
+	entries := releaseStorageEntries(storage, time.Now(), channel, number)
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
 	rw.Header().Set("Content-Security-Policy", adminWorkspaceCSP)
-	_ = page.Execute(rw, View{Production: productionUI(r), LeaseHistoryEnabled:w.leaseHistoryEnabled(r), OfflineIssuance:w.offlineIssuanceNav(r,who.Role), Section: "client-releases", Principal: who, ClientReleases: entries, CSRF: w.csrf})
+	_ = page.Execute(rw, View{
+		Production:          productionUI(r),
+		LeaseHistoryEnabled: w.leaseHistoryEnabled(r),
+		OfflineIssuance:     w.offlineIssuanceNav(r, who.Role),
+		Section:             "client-releases",
+		Principal:           who,
+		ClientReleases:      entries,
+		ClientVersionGroups: clientVersionGroups(entries),
+		CSRF:                w.csrf,
+	})
 }
 
-func releaseHistoryQuery(raw string)(string,int,bool){
-	if raw=="view=client-releases"{return "",1,true}
-	parts:=strings.Split(raw,"&")
-	if len(parts)!=3||parts[0]!="view=client-releases"||!strings.HasPrefix(parts[1],"history=")||!strings.HasPrefix(parts[2],"page="){return "",0,false}
-	channel:=strings.TrimPrefix(parts[1],"history=")
-	value:=strings.TrimPrefix(parts[2],"page=")
-	n,err:=strconv.Atoi(value)
-	if (channel!="stable"&&channel!="internal")||err!=nil||n<1||n>10000||strconv.Itoa(n)!=value{return "",0,false}
-	return channel,n,true
+func releaseHistoryQuery(raw string) (string, int, bool) {
+	if raw == "view=client-releases" {
+		return "", 1, true
+	}
+	parts := strings.Split(raw, "&")
+	if len(parts) != 3 || parts[0] != "view=client-releases" || !strings.HasPrefix(parts[1], "history=") || !strings.HasPrefix(parts[2], "page=") {
+		return "", 0, false
+	}
+	channel := strings.TrimPrefix(parts[1], "history=")
+	value := strings.TrimPrefix(parts[2], "page=")
+	n, err := strconv.Atoi(value)
+	if (channel != "stable" && channel != "internal") || err != nil || n < 1 || n > 10000 || strconv.Itoa(n) != value {
+		return "", 0, false
+	}
+	return channel, n, true
 }
 
 func clientReleaseEntries(root string, now time.Time) []clientReleaseView {
-	return clientReleaseEntriesPage(root,now,"",1)
+	return clientReleaseEntriesPage(root, now, "", 1)
 }
 
-func clientReleaseEntriesPage(root string,now time.Time,selected string,number int) []clientReleaseView {
+func clientReleaseEntriesPage(root string, now time.Time, selected string, number int) []clientReleaseView {
+	return releaseStorageEntries(legacyReleaseStorage(root), now, selected, number)
+}
+
+func releaseStorageEntries(storage releaseStorage, now time.Time, selected string, number int) []clientReleaseView {
+	if storage.input == "" && !storage.managed {
+		return nil
+	}
 	var result []clientReleaseView
+	root := storage.input
 	trust := loadReleaseCatalogTrust(root)
+	writable := storage.writable()
 	for _, channel := range []string{"stable", "internal"} {
-		raw, sig := managedReleaseFiles(root, channel)
+		raw, sig, source := managedReleaseInput(root, channel)
 		row := managedReleaseWithTrust(channel, trust, raw, sig, now)
+		if row.Status == "no_verified_catalog" {
+			if source == "" && (len(trust.keys) == 0 || trust.schema == updatefeed.SelfSignedSchema && len(trust.packages) == 0) {
+				source = "source_incomplete"
+			}
+			if source != "" {
+				row.releaseSourceDiagnostic = releaseSource(source)
+			}
+			if storage.managed && (root == "" || !privateReleaseDirectory(root)) {
+				row.Status, row.State = "source_unavailable", "版本来源不可用"
+			} else if storage.managed && source == "source_empty" {
+				row.Status, row.State = "source_empty", "该渠道尚无签名清单"
+			}
+		}
 		row.Outcomes = readReleaseOutcomes(root, channel, now)
-		historyPage:=1
-		if selected==channel{historyPage=number}
-		row.History = readClientReleaseHistoryPage(root, channel, now,historyPage)
-		if draft, err := readReleaseDraft(root, channel); err == nil {
-			row.Draft = &draft
+		historyPage := 1
+		if selected == channel {
+			historyPage = number
+		}
+		if storage.drafts != "" {
+			row.History = readReleaseHistoryFrom(storage.drafts, root, channel, now, historyPage)
+			if draft, err := readReleaseDraft(storage.drafts, channel); err == nil && writable {
+				row.Draft = &draft
+				row.DraftEnabled = true
+				row.ReviewEnabled = row.Active && draft.Revision > 0 && (!storage.managed || reviewInputsReady(root, trust))
+			}
 		}
 		result = append(result, row)
 	}
@@ -136,19 +192,46 @@ func clientReleaseEntriesPage(root string,now time.Time,selected string,number i
 }
 
 func managedReleaseFiles(root, channel string) ([]byte, []byte) {
-	name := channel + ".envelope.json"
-	if _, err := os.Lstat(filepath.Join(root, name)); os.IsNotExist(err) {
-		return readReleaseFile(root, channel+".json", updatefeed.MaxFeed),
-			readReleaseFile(root, channel+".sig", ed25519.SignatureSize)
+	raw, sig, _ := managedReleaseInput(root, channel)
+	return raw, sig
+}
+
+func managedReleaseInput(root, channel string) ([]byte, []byte, string) {
+	if root == "" {
+		return nil, nil, "source_unconfigured"
+	}
+	if !privateReleaseDirectory(root) {
+		return nil, nil, "source_unavailable"
+	}
+	data, state := readReleaseInput(root, channel+".envelope.json", 48<<10)
+	if state == releaseFileMissing {
+		raw, catalogState := readReleaseInput(root, channel+".json", updatefeed.MaxFeed)
+		sig, signatureState := readReleaseInput(root, channel+".sig", ed25519.SignatureSize)
+		switch {
+		case catalogState == releaseFileMissing && signatureState == releaseFileMissing:
+			return nil, nil, "source_empty"
+		case catalogState == releaseFileUnavailable || signatureState == releaseFileUnavailable:
+			return nil, nil, "source_unavailable"
+		case len(raw) == 0 || len(sig) == 0:
+			return raw, sig, "source_incomplete"
+		default:
+			return raw, sig, ""
+		}
+	}
+	if state == releaseFileUnavailable {
+		return nil, nil, "source_unavailable"
 	}
 	var envelope struct {
 		Catalog   []byte `json:"catalog"`
 		Signature []byte `json:"signature"`
 	}
-	if err := json.Unmarshal(readReleaseFile(root, name, 48<<10), &envelope); err != nil {
-		return nil, nil
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return nil, nil, "source_unverified"
 	}
-	return envelope.Catalog, envelope.Signature
+	if len(envelope.Catalog) == 0 || len(envelope.Signature) == 0 {
+		return envelope.Catalog, envelope.Signature, "source_incomplete"
+	}
+	return envelope.Catalog, envelope.Signature, ""
 }
 
 func managedReleaseView(channel string, keys []ed25519.PublicKey, raw, sig []byte, now time.Time) clientReleaseView {
@@ -156,7 +239,8 @@ func managedReleaseView(channel string, keys []ed25519.PublicKey, raw, sig []byt
 }
 
 func managedReleaseWithTrust(channel string, trust releaseCatalogTrust, raw, sig []byte, now time.Time) clientReleaseView {
-	row := clientReleaseView{Channel: channel, State: "无有效签名清单"}
+	row := clientReleaseView{Channel: channel, State: "无有效签名清单", Status: "no_verified_catalog",
+		releaseSourceDiagnostic: releaseSource("source_unverified")}
 	catalog, checkpoint, err := trust.accept(raw, sig, channel, now)
 	if err != nil {
 		// Expired input may only be attributed to the owner after validating
@@ -170,16 +254,21 @@ func managedReleaseWithTrust(channel string, trust releaseCatalogTrust, raw, sig
 			return row
 		}
 		row.State = "签名清单已过期"
+		row.Status = "expired"
 		row.Warning = "请离线续签并重新审批发布"
 	} else if catalog.Release == nil {
 		row.State = "签名清单已暂停提供更新"
+		row.Status = "withdrawn"
 	} else {
 		row.State = "有有效签名清单"
+		row.Status = "valid"
 	}
 	if now.Before(catalog.Expires) && catalog.Expires.Sub(now) <= 24*time.Hour {
 		row.Warning = "签名清单将在 24 小时内到期"
 	}
+	row.releaseSourceDiagnostic = releaseSource(row.Status)
 	row.Sequence = catalog.Sequence
+	row.IssuedAt = catalog.Issued.UTC()
 	row.Active = now.Before(catalog.Expires)
 	row.Expires = catalog.Expires.UTC().Format(time.RFC3339)
 	row.Digest = checkpoint.CatalogSHA256
@@ -187,28 +276,43 @@ func managedReleaseWithTrust(channel string, trust releaseCatalogTrust, raw, sig
 	return row
 }
 
+type releaseFileState uint8
+
+const (
+	releaseFilePresent releaseFileState = iota
+	releaseFileMissing
+	releaseFileUnavailable
+)
+
 func readReleaseFile(root, name string, limit int64) []byte {
-	parent, err := os.Lstat(root)
-	if err != nil || !parent.IsDir() || parent.Mode().Perm()&0077 != 0 {
-		return nil
+	data, _ := readReleaseInput(root, name, limit)
+	return data
+}
+
+func readReleaseInput(root, name string, limit int64) ([]byte, releaseFileState) {
+	if !privateReleaseDirectory(root) {
+		return nil, releaseFileUnavailable
 	}
 	path := filepath.Join(root, name)
 	stat, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, releaseFileMissing
+	}
 	if err != nil || !stat.Mode().IsRegular() || stat.Mode().Perm()&0077 != 0 || stat.Size() > limit {
-		return nil
+		return nil, releaseFileUnavailable
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, releaseFileUnavailable
 	}
 	defer f.Close()
 	opened, err := f.Stat()
 	if err != nil || !os.SameFile(stat, opened) {
-		return nil
+		return nil, releaseFileUnavailable
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || int64(len(data)) > limit {
-		return nil
+		return nil, releaseFileUnavailable
 	}
-	return data
+	return data, releaseFilePresent
 }

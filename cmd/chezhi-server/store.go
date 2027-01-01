@@ -302,16 +302,20 @@ func (s *Store) setQQContext(ctx context.Context, q string, actors ...string) er
 	})
 }
 func cardStatus(c Card, now time.Time) string {
-	if c.Revoked {
+	return cardStatusAt(c.Revoked, c.Activated != nil, c.Device != "", c.Expires, now)
+}
+
+func cardStatusAt(revoked, activated, hasDevice bool, expires *time.Time, now time.Time) string {
+	if revoked {
 		return "已吊销"
 	}
-	if c.Expires != nil && !now.Before(*c.Expires) {
+	if expires != nil && !now.Before(*expires) {
 		return "已过期"
 	}
-	if c.Activated == nil {
+	if !activated {
 		return "未激活"
 	}
-	if c.Device == "" {
+	if !hasDevice {
 		return "已解绑"
 	}
 	return "已激活"

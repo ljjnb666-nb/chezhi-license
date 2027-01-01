@@ -51,7 +51,7 @@ func TestMemberPermissionsAndRevocation(t *testing.T) {
 	for _, c := range []*http.Cookie{op, viewer} {
 		for _, section := range []string{"overview", "cards", "orders", "devices", "account"} {
 			rr := call("GET", "/?view="+section, nil, c)
-			if rr.Code != 200 || !strings.HasSuffix(rr.Body.String(), "</html>\n") {
+			if rr.Code != 200 || !strings.HasSuffix(strings.TrimSpace(rr.Body.String()), "</html>") {
 				t.Fatal("read", section, rr.Code, rr.Body.String()[max(0, rr.Body.Len()-150):])
 			}
 		}

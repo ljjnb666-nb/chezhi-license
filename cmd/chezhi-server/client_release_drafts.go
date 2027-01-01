@@ -122,7 +122,7 @@ func appendReleaseDraft(root, channel string, draft releaseDraft) error {
 	return errors.Join(dir.Sync(), dir.Close())
 }
 
-func reviewReleaseDraft(root, channel string, draft *releaseDraft, expected string, withdrawal bool, now time.Time) error {
+func reviewReleaseDraftFrom(root, channel string, draft *releaseDraft, expected string, withdrawal bool, now time.Time, managed bool) error {
 	raw, sig := managedReleaseFiles(root, channel)
 	trust := loadReleaseCatalogTrust(root)
 	catalog, checkpoint, err := trust.accept(raw, sig, channel, now)
@@ -133,27 +133,11 @@ func reviewReleaseDraft(root, channel string, draft *releaseDraft, expected stri
 		r.Policy != draft.Policy || r.RolloutPercent != draft.RolloutPercent || r.MinimumVersion != draft.MinimumVersion) {
 		return errDraftManifest
 	}
-	keyFile := readReleaseFile(root, "approval-key.pem", 1024)
-	defer clear(keyFile)
-	block, tail := pem.Decode(keyFile)
-	if block == nil || block.Type != "PRIVATE KEY" || len(tail) != 0 {
-		return errReviewConfig
-	}
-	defer clear(block.Bytes)
-	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	reviewKey, ok := parsed.(ed25519.PrivateKey)
-	if err != nil || !ok {
+	reviewKey := loadReviewKey(root, trust, managed)
+	if reviewKey == nil {
 		return errReviewConfig
 	}
 	defer clear(reviewKey)
-	reviewPublicKey := reviewKey.Public().(ed25519.PublicKey)
-	for _, keyring := range [][]ed25519.PublicKey{trust.keys, trust.packages} {
-		for _, key := range keyring {
-			if subtle.ConstantTimeCompare(reviewPublicKey, key) == 1 {
-				return errReviewConfig
-			}
-		}
-	}
 	expires := now.Add(24 * time.Hour)
 	if catalog.Expires.Before(expires) {
 		expires = catalog.Expires
@@ -170,7 +154,47 @@ func reviewReleaseDraft(root, channel string, draft *releaseDraft, expected stri
 	return nil
 }
 
+func loadReviewKey(root string, trust releaseCatalogTrust, managed bool) ed25519.PrivateKey {
+	keyFile := readReleaseFile(root, "approval-key.pem", 1024)
+	defer clear(keyFile)
+	block, tail := pem.Decode(keyFile)
+	if block == nil || block.Type != "PRIVATE KEY" || len(tail) != 0 {
+		return nil
+	}
+	defer clear(block.Bytes)
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	reviewKey, ok := parsed.(ed25519.PrivateKey)
+	if err != nil || !ok {
+		return nil
+	}
+	reviewPublicKey := reviewKey.Public().(ed25519.PublicKey)
+	for _, keyring := range [][]ed25519.PublicKey{trust.keys, trust.packages} {
+		for _, key := range keyring {
+			if subtle.ConstantTimeCompare(reviewPublicKey, key) == 1 {
+				clear(reviewKey)
+				return nil
+			}
+		}
+	}
+	if managed && !reviewPublicKey.Equal(releaseAuditPublicKey(root)) {
+		clear(reviewKey)
+		return nil
+	}
+	return reviewKey
+}
+
+func reviewInputsReady(root string, trust releaseCatalogTrust) bool {
+	key := loadReviewKey(root, trust, true)
+	defer clear(key)
+	return key != nil && strings.TrimSpace(string(readReleaseFile(root, "publication-audience.txt", 128))) != ""
+}
+
 func (g *adminGateway) handleReleaseDraft(rw http.ResponseWriter, r *http.Request, session adminSession, root string) {
+	g.handleReleaseDraftStorage(rw, r, session, legacyReleaseStorage(root))
+}
+
+func (g *adminGateway) handleReleaseDraftStorage(rw http.ResponseWriter, r *http.Request, session adminSession, storage releaseStorage) {
+	root := storage.drafts
 	if session.role != "owner" || session.name != "admin" || g.owner == nil {
 		http.Error(rw, "权限不足", http.StatusForbidden)
 		return
@@ -179,7 +203,7 @@ func (g *adminGateway) handleReleaseDraft(rw http.ResponseWriter, r *http.Reques
 		http.Error(rw, "请求方式无效", http.StatusMethodNotAllowed)
 		return
 	}
-	if root == "" {
+	if !storage.writable() {
 		http.Error(rw, "发布配置不可用", http.StatusServiceUnavailable)
 		return
 	}
@@ -243,7 +267,7 @@ func (g *adminGateway) handleReleaseDraft(rw http.ResponseWriter, r *http.Reques
 			return
 		}
 	} else {
-		if err := reviewReleaseDraft(root, channel, &draft, form("manifest_digest"), action == "review-withdrawal", now); errors.Is(err, errReviewConfig) {
+		if err := reviewReleaseDraftFrom(storage.input, channel, &draft, form("manifest_digest"), action == "review-withdrawal", now, storage.managed); errors.Is(err, errReviewConfig) {
 			http.Error(rw, "审核签名配置不可用", http.StatusServiceUnavailable)
 			return
 		} else if err != nil {

@@ -81,13 +81,18 @@ func TestBrowserFormPolicyAndActions(t *testing.T) {
 		}
 	}
 	activate(url.Values{"action": {"validate"}, "key": {key}, "device": {"A"}}, "授权验证成功")
-	activate(url.Values{"action": {"validate"}, "key": {key}, "device": {"B"}}, "device_mismatch")
+	deviceMismatch, revoked := "device_mismatch", "revoked"
+	if cloudBrowserRequest(httptest.NewRequest("GET", base+"/activate", nil)) {
+		deviceMismatch = "卡密已绑定其他设备"
+		revoked = "卡密已吊销"
+	}
+	activate(url.Values{"action": {"validate"}, "key": {key}, "device": {"B"}}, deviceMismatch)
 	post(url.Values{"action": {"qq"}, "qq": {"123456789"}}, "客服配置已保存")
 	id := s.snapshot().Cards[0].ID
 	post(url.Values{"action": {"unbind"}, "id": {id}}, "操作完成")
 	activate(url.Values{"action": {"validate"}, "key": {key}, "device": {"B"}}, "授权验证成功")
 	post(url.Values{"action": {"revoke"}, "id": {id}}, "操作完成")
-	activate(url.Values{"action": {"validate"}, "key": {key}, "device": {"B"}}, "revoked")
+	activate(url.Values{"action": {"validate"}, "key": {key}, "device": {"B"}}, revoked)
 	if len(s.snapshot().Cards) != 1 {
 		t.Fatal("unexpected card count")
 	}

@@ -44,6 +44,8 @@ EXTRA_FILES = ("migration/linux/compose.private-admin-candidate.yml",
                "migration/linux/systemd/chezhi-cloud-runtime-publish.service",
                "migration/linux/systemd/chezhi-cloud-runtime-publish.timer",
                "migration/linux/compose.cloud-monitoring-candidate.yml",
+               "migration/linux/compose.release-readonly-candidate.yml",
+               "migration/linux/compose.release-drafts-candidate.yml",
                "migration/linux/cloud_monitoring_contract.py",
                "migration/linux/systemd/chezhi-cloud-monitoring.conf",
                "migration/linux/monitored_manifest.py",
@@ -52,6 +54,7 @@ EXTRA_FILES = ("migration/linux/compose.private-admin-candidate.yml",
                "migration/linux/monitored_upgrade.py",
                "migration/linux/monitored_activation.py", HELPER)
 FILES = r.FILES + EXTRA_FILES
+LEGACY_FILES = tuple(name for name in FILES if "/compose.release-" not in name)
 PHONE_HOST = "admin.082515.online"
 SAFE_PATH = re.compile(r"/[A-Za-z0-9._/-]+")
 
@@ -172,7 +175,7 @@ def validate_release(raw, commit, sequence):
     require(exact_keys(data, ("schema", "source_commit", "sequence", "platform", "images", "files"))
             and data["schema"] == RELEASE, "private_release_schema")
     require(exact_keys(data["images"], ROLES), "private_release_roles")
-    require(exact_keys(data["files"], FILES) and all(r.match(p.HEX, v) for v in data["files"].values()),
+    require((exact_keys(data["files"], FILES) or exact_keys(data["files"], LEGACY_FILES)) and all(r.match(p.HEX, v) for v in data["files"].values()),
             "private_release_files")
     for item in data["images"].values():
         require(exact_keys(item, ("reference", "image_id")) and r.match(p.IMAGE, item["reference"])
@@ -192,7 +195,7 @@ def verify_bundle(raw, signature, key, expected_key, commit, sequence, root):
     data = validate_release(raw, commit, sequence)
     require(root.is_dir() and root.resolve() == root and p.canonical_path(str(root)),
             "private_release_root")
-    for name in FILES:
+    for name in data["files"]:
         limit = 16<<20 if name == HELPER else 1<<20
         require(r.sha(r.read_regular(root/name, limit)) == data["files"][name],
                 "private_release_file_digest")

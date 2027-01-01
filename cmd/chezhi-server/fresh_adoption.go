@@ -45,7 +45,11 @@ func receipt(name, value string) error {
 	if closed != nil {
 		return closed
 	}
-	dir, err := os.Open("/fresh-state")
+	return syncFreshDirectory("/fresh-state")
+}
+
+func syncFreshDirectory(path string) error {
+	dir, err := os.Open(path)
 	if err != nil {
 		return err
 	}
@@ -60,6 +64,10 @@ func freshAdoption(ctx context.Context, args []string) error {
 	oid, err := strconv.ParseUint(args[1], 10, 32)
 	if err != nil || oid == 0 {
 		return errors.New("invalid database OID")
+	}
+	inputs, err := readFreshSetupInputs()
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 110*time.Second)
 	defer cancel()
@@ -137,9 +145,6 @@ func freshAdoption(ctx context.Context, args []string) error {
 	if err := freshSnapshot(ctx, tx, oid, false); err != nil {
 		return err
 	}
-	if err := migrateInTransaction(ctx, tx); err != nil {
-		return err
-	}
 	var xid string
 	if err := tx.QueryRowContext(ctx, "SELECT pg_current_xact_id()::text").Scan(&xid); err != nil {
 		return err
@@ -147,16 +152,33 @@ func freshAdoption(ctx context.Context, args []string) error {
 	if err := receipt("migration-xid", xid); err != nil {
 		return err
 	}
+	const signingDir = "/fresh-signing"
+	if err := generateSigningKey(signingDir + "/seed"); err != nil {
+		return err
+	}
+	if err := syncFreshDirectory(signingDir); err != nil {
+		return err
+	}
+	private, err := loadSigningKey()
+	if err != nil {
+		return err
+	}
+	public := hex.EncodeToString(private.Public().(ed25519.PublicKey))
+	// Commit all database setup together. The durable seed is available before
+	// any database transaction can commit a policy that refers to it.
+	if err := initializeFreshDatabase(ctx, tx, "chezhi", inputs, public); err != nil {
+		return err
+	}
 	if err := commitPostgresTransaction(tx, &sql.TxOptions{}); err != nil {
+		return err
+	}
+	if err := receipt("private-bootstrap-committed", xid); err != nil {
 		return err
 	}
 	if err := conn.Close(); err != nil {
 		return err
 	}
-	if err := finishFreshSetup(ctx, target); err != nil {
-		return err
-	}
-	if err := receipt("private-bootstrap-committed", xid); err != nil {
+	if err := target.printSigningInfo(ctx); err != nil {
 		return err
 	}
 	if err := target.db.Close(); err != nil {
@@ -165,42 +187,50 @@ func freshAdoption(ctx context.Context, args []string) error {
 	return finishFreshFence(ctx, control.db, oid)
 }
 
-func finishFreshSetup(ctx context.Context, target *postgresStore) error {
+type freshSetupInputs struct {
+	runtimePassword string
+	ownerPassword   string
+	runtimeGrants   string
+}
+
+func readFreshSetupInputs() (freshSetupInputs, error) {
 	pw, err := readProtectedInput("CHEZHI_FRESH_RUNTIME_PASSWORD_FILE", 80)
 	if err != nil || !regexp.MustCompile("^[a-f0-9]{48}$").MatchString(pw) {
-		return errors.New("invalid protected runtime password")
+		return freshSetupInputs{}, errors.New("invalid protected runtime password")
 	}
 	owner, err := readProtectedInput("CHEZHI_OWNER_PASSWORD_FILE", 130)
 	if err != nil {
-		return err
+		return freshSetupInputs{}, err
+	}
+	if !validOwnerPassword(owner) {
+		return freshSetupInputs{}, errors.New("invalid protected owner password")
+	}
+	if os.Getenv("CHEZHI_SIGNING_KEY_FILE") != "/fresh-signing/seed" {
+		return freshSetupInputs{}, errors.New("fresh adoption requires the fixed signing key path")
 	}
 	grants, err := os.ReadFile("/inputs/runtime-grants.sql")
-	if err != nil || len(grants) > 65536 {
-		return errors.New("cannot load signed runtime grants")
+	if err != nil || len(grants) == 0 || len(grants) > 65536 {
+		return freshSetupInputs{}, errors.New("cannot load signed runtime grants")
 	}
-	if err := target.transaction(ctx, &sql.TxOptions{}, func(ctx context.Context, tx *sql.Tx) error {
-		return dbExec(ctx, tx, "CREATE ROLE chezhi_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT NOBYPASSRLS PASSWORD '"+pw+"'; REVOKE CONNECT,TEMPORARY ON DATABASE chezhi FROM PUBLIC; REVOKE CREATE ON SCHEMA public FROM PUBLIC; GRANT CONNECT ON DATABASE chezhi TO chezhi_runtime;"+string(grants))
-	}); err != nil {
+	return freshSetupInputs{runtimePassword: pw, ownerPassword: owner, runtimeGrants: string(grants)}, nil
+}
+
+func initializeFreshDatabase(ctx context.Context, tx *sql.Tx, name string, inputs freshSetupInputs, public string) error {
+	if err := migrateInTransaction(ctx, tx); err != nil {
 		return err
 	}
-	if err := target.offlineSecurity(ctx, "chezhi", "server"); err != nil {
+	database := pq.QuoteIdentifier(name)
+	if err := dbExec(ctx, tx, "CREATE ROLE chezhi_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT NOBYPASSRLS PASSWORD "+pq.QuoteLiteral(inputs.runtimePassword)+
+		"; REVOKE CONNECT,TEMPORARY ON DATABASE "+database+" FROM PUBLIC; REVOKE CREATE ON SCHEMA public FROM PUBLIC; GRANT CONNECT ON DATABASE "+database+" TO chezhi_runtime;"+inputs.runtimeGrants); err != nil {
 		return err
 	}
-	if err := target.initializeOwner(ctx, owner); err != nil {
+	if err := offlineSecurityInTransaction(ctx, tx, name, "server", &offlineSecurityResult{}); err != nil {
 		return err
 	}
-	if err := generateSigningKey("/fresh-signing/seed"); err != nil {
+	if err := initializeOwnerInTransaction(ctx, tx, inputs.ownerPassword); err != nil {
 		return err
 	}
-	private, err := loadSigningKey()
-	if err != nil {
-		return err
-	}
-	public := hex.EncodeToString(private.Public().(ed25519.PublicKey))
-	if err := target.setSigningPolicy(ctx, "chezhi", "none", public); err != nil {
-		return err
-	}
-	return target.printSigningInfo(ctx)
+	return setSigningPolicyInTransaction(ctx, tx, name, "none", public)
 }
 
 func finishFreshFence(ctx context.Context, db *sql.DB, oid uint64) error {

@@ -15,6 +15,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -34,7 +35,7 @@ var purchaseHTML = webassets.PurchaseHTML
 var purchasePage = template.Must(template.New("purchase").Parse(purchaseHTML))
 
 var activationHTML = webassets.ActivationHTML
-var funcs = template.FuncMap{"plan": plan, "when": when, "localTime": localTime, "status": cardStatus, "money": money, "unitMoney": func(c int) string { return money(int64(c)) }, "channel": channelName, "auditLabel": auditLabel, "roleLabel": roleLabel, "viewAllowed": viewAllowed, "actionAllowed": actionAllowed, "cloudReleaseTime": cloudReleaseTime}
+var funcs = template.FuncMap{"plan": plan, "when": when, "localTime": localTime, "status": cardPageStatus, "money": money, "unitMoney": func(c int) string { return money(int64(c)) }, "channel": channelName, "auditLabel": auditLabel, "roleLabel": roleLabel, "viewAllowed": viewAllowed, "actionAllowed": actionAllowed, "cloudReleaseTime": cloudReleaseTime}
 var page = newAdminPage()
 
 func newAdminPage() *template.Template {
@@ -60,6 +61,7 @@ type Web struct {
 }
 type View struct {
 	IssueDraft *issueDraft
+	IssueOrderURL string
 	Dashboard            Dashboard
 	Operations           Operations
 	Section              string
@@ -74,12 +76,14 @@ type View struct {
 	OfflineIssuance      bool
 	OfflinePreview       *offlinePreview
 	CardRecoveryEnabled  bool
+	CardExpiryFilterEnabled bool
 	Production           bool
 	LeaseHistoryEnabled bool
 	LeaseHistory *leaseHistoryView
 	SnapshotUnavailable  bool
 	Ops                  *opsView
 	ClientReleases       []clientReleaseView
+	ClientVersionGroups  []clientVersionGroupView
 }
 
 // Display mode is derived from trusted server configuration, never a
@@ -145,15 +149,38 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		_, _ = rw.Write([]byte(adminJS))
 		return
 	}
-	if r.URL.Path == "/server.webmanifest" || r.URL.Path == "/" && r.URL.Query().Get("view") == "server" {
+	var query url.Values
+	var readQuery adminReadQuery
+	if r.URL.Path == "/" {
+		var err error
+		query, err = url.ParseQuery(r.URL.RawQuery)
+		section := adminSection(query)
+		if (err != nil && (section == "cards" || section == "orders" || section == "audit" || query.Has("card_id") || hasAuditFilter(query))) ||
+			(query.Has(expiringWithinParam) && (r.Method != http.MethodGet || len(query["view"]) != 1 ||
+				query.Get("view") != "cards" || !hasExpiryWindow(query[expiringWithinParam]))) {
+			http.Error(rw, "invalid card query", http.StatusBadRequest)
+			return
+		}
+		if !validInspectorNavigation(r.Method, query) || !validAuditNavigation(r.Method, query) {
+			http.Error(rw, "查询参数无效", http.StatusBadRequest)
+			return
+		}
+		var valid bool
+		readQuery, valid = parseAdminReadQuery(r.Method, query)
+		if !valid {
+			http.Error(rw, "订单查询无效", http.StatusBadRequest)
+			return
+		}
+	}
+	if r.URL.Path == "/server.webmanifest" || query.Get("view") == "server" {
 		w.serveOps(rw, r, View{Section: "server", Principal: principal(r), Now: w.s.now().UTC()}, hasPrincipal)
 		return
 	}
-	if r.URL.Path == "/" && r.URL.Query().Get("view") == "lease-history" {
+	if query.Get("view") == "lease-history" {
 		w.serveLeaseHistory(rw,r,hasPrincipal)
 		return
 	}
-	if r.URL.Path == "/" && r.URL.Query().Get("view") == "client-releases" {
+	if query.Get("view") == "client-releases" {
 		w.serveClientReleases(rw, r, principal(r), hasPrincipal)
 		return
 	}
@@ -166,26 +193,20 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rw.Header().Set("Content-Security-Policy", adminWorkspaceCSP)
-	v := View{Production: productionUI(r), LeaseHistoryEnabled:w.leaseHistoryEnabled(r), OwnerConfigured: principal(r).OwnerConfigured, CSRF: w.csrf, Now: w.s.now().UTC(), Section: adminSection(r.URL.Query()), Principal: principal(r)}
+	v := View{Production: productionUI(r), LeaseHistoryEnabled:w.leaseHistoryEnabled(r), OwnerConfigured: principal(r).OwnerConfigured, CSRF: w.csrf, Now: w.s.now().UTC(), Section: adminSection(query), Principal: principal(r)}
+	v.CardExpiryFilterEnabled = cardExpiryFilterEnabled(r)
 	if settings,ok:=r.Context().Value(serverRequestKey{}).(serverRequest);ok && v.Principal.Role=="owner" && settings.secure {
 		v.OfflineIssuance=w.offlineIssuanceNav(r,v.Principal.Role)
-		v.CardRecoveryEnabled=hasPrincipal && cardRecoveryPreviewAvailable(settings,w.s.pg)
+		v.CardRecoveryEnabled=hasPrincipal && v.Principal.Name=="admin" && cardRecoveryPreviewAvailable(settings,w.s.pg)
 	}
 	if !viewAllowed(v.Principal.Role, v.Section) {
 		http.Error(rw, "权限不足", 403)
 		return
 	}
 	if v.Section == "members" {
-		number, ok := memberPageQuery(r.URL.Query())
+		number, ok := memberPageQuery(query)
 		if !ok { http.Error(rw,"无效分页",http.StatusBadRequest); return }
 		v.MemberPageNumber = number
-	}
-	if r.URL.Query().Has("order_ref") {
-		values := r.URL.Query()["order_ref"]
-		if len(values) != 1 || !validOrderRef(values[0]) {
-			http.Error(rw, "订单编号无效", http.StatusBadRequest)
-			return
-		}
 	}
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(rw, r.Body, 8192)
@@ -205,6 +226,14 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		if !actionAllowed(v.Principal.Role, f("action")) {
 			http.Error(rw, "权限不足", 403)
 			return
+		}
+		if v.Section == "cards" && hasOrderListContext(readQuery.order.returnFilters) {
+			switch f("action") {
+			case "revoke", "unbind", "batch-revoke", "batch-unbind":
+			default:
+				http.Error(rw, "订单查询操作无效", http.StatusBadRequest)
+				return
+			}
 		}
 		var e error
 		switch f("action") {
@@ -237,6 +266,9 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 				v.Message = "已生成，请立即复制卡密。"
 			} else {
 				v.IssueDraft = makeIssueDraft(r.PostForm)
+				if errors.Is(e, errOrderExists) {
+					v.IssueOrderURL = exactOrderURL(strings.TrimSpace(f("sale_ref")))
+				}
 			}
 		case "revoke", "unbind":
 			v.Section = "cards"
@@ -282,15 +314,15 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	var err error
 	if _, shared := r.Context().Value(serverRequestKey{}).(serverRequest); shared {
-		err = w.s.pg.dashboardPage(r.Context(), &v, r.URL.Query())
+		err = w.s.pg.dashboardPage(r.Context(), &v, readQuery)
 	} else {
 		var snapshot State
 		var plans []Plan
 		snapshot, plans, err = w.s.readView(r.Context(), true)
 		if err == nil {
 			v.Plans = plans
-			v.Dashboard = buildDashboard(snapshot, v.Now, r.URL.Query())
-			v.Operations = buildOperations(snapshot, v.Now, v.Section, r.URL.Query())
+			v.Dashboard = buildDashboard(snapshot, v.Now, readQuery)
+			v.Operations = buildOperations(snapshot, v.Now, v.Section, readQuery)
 		}
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -300,6 +332,8 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			rw.WriteHeader(http.StatusServiceUnavailable)
 		}
 	}
+	projectDeviceSummaries(&v)
+	w.projectRecoveryStates(r.Context(), &v)
 	if v.Section == "cards" && v.CardRecoveryEnabled {
 		// Only the isolated owner card page can use the same-origin reveal POST.
 		rw.Header().Set("Content-Security-Policy", adminWorkspaceRevealCSP)
