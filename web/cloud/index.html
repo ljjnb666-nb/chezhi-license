@@ -639,9 +639,9 @@ tbody tr[data-selected="yes"]{background:var(--blue-soft)}
 }
 .source-badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0}
 .source-badge[data-status="valid"]{color:var(--green)}
-.source-badge[data-status="expired"],.source-badge[data-status="source_unavailable"]{color:var(--orange)}
-.source-badge[data-status="withdrawn"],.source-badge[data-status="no_verified_catalog"]{color:var(--red)}
-.source-badge[data-status="source_pending"],.source-badge[data-status="source_empty"]{color:var(--muted)}
+.source-badge[data-status="expired"],.source-badge[data-status="source_unavailable"],.source-badge[data-status="source_incomplete"]{color:var(--orange)}
+.source-badge[data-status="withdrawn"],.source-badge[data-status="no_verified_catalog"],.source-badge[data-status="source_unverified"]{color:var(--red)}
+.source-badge[data-status="source_pending"],.source-badge[data-status="source_empty"],.source-badge[data-status="source_unconfigured"]{color:var(--muted)}
 .source-digest{
   display:block;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   margin-left:auto;
@@ -761,12 +761,12 @@ tbody tr[data-selected="yes"]{background:var(--blue-soft)}
 .card-list tr:has(.card-action-menu[open]){position:relative;z-index:4}
 
 /* Audit action semantic highlight (6px dot + text tone, no left accent bars) */
-.audit-table tbody td:nth-child(3) .adaptive-value[data-audit-tone]{display:inline-flex;align-items:center;gap:6px;font-weight:600}
-.audit-table tbody td:nth-child(3) .adaptive-value[data-audit-tone]::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0}
-.audit-table tbody td:nth-child(3) .adaptive-value[data-audit-tone="danger"]{color:var(--red)}
-.audit-table tbody td:nth-child(3) .adaptive-value[data-audit-tone="ok"]{color:var(--green)}
-.audit-table tbody td:nth-child(3) .adaptive-value[data-audit-tone="warn"]{color:var(--orange)}
-.audit-table tbody td:nth-child(3) .adaptive-value[data-audit-tone="info"]{color:var(--blue)}
+.audit-table tbody tr[data-audit-tone]:not([data-audit-tone=""]) td:nth-child(3) .adaptive-value{display:inline-flex;align-items:center;gap:6px;font-weight:600}
+.audit-table tbody tr[data-audit-tone]:not([data-audit-tone=""]) td:nth-child(3) .adaptive-value::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0}
+.audit-table tbody tr[data-audit-tone="danger"] td:nth-child(3) .adaptive-value{color:var(--red)}
+.audit-table tbody tr[data-audit-tone="ok"] td:nth-child(3) .adaptive-value{color:var(--green)}
+.audit-table tbody tr[data-audit-tone="warn"] td:nth-child(3) .adaptive-value{color:var(--orange)}
+.audit-table tbody tr[data-audit-tone="info"] td:nth-child(3) .adaptive-value{color:var(--blue)}
 .audit-table tbody td:nth-child(4) .adaptive-value{font-variant-numeric:tabular-nums}
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -1353,29 +1353,20 @@ html[data-theme-switching="yes"] *::after{
                 </div>
                 {{else}}
                 {{range .Sources}}
-                <div class="source-card" data-channel="{{.Channel}}" data-source-status="{{.Status}}">
+                <div class="source-card" data-channel="{{.Channel}}" data-source-status="{{.Status}}" data-source-code="{{.SourceCode}}">
                   <div class="source-card-head">
                     <span class="source-card-title">{{.Label}}</span>
-                    <span class="source-badge" data-status="{{.Status}}">{{.State}}</span>
+                    <span class="source-badge" data-status="{{.SourceCode}}">{{.State}}</span>
                   </div>
                   {{if .Warning}}<p class="source-warning" role="status">{{.Warning}}</p>{{end}}
-                  {{if eq .Status "source_pending"}}<p class="channel-empty-note">独立来源待接入，不使用其他通道补空。</p>{{else if eq .Status "source_empty"}}<p class="channel-empty-note">目录为空，尚无发布文件。</p>{{else if eq .Status "source_unavailable"}}<p class="channel-empty-note">版本目录未供给或暂不可用。</p>{{else if eq .Status "no_verified_catalog"}}<p class="channel-empty-note">存在未通过签名或渠道核验的文件，未展示任何未验证版本。</p>{{end}}
+                  {{if .SourceHint}}<p class="channel-empty-note">{{.SourceHint}}</p>{{end}}
                   <dl class="channel-rows">
                     <div><dt>分发状态</dt><dd class="muted">未核验</dd></div>
                     {{if eq .Status "expired"}}<div><dt>清单性质</dt><dd><span class="source-history-tag">历史清单</span></dd></div>{{end}}
-                    {{with .Catalog}}
-                    <div><dt>清单序号</dt><dd class="mono">{{.Sequence}}</dd></div>
-                    <div><dt>签发时间</dt><dd class="mono">{{localTime .IssuedAt}}</dd></div>
-                    <div><dt>到期时间</dt><dd class="mono">{{cloudReleaseTime .Expires}}</dd></div>
-                    <div><dt>清单摘要</dt><dd><span class="mono source-digest" title="{{.Digest}}">{{.Digest}}</span></dd></div>
-                    {{with .Release}}
-                    <div><dt>版本</dt><dd class="mono">{{.Version}}</dd></div>
-                    {{template "cloudReleaseMeta" .}}
-                    {{end}}
-                    {{end}}
+                    {{with .Catalog}}{{template "cloudReleaseMeta" .}}{{end}}
                   </dl>
-                  {{if or (eq .Channel "stable") (eq .Channel "internal")}}
-                  <div class="channel-card-foot"><a href="#release-{{.Channel}}" data-release-history-link="{{.Channel}}">管理草稿与历史 ›</a></div>
+                  {{if .HistoryURL}}
+                  <div class="channel-card-foot"><a href="{{.HistoryURL}}" data-release-history-link="{{.Channel}}">管理草稿与历史 ›</a></div>
                   {{end}}
                 </div>
                 {{end}}
@@ -1389,14 +1380,13 @@ html[data-theme-switching="yes"] *::after{
         <section class="panel"><div class="panel-head"><h2>发布流程</h2></div><div class="panel-body"><p>1. 准备安装包并保存版本草稿　→　2. 导入可信签名清单　→　3. 管理员审核　→　4. 在受信发布工作站完成分发。</p><p class="muted">本页不直接上传安装包或发布更新。签名清单、审批与实际分发需独立核验；没有分发回执不能视为已发布。</p></div></section>
       </div>
       {{end}}
-      {{range .ClientReleases}}<section class="section-stack" id="release-{{.Channel}}" data-release-channel="{{.Channel}}">
+      {{range .ClientReleases}}<section class="section-stack" id="release-{{.Channel}}" data-release-channel="{{.Channel}}" data-source-code="{{.SourceCode}}">
         <div class="page-head"><div><h2>{{if eq .Channel "stable"}}正式版（stable）{{else if eq .Channel "internal"}}内部验收（内部候选）{{else}}未知发布渠道{{end}}</h2><p class="muted">{{if eq .Channel "stable"}}面向正式用户的正式发布版本。{{else if eq .Channel "internal"}}面向内部测试与验收人员的候选版本，非独立先行版渠道。{{end}}</p></div></div>
         <section class="panel"><div class="panel-head"><h3>版本与签名状态</h3></div><div class="panel-body">
           <p>{{if .Release}}清单版本：<strong>{{.Release.Version}}</strong>{{else}}当前没有可展示的已验签发布版本。{{end}}</p>
           <p>{{if .State}}{{.State}}{{else}}签名状态暂不可用{{end}}</p>{{if .Warning}}<p class="error" role="status">{{.Warning}}</p>{{end}}
-          {{if not .Sequence}}<p class="muted">尚未取得有效的签名发布清单。未配置、签名不可信或清单不完整时均不会展示未经验证的版本。</p>{{end}}
-          {{if .Sequence}}<p>清单序号 {{.Sequence}} · 到期时间 {{cloudReleaseTime .Expires}}</p><p>清单 SHA256 <code>{{.Digest}}</code></p>{{end}}
-          {{with .Release}}<dl class="channel-rows" style="margin-top:8px">{{template "cloudReleaseMeta" .}}</dl>{{end}}
+          {{if .SourceHint}}<p class="muted">{{.SourceHint}}</p>{{end}}
+          {{with .Catalog}}<dl class="channel-rows" style="margin-top:8px">{{template "cloudReleaseMeta" .}}</dl>{{end}}
         </div></section>
         <section class="panel"><div class="panel-head"><h3>版本草稿</h3></div><div class="panel-body">{{if and .Draft .DraftEnabled}}
           {{if not .Draft.Revision}}<p class="muted">尚未创建版本草稿。填写以下资料可保存首个草稿；保存不会发布更新。</p>{{end}}
@@ -1425,7 +1415,7 @@ html[data-theme-switching="yes"] *::after{
         <section class="panel"><div class="panel-head"><h3>更新结果</h3>{{with .Outcomes}}<span class="caption">{{.Day}}（协调世界时） · 已导入样本</span>{{end}}</div>
           {{with .Outcomes}}<div class="table-wrap"><table aria-label="已导入的更新结果"><thead><tr><th>操作</th><th>结果或原因</th><th>次数</th></tr></thead><tbody>{{range .Rows}}<tr><td>{{.Action}}</td><td>{{.Result}}</td><td>{{.Count}}</td></tr>{{end}}</tbody></table></div>{{else}}<div class="panel-body"><p class="muted">暂无可信的已导入统计。</p></div>{{end}}
         </section>
-        <section class="panel" data-release-history="{{.Channel}}"><div class="panel-head"><h3>发布审核历史</h3>{{with .History}}<span class="caption">已保留 {{.Retained}} 个修订 · 每页 20 个</span>{{end}}</div>
+        <section class="panel" id="{{.HistoryAnchor}}" data-release-history="{{.Channel}}"><div class="panel-head"><h3>发布审核历史</h3>{{with .History}}<span class="caption">已保留 {{.Retained}} 个修订 · 每页 20 个</span>{{end}}</div>
           {{with .History}}<div class="table-wrap data-list adaptive-list"><table role="table" aria-label="发布审核历史" data-release-history-table="{{$.Channel}}"><thead role="rowgroup"><tr role="row"><th scope="col">修订</th><th scope="col">版本</th><th scope="col">提交</th><th scope="col">操作者</th><th scope="col">记录时间</th><th scope="col">动作</th><th scope="col">清单</th><th scope="col">分发回执</th></tr></thead><tbody role="rowgroup">{{range .Rows}}<tr role="row"><td role="cell"><span class="adaptive-label" aria-hidden="true">修订</span><div class="adaptive-value">{{.Revision}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">版本</span><div class="adaptive-value">{{.Version}}</div></td><td role="cell" class="adaptive-wide"><span class="adaptive-label" aria-hidden="true">提交</span><div class="adaptive-value"><code>{{.Commit}}</code></div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">操作者</span><div class="adaptive-value">{{.Actor}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">记录时间</span><div class="adaptive-value">{{localTime .SavedAt}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">动作</span><div class="adaptive-value">{{.Event}}</div></td><td role="cell" class="adaptive-wide"><span class="adaptive-label" aria-hidden="true">清单</span><div class="adaptive-value">{{if .Digest}}{{.Sequence}} · <code>{{.Digest}}</code>{{else}}—{{end}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">分发回执</span><div class="adaptive-value">{{if .Receipt}}已登记{{else}}—{{end}}</div></td></tr>{{end}}</tbody></table></div>{{if .Skipped}}<p class="muted panel-body">本页 {{.Skipped}} 个修订无法读取。</p>{{end}}<div class="pager"><span>第 {{.Page}} / {{.Pages}} 页</span><div class="pager-links">{{if .Prev}}<a class="button secondary small-btn" href="{{.Prev}}">上一页</a>{{end}}{{if .Next}}<a class="button secondary small-btn" href="{{.Next}}">下一页</a>{{end}}</div></div>{{else}}<div class="panel-body"><p class="muted">暂无修订记录。</p></div>{{end}}
         </section>
       </section>
@@ -1659,7 +1649,7 @@ html[data-theme-switching="yes"] *::after{
 
       {{else if eq .Section "audit"}}
       <div class="page-head"><div><h1>操作日志</h1><p class="muted">共 {{.Dashboard.AuditCount}} 条审计记录</p></div></div>
-      <div class="info-callout" role="note">此处展示普通操作日志（<code>chezhi_audit</code>），不含单张卡密明文查看事件；单卡查看记录写入独立密封审计账本，与普通操作日志分开保存。</div>
+      <div class="info-callout" role="note">此处展示普通操作日志（<code>chezhi_audit</code>）。完整卡密查看记录独立保存，不在此列表中显示。</div>
       <section class="panel">
         <form class="filters audit-filters" method="get" action="/"><input type="hidden" name="view" value="audit">
           <div class="field"><label for="aa">操作者</label><input id="aa" name="aa" maxlength="64" value="{{.Dashboard.AuditFilter.Actor}}" placeholder="精确操作者账号" autocomplete="off"></div>
@@ -1673,7 +1663,7 @@ html[data-theme-switching="yes"] *::after{
         <div class="table-wrap data-list adaptive-list">
           <table role="table" class="audit-table">
             <thead role="rowgroup"><tr role="row"><th scope="col">时间</th><th scope="col">操作者</th><th scope="col">操作</th><th scope="col">关联记录</th></tr></thead>
-            <tbody role="rowgroup">{{range .Dashboard.Audits}}<tr role="row"><td role="cell"><span class="adaptive-label" aria-hidden="true">时间</span><div class="adaptive-value"><time>{{localTime .At}}</time></div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">操作者</span><div class="adaptive-value">{{if and (eq .Actor "user") (eq .Action "bind")}}用户{{else if .Actor}}{{.Actor}}{{else}}历史记录{{end}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value">{{auditLabel .Action}}</div></td><td role="cell" class="adaptive-wide mono"><span class="adaptive-label" aria-hidden="true">关联记录</span><div class="adaptive-value">{{if .CardID}}{{.CardID}}{{else if .Target}}{{.Target}}{{else}}—{{end}}</div></td></tr>{{else}}<tr role="row"><td colspan="4" class="empty">{{if .Dashboard.AuditFilter.Active}}<b>未找到匹配记录</b>可调整筛选条件或 <a href="/?view=audit">清空筛选</a>。{{else}}<b>暂无操作记录</b>发卡和授权管理操作将显示在这里。{{end}}</td></tr>{{end}}</tbody>
+            <tbody role="rowgroup">{{range .Dashboard.Audits}}<tr role="row" data-audit-event="{{.EventCode}}" data-audit-tone="{{.EventTone}}"><td role="cell"><span class="adaptive-label" aria-hidden="true">时间</span><div class="adaptive-value"><time>{{localTime .At}}</time></div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">操作者</span><div class="adaptive-value">{{if and (eq .Actor "user") (eq .Action "bind")}}用户{{else if .Actor}}{{.Actor}}{{else}}历史记录{{end}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value">{{auditLabel .Action}}</div></td><td role="cell" class="adaptive-wide mono"><span class="adaptive-label" aria-hidden="true">关联记录</span><div class="adaptive-value">{{if .CardID}}{{.CardID}}{{else if .Target}}{{.Target}}{{else}}—{{end}}</div></td></tr>{{else}}<tr role="row"><td colspan="4" class="empty">{{if .Dashboard.AuditFilter.Active}}<b>未找到匹配记录</b>可调整筛选条件或 <a href="/?view=audit">清空筛选</a>。{{else}}<b>暂无操作记录</b>发卡和授权管理操作将显示在这里。{{end}}</td></tr>{{end}}</tbody>
           </table>
         </div>
         <div class="pager"><span>第 {{.Dashboard.AuditPage}} / {{.Dashboard.AuditPages}} 页</span><div class="pager-links">{{if .Dashboard.AuditPrev}}<a class="button secondary small-btn" href="{{.Dashboard.AuditPrev}}">上一页</a>{{end}}{{if .Dashboard.AuditNext}}<a class="button secondary small-btn" href="{{.Dashboard.AuditNext}}">下一页</a>{{end}}</div></div>
@@ -1718,12 +1708,12 @@ html[data-theme-switching="yes"] *::after{
 <dialog id="card-reveal-dialog" aria-labelledby="card-reveal-title">
   <h2 id="card-reveal-title">查看完整卡密</h2>
   <div class="reveal-meta" id="card-reveal-meta" hidden><span>目标卡密前缀</span><strong id="card-reveal-prefix" class="mono">—</strong></div>
-  <p class="reveal-audit-note" id="card-reveal-confirm-box"><strong>安全审计提示：</strong>查看完整卡密将写入独立密封审计账本（不显示在普通操作日志中）。请仅在需要交付给对应客户时查看。</p>
+  <p class="reveal-audit-note" id="card-reveal-confirm-box"><strong>安全审计提示：</strong>查看完整卡密将写入独立查看记录（不显示在普通操作日志中）。请仅在需要交付给对应客户时查看。</p>
   <p id="card-reveal-note" role="status" aria-live="polite" hidden></p>
   <div id="card-reveal-value-wrap" hidden>
     <label for="card-reveal-value">完整卡密（关闭后自动清空）</label>
     <textarea id="card-reveal-value" readonly spellcheck="false" autocomplete="off" rows="2"></textarea>
-    <p class="caption" style="margin-top:6px">本次查看已写入独立密封审计账本（不显示在普通操作日志中），请仅交付给对应客户。关闭弹窗、切换卡片或离开页面后将立即清空显示内容。</p>
+    <p class="caption" style="margin-top:6px">本次查看已写入独立查看记录（不显示在普通操作日志中），请仅交付给对应客户。关闭弹窗、切换卡片或离开页面后将立即清空显示内容。</p>
   </div>
   <div class="actions">
     <button type="button" class="secondary" id="card-reveal-close">取消</button>
@@ -1732,4 +1722,4 @@ html[data-theme-switching="yes"] *::after{
   </div>
 </dialog>
 {{end}}
-</body></html>{{- define "issuedKeys"}}<section class="panel keys" id="issue-result"><div class="panel-head"><h2>本次生成的卡密（{{len .Keys}} 张）</h2><span class="pill generated" role="status">已生成</span></div><div class="panel-body"><textarea readonly aria-label="生成卡密">{{range .Keys}}{{.}}&#10;{{end}}</textarea><p class="caption">卡密仅在本次生成后显示，请复制并妥善保管。</p><div class="actions"><span id="copy-feedback" role="status" class="caption"></span><button type="button" id="copy-keys">复制全部</button></div></div></section>{{end}}{{- define "cloudReleaseMeta"}}<div><dt>更新策略</dt><dd>{{if eq .Policy "recommended"}}推荐更新{{else if eq .Policy "normal"}}普通更新{{else}}未知策略{{end}}</dd></div><div><dt>灰度比例</dt><dd class="mono">{{if .RolloutPercent}}{{.RolloutPercent}}%{{else}}100%{{end}}</dd></div>{{if .MinimumVersion}}<div><dt>最低支持版本</dt><dd class="mono">{{.MinimumVersion}}</dd></div>{{end}}<div><dt>构建提交</dt><dd><span class="mono source-digest" title="{{.Commit}}">{{.Commit}}</span></dd></div><div><dt>安装包大小</dt><dd class="mono">{{.Bytes}} 字节</dd></div><div><dt>安装包 SHA256</dt><dd><span class="mono source-digest" title="{{.PackageSHA256}}">{{.PackageSHA256}}</span></dd></div>{{if .Notes}}<div><dt>更新说明</dt><dd><pre class="source-notes">{{.Notes}}</pre></dd></div>{{end}}{{end}}
+</body></html>{{- define "issuedKeys"}}<section class="panel keys" id="issue-result"><div class="panel-head"><h2>本次生成的卡密（{{len .Keys}} 张）</h2><span class="pill generated" role="status">已生成</span></div><div class="panel-body"><textarea readonly aria-label="生成卡密">{{range .Keys}}{{.}}&#10;{{end}}</textarea><p class="caption">卡密仅在本次生成后显示，请复制并妥善保管。</p><div class="actions"><span id="copy-feedback" role="status" class="caption"></span><button type="button" id="copy-keys">复制全部</button></div></div></section>{{end}}{{- define "cloudReleaseMeta"}}<div><dt>清单序号</dt><dd class="mono">{{.Sequence}}</dd></div><div><dt>签发时间</dt><dd class="mono">{{localTime .IssuedAt}}</dd></div><div><dt>到期时间</dt><dd class="mono">{{cloudReleaseTime .Expires}}</dd></div><div><dt>清单摘要</dt><dd><span class="mono source-digest" title="{{.Digest}}">{{.Digest}}</span></dd></div>{{$cat := .}}{{with .Release}}<div><dt>版本</dt><dd class="mono">{{.Version}}</dd></div><div><dt>更新策略</dt><dd>{{$cat.PolicyLabel}}</dd></div><div><dt>灰度比例</dt><dd class="mono">{{$cat.RolloutPercent}}%</dd></div>{{if .MinimumVersion}}<div><dt>最低支持版本</dt><dd class="mono">{{.MinimumVersion}}</dd></div>{{end}}<div><dt>构建提交</dt><dd><span class="mono source-digest" title="{{.Commit}}">{{.Commit}}</span></dd></div><div><dt>安装包大小</dt><dd class="mono">{{.Bytes}} 字节</dd></div><div><dt>安装包 SHA256</dt><dd><span class="mono source-digest" title="{{.PackageSHA256}}">{{.PackageSHA256}}</span></dd></div>{{if .Notes}}<div><dt>更新说明</dt><dd><pre class="source-notes">{{.Notes}}</pre></dd></div>{{end}}{{end}}{{end}}

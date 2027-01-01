@@ -764,15 +764,7 @@ if (dialog && typeof dialog.showModal === 'function') {
   });
 }
 
-// ─── 10. Audit semantic highlighting & safe one-click ID copy ───
-document.querySelectorAll('.audit-table tbody td:nth-child(3) .adaptive-value').forEach(el => {
-  if (el.dataset.auditTone) return;
-  const txt = el.textContent.trim();
-  if (txt.includes('吊销') || txt.includes('停用')) el.dataset.auditTone = 'danger';
-  else if (txt.includes('生成') || txt.includes('启用') || txt.includes('签发')) el.dataset.auditTone = 'ok';
-  else if (txt.includes('查看') || txt.includes('导出') || txt.includes('备份') || txt.includes('密码')) el.dataset.auditTone = 'warn';
-  else if (txt.includes('解绑') || txt.includes('重置') || txt.includes('更新')) el.dataset.auditTone = 'info';
-});
+// ─── 10. Audit safe one-click ID copy (event tones are server-projected via data-audit-tone) ───
 document.querySelectorAll('.audit-table tbody td:nth-child(4) .adaptive-value').forEach(el => {
   const idText = el.textContent.trim();
   if (!idText || idText === '—' || !navigator.clipboard) return;
@@ -876,7 +868,8 @@ document.querySelectorAll('[data-section-tabs]').forEach(nav => {
   if (!entries.length) return;
   const choose = () => {
     const hash = location.hash;
-    const selected = entries.find(x => x.link.hash === hash);
+    const hashEl = hash.length > 1 ? document.getElementById(hash.slice(1)) : null;
+    const selected = entries.find(x => x.link.hash === hash || (hashEl && x.panel.contains(hashEl)));
     const main = nav.closest('main');
     const error = main && main.querySelector('.error,[role="alert"],[aria-label="成员登录凭据"]');
     const errorEntry = error ? entries.find(x => x.panel.contains(error)) : null;
@@ -911,11 +904,16 @@ document.querySelectorAll('[data-section-tabs]').forEach(nav => {
 // Direct release history URL opens its channel tab via stable data-* hook
 {
   const nav = document.querySelector('[data-release-nav]');
-  const selected = new URLSearchParams(location.search).get('history');
+  const hashMatch = location.hash.match(/^#release-(?:history-)?(stable|internal)$/);
+  const selected = (hashMatch && hashMatch[1]) || new URLSearchParams(location.search).get('history');
   const target = selected ? document.querySelector('[data-release-channel="' + selected + '"]') : null;
-  if (nav && !location.hash && target && ['stable', 'internal'].includes(selected)) {
-    history.replaceState(null, '', '#release-' + selected);
+  if (nav && target && ['stable', 'internal'].includes(selected)) {
+    const historyEl = document.querySelector('[data-release-history="' + selected + '"]');
+    if (!location.hash) history.replaceState(null, '', '#' + (historyEl && historyEl.id ? historyEl.id : 'release-' + selected));
     window.dispatchEvent(new Event('hashchange'));
+    if (hashMatch && historyEl && location.hash.startsWith('#release-history-')) {
+      historyEl.scrollIntoView({ block: 'start' });
+    }
   }
 }
 
