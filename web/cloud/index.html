@@ -344,7 +344,7 @@ aside{
 .account-meta b{display:block;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .account-meta small{display:block;font-size:11px;color:var(--muted)}
 
-.workspace{min-width:0;display:flex;flex-direction:column}
+.workspace{min-width:0;display:flex;flex-direction:column;container-type:inline-size;container-name:workspace}
 .topbar{
   position:sticky;
   top:0;
@@ -568,63 +568,94 @@ input:disabled{opacity:.55;background:var(--bg-subtle)}
 .inline{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
 
 /* ═══════════════════════════════════════════════════════════════════════
-   5. Unified Responsive Data Table (merges .card-list & .adaptive-list)
+   5. Unified High-Density Responsive Data Table (Container Query based)
    ═══════════════════════════════════════════════════════════════════════ */
 .filters{
   display:grid;
-  grid-template-columns:minmax(180px,2fr) minmax(120px,1fr) minmax(120px,1fr) auto;
-  gap:12px;align-items:end;padding:14px 20px;
+  grid-template-columns:minmax(200px,1fr) auto;
+  gap:10px 12px;align-items:end;padding:12px 16px;
   background:var(--bg-subtle);border-bottom:1px solid var(--line);
 }
+.filter-fold{display:contents}
+.filter-fold>summary{display:none}
+.filter-fold-body{display:flex;align-items:flex-end;gap:10px;flex-wrap:nowrap}
+.filter-fold-body .field{min-width:130px}
 .operations-filters{grid-template-columns:minmax(160px,2fr) minmax(120px,1fr) auto}
-.filter-actions{display:flex;gap:8px;flex-wrap:wrap}
+.filter-actions{display:flex;gap:8px;flex-wrap:nowrap}
+.filter-active-summary{display:none;font-size:11px;font-weight:600;color:var(--blue);background:var(--blue-soft);padding:1px 7px;border-radius:var(--radius-pill)}
 .list-summary{
   display:flex;justify-content:space-between;align-items:center;
-  gap:10px;flex-wrap:wrap;padding:10px 20px;
+  gap:10px;flex-wrap:wrap;padding:8px 16px;
   border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);
 }
 .table-wrap{overflow-x:auto;max-width:100%}
 .data-list{overflow:visible}
 table{width:100%;border-collapse:collapse;font-size:13px}
 .data-list table{table-layout:fixed;white-space:normal}
-th,td{text-align:left;padding:11px 12px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere;min-width:0}
-th{font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.02em;background:var(--bg-subtle)}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:middle;overflow-wrap:anywhere;min-width:0}
+th{font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.02em;background:var(--bg-subtle);white-space:nowrap}
 tbody tr:last-child td{border-bottom:0}
 tbody tr:hover{background:var(--hover)}
 tbody tr[data-selected="yes"]{background:var(--blue-soft)}
-.data-list td code,.data-list td time{white-space:normal;overflow-wrap:anywhere}
-.data-list td button,.data-list td a.button,.data-list td .pill{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.data-list td code,.data-list td time{white-space:nowrap}
+.nowrap-cell{white-space:nowrap}
+.order-ellipsis,.card-order-text{
+  display:block;max-width:100%;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
 .data-list .adaptive-label,.data-list .card-mobile-label{display:none}
-.adaptive-value{min-width:0;overflow-wrap:anywhere}
-.empty{text-align:center;padding:38px 20px;color:var(--muted)}
+.adaptive-value{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.empty{text-align:center;padding:34px 20px;color:var(--muted)}
 .empty b{display:block;color:var(--text);font-size:14px;margin-bottom:4px}
 
-.table-footer{padding:12px 20px;border-top:1px solid var(--line);background:var(--bg-subtle)}
+.table-footer{padding:10px 16px;border-top:1px solid var(--line);background:var(--bg-subtle)}
 .table-footer:empty{display:none}
-.batch{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.batch .checkline{margin:0}
+.batch{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap}
+.batch .checkline{margin:0;font-size:12px}
 .selection-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .pager{
-  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
-  padding:12px 20px;border-top:1px solid var(--line);
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:10px 16px;border-top:1px solid var(--line);
   font-size:12px;color:var(--muted);background:var(--bg-subtle);
 }
 .pager-links{display:flex;gap:8px}
 
-/* Cards table column proportions */
+/* Cards high-density column proportions (6 high-frequency columns in table mode) */
 .card-select-page{display:inline-flex;align-items:center;gap:8px;min-width:0;font-weight:500;cursor:pointer}
-.card-list th:first-child{width:4%}
-.card-list th:nth-child(2){width:11%}
-.card-list th:nth-child(3){width:7%}
-.card-list th:nth-child(4){width:16%}
-.card-list th:nth-child(5){width:10%}
-.card-list th:nth-child(6){width:8%}
-.card-list th:nth-child(n+7):nth-child(-n+9){width:10%}
-.card-list th:last-child{width:14%;text-align:right}
-.card-order-text{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
-.card-row-actions{text-align:right}
-.card-action-bar{display:flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:wrap}
+.card-list th.col-select,.card-list td.card-select-row{width:40px;padding-right:4px}
+.card-list th.col-prefix{width:118px}
+.card-list th.col-status{width:92px}
+.card-list th.col-expires{width:184px}
+.card-list th.col-actions{width:134px;text-align:right}
+.card-list td.col-expires time{display:inline-block;vertical-align:middle}
+.card-list td.col-expires .expiring-tag{margin-top:0;margin-left:6px;vertical-align:middle}
+.card-row-actions{text-align:right;white-space:nowrap}
+.card-action-bar{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;flex-wrap:nowrap}
 .card-action-bar .inline{margin:0}
+@container workspace (min-width:680px){
+  .card-list .col-secondary{display:none}
+  .card-list tbody tr{height:44px}
+}
+.confirm-targets-wrap{
+  margin:10px 0 6px;padding:10px 12px;
+  border:1px solid var(--line);border-radius:var(--radius-md);
+  background:var(--bg-subtle);
+}
+.confirm-targets-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  font-size:12px;color:var(--muted);margin-bottom:8px;
+}
+.confirm-targets-head strong{color:var(--text);font-variant-numeric:tabular-nums}
+.confirm-targets{
+  display:flex;flex-wrap:wrap;gap:6px;
+  max-height:148px;overflow-y:auto;
+}
+.confirm-target-pill{
+  display:inline-flex;align-items:center;padding:2px 8px;
+  border-radius:var(--radius-pill);border:1px solid var(--line-strong);
+  background:var(--surface);color:var(--text);
+  font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
 .card-action-menu{position:relative;flex:0 1 auto;min-width:0}
 .card-action-menu summary{
   display:inline-flex;align-items:center;gap:3px;
@@ -900,48 +931,109 @@ dialog p{color:var(--muted);margin:0 0 12px;font-size:13px}
 .cmd-empty{padding:24px 16px;text-align:center;color:var(--muted);font-size:13px}
 
 /* ═══════════════════════════════════════════════════════════════════════
-   7. Responsive Breakpoints (1120 / 900 / 720 / 480 / 390)
+   7. Container-Aware Responsive Breakpoints (workspace container + viewport)
    ═══════════════════════════════════════════════════════════════════════ */
 @media(max-width:1120px){
   .issue-grid,.oa-grid{grid-template-columns:minmax(0,1fr)}
   .ticket-card,.oa-side{position:static}
+}
+/* Switch to compact stacked cards ONLY when actual workspace width < 680px.
+   At 1024x900 (expanded=816px, collapsed=968px), lists stay in dense table mode! */
+@container workspace (max-width:679px){
   .data-list table,.data-list tbody{display:block;width:100%}
   .data-list thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-  .data-list tbody{display:grid;gap:10px;padding:12px}
-  .data-list tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;padding:12px;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface)}
+  .data-list tbody{display:grid;gap:8px;padding:10px}
+  .data-list tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface)}
   .data-list td{padding:0;border:0}
-  .data-list td.adaptive-wide,.data-list td.card-order,.data-list td.card-row-actions,.data-list td.empty{grid-column:1/-1}
-  .data-list .adaptive-label,.data-list .card-mobile-label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
-  .card-row-actions{text-align:left}
-  .card-action-bar{justify-content:flex-start}
-  .card-action-options{inset-inline-end:auto;inset-inline-start:0}
+  .data-list td.adaptive-wide,.data-list td.empty{grid-column:1/-1}
+  .data-list .adaptive-label{display:block;font-size:11px;color:var(--muted);margin-bottom:1px}
+  /* Ultra-compact mobile card rows for card-list */
+  .card-list tbody tr:not(:has(td.empty)){
+    grid-template-columns:22px minmax(0,1fr) auto;
+    gap:6px 8px;padding:10px 12px;align-items:center;
+  }
+  .card-list .col-secondary{display:none}
+  .card-list td.card-select-row{grid-column:1;grid-row:1;width:auto;padding:0;align-self:center}
+  .card-list td.card-prefix{grid-column:2;grid-row:1;font-size:13px;font-weight:700}
+  .card-list td.card-status{grid-column:3;grid-row:1;justify-self:end}
+  .card-list td.card-order{grid-column:1/-1;grid-row:2;font-size:12px;color:var(--text-secondary)}
+  .card-list td.col-expires{grid-column:1/3;grid-row:3;font-size:12px;color:var(--muted);display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+  .card-list td.col-expires .expiring-tag{margin-left:0}
+  .card-list td.card-row-actions{grid-column:3;grid-row:3;justify-self:end;text-align:right}
+  .card-list td.empty{grid-column:1/-1}
+  .card-list .card-mobile-label{display:none}
+  .card-action-bar{justify-content:flex-end}
+  .card-action-options{inset-inline-end:0;inset-inline-start:auto}
   .members-list .members-table form.inline{justify-content:flex-start}
+}
+@media(scripting:none){
+  .card-list .col-secondary{display:table-cell!important}
+  .filter-fold-body{display:flex!important}
 }
 @media(max-width:900px){
   :root{--sidebar-w:200px}
-  .content{padding:20px 18px 36px}
-  .topbar{padding:0 18px}
+  .content{padding:18px 16px 32px}
+  .topbar{padding:0 16px}
   .overview-grid,.cloud-ops-grid{grid-template-columns:minmax(0,1fr)}
-  .filters{grid-template-columns:repeat(2,minmax(0,1fr))}
   .section-stack .panel-body form:not(.inline){grid-template-columns:minmax(0,1fr)}
 }
 @media(max-width:720px){
   .app{display:block}
-  aside{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:12px 14px;overflow:visible}
-  .brand{padding:0 0 10px}
+  aside{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px 12px;overflow:visible}
+  .brand{padding:0;gap:8px;justify-content:space-between}
+  .brand .brand-logo{width:34px}
+  .brand-text b{font-size:14px}
+  .brand-text small{display:none}
   .mobile-nav-toggle:not([hidden]){
-    display:flex;width:100%;justify-content:space-between;
-    margin-bottom:8px;border-radius:var(--radius-md);
+    display:inline-flex;width:auto;min-height:30px;padding:4px 10px;
+    font-size:12px;border-radius:var(--radius-pill);margin:0;
   }
   #admin-navigation[data-collapsed="yes"]{display:none}
-  .nav-group{margin-bottom:8px}
+  #admin-navigation{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+  .nav-group{margin-bottom:6px}
   .nav-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
-  .nav-link{border-radius:var(--radius-md);padding:7px 8px}
-  .account{margin-top:8px;padding:10px 4px 2px}
-  .topbar{padding:8px 14px;height:auto;min-height:48px;flex-wrap:wrap}
-  .workspace-label,.cmd-trigger kbd{display:none}
-  .content{padding:18px 14px 36px}
-  .page-head h1{font-size:22px}
+  .nav-link{border-radius:var(--radius-md);padding:6px 8px;min-height:34px}
+  .account{display:none}
+  aside:has(#admin-navigation[data-collapsed="no"]) .account{display:flex;margin-top:6px;padding:8px 4px 2px}
+  .topbar{padding:6px 12px;height:auto;min-height:40px;gap:8px}
+  .topbar-right{gap:6px}
+  .cmd-trigger,.workspace-label{display:none}
+  .theme-toggle{min-height:28px;padding:3px 8px;font-size:11px}
+  .environment{padding:2px 8px;font-size:10px}
+  .content{padding:10px 10px 28px}
+  .page-head{margin-bottom:10px;gap:8px;align-items:center}
+  .page-head h1{font-size:19px;margin:0}
+  .page-head .muted{font-size:11px}
+  .page-head .button{min-height:32px;padding:5px 12px;font-size:12px}
+  .status-bar-wrap{gap:6px;margin-bottom:10px}
+  .status-shortcuts{gap:5px;flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
+  .status-shortcuts::-webkit-scrollbar{display:none}
+  .status-shortcut,.expiring-pill{padding:4px 9px;font-size:11px;white-space:nowrap;flex-shrink:0}
+  .filters{grid-template-columns:minmax(0,1fr) auto;padding:8px 10px;gap:8px;align-items:center}
+  .filters .field label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .filters input:not([type="checkbox"]),.filters select{min-height:34px;padding:5px 10px;font-size:12px}
+  .filter-fold{display:block;position:relative}
+  .filter-fold>summary{
+    display:inline-flex;align-items:center;gap:5px;
+    min-height:34px;padding:5px 11px;border-radius:var(--radius-pill);
+    border:1px solid var(--line-strong);background:var(--surface);
+    color:var(--text);font-size:12px;font-weight:600;cursor:pointer;list-style:none;white-space:nowrap;
+  }
+  .filter-fold>summary::-webkit-details-marker{display:none}
+  .filter-fold[open]>summary{background:var(--blue-soft);color:var(--blue);border-color:var(--blue)}
+  .filter-fold-body{
+    display:none;margin-top:8px;padding:10px;
+    border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface);
+    flex-direction:column;align-items:stretch;gap:8px;
+  }
+  .filter-fold[open] .filter-fold-body{display:flex;position:relative;grid-column:1/-1;width:100%}
+  .filter-fold[open]{grid-column:1/-1}
+  .filter-fold[open]>summary{width:fit-content}
+  .filter-active-summary:not([hidden]){display:inline-flex}
+  .list-summary{padding:6px 10px;font-size:11px}
+  .table-footer{padding:8px 10px}
+  .batch{gap:6px 8px}
+  .batch .filter-actions{width:100%;justify-content:flex-end}
   .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .metric{padding:14px}
   .metric strong{font-size:22px}
@@ -951,13 +1043,11 @@ dialog p{color:var(--muted);margin:0 0 12px;font-size:13px}
   #card-inspector{width:100vw;border-radius:20px 20px 0 0;height:86svh;margin:auto 0 0 0}
 }
 @media(max-width:480px){
-  .filters{grid-template-columns:minmax(0,1fr)}
   .oa-summary{grid-template-columns:minmax(0,1fr)}
   .segmented a,.section-tabs a{padding:5px 10px;font-size:12px}
 }
 @media(max-width:390px){
   .stats{grid-template-columns:minmax(0,1fr)}
-  .data-list tbody tr{grid-template-columns:minmax(0,1fr)}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 /* Native View Transitions API circular ripple for theme switching */
@@ -984,8 +1074,8 @@ html[data-theme-switching="yes"] *::after{
       <img class="mark brand-logo" width="128" height="73" alt="澈知科技" src="data:image/webp;base64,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">
       <div class="brand-text"><b>澈知科技</b><small>云端授权管理</small></div>
       <button type="button" class="sidebar-toggle" id="sidebar-toggle" aria-expanded="true" aria-controls="admin-navigation" aria-label="收起侧边栏" title="收起侧边栏"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg></button>
+      <button type="button" class="secondary mobile-nav-toggle" id="mobile-nav-toggle" aria-expanded="true" aria-controls="admin-navigation" hidden>菜单</button>
     </div>
-    <button type="button" class="secondary mobile-nav-toggle" id="mobile-nav-toggle" aria-expanded="true" aria-controls="admin-navigation" hidden>收起后台导航</button>
     <nav id="admin-navigation" aria-label="后台导航">
       <div class="nav-group">
         <div class="nav-title">核心业务</div>
@@ -1092,7 +1182,7 @@ html[data-theme-switching="yes"] *::after{
             <tbody role="rowgroup">
               {{range .LeaseHistory.Rows}}<tr role="row">
                 <td role="cell" class="mono"><span class="adaptive-label" aria-hidden="true">卡密前缀</span><div class="adaptive-value">{{.Prefix}}-…</div></td>
-                <td role="cell" class="adaptive-wide"><span class="adaptive-label" aria-hidden="true">关联订单</span><div class="adaptive-value">{{.Order}}</div></td>
+                <td role="cell" class="adaptive-wide"><span class="adaptive-label" aria-hidden="true">关联订单</span><div class="adaptive-value"><span class="order-ellipsis" title="{{.Order}}">{{.Order}}</span></div></td>
                 <td role="cell"><span class="adaptive-label" aria-hidden="true">签发来源</span><div class="adaptive-value">{{.Source}}</div></td>
                 <td role="cell" class="mono"><span class="adaptive-label" aria-hidden="true">设备指纹前缀</span><div class="adaptive-value">{{.Device}}…</div></td>
                 <td role="cell"><span class="adaptive-label" aria-hidden="true">授权版本</span><div class="adaptive-value">{{.Revision}}</div></td>
@@ -1360,33 +1450,36 @@ html[data-theme-switching="yes"] *::after{
       <section class="panel">
         {{if .Dashboard.OrderRef}}<p id="exact-order"><strong>仅显示订单：{{.Dashboard.OrderRef}}</strong><a href="/?view=cards">返回全部卡密</a></p>{{end}}
         {{if and .CardExpiryFilterEnabled (eq .Dashboard.ExpiringWithin "7d")}}<p id="expiring-filter-banner"><span><strong>已启用 7 天内到期筛选：</strong>仅显示未来 7×24 小时内到期、已激活（含已解绑）、有限期且未吊销的卡密。</span><a href="/?view=cards{{if .Dashboard.Q}}&amp;q={{urlquery .Dashboard.Q}}{{end}}{{if .Dashboard.Status}}&amp;status={{urlquery .Dashboard.Status}}{{end}}{{if .Dashboard.Channel}}&amp;channel={{urlquery .Dashboard.Channel}}{{end}}{{if .Dashboard.OrderRef}}&amp;order_ref={{urlquery .Dashboard.OrderRef}}{{end}}">取消筛选</a></p>{{end}}
-        <form class="filters" method="get" action="/"><input type="hidden" name="view" value="cards">{{if .Dashboard.OrderRef}}<input type="hidden" name="order_ref" value="{{.Dashboard.OrderRef}}">{{end}}{{if and .CardExpiryFilterEnabled (eq .Dashboard.ExpiringWithin "7d")}}<input type="hidden" name="expiring_within" value="7d">{{end}}
-          <div class="field"><label for="q">搜索</label><input name="q" id="q" maxlength="80" value="{{.Dashboard.Q}}" placeholder="卡密前缀或订单编号"></div>
-          <div class="field"><label for="status">授权状态</label><select name="status" id="status"><option value="">全部状态</option><option {{if eq .Dashboard.Status "未激活"}}selected{{end}}>未激活</option><option {{if eq .Dashboard.Status "已激活"}}selected{{end}}>已激活</option><option {{if eq .Dashboard.Status "已解绑"}}selected{{end}}>已解绑</option><option {{if eq .Dashboard.Status "已过期"}}selected{{end}}>已过期</option><option {{if eq .Dashboard.Status "已吊销"}}selected{{end}}>已吊销</option></select></div>
-          <div class="field"><label for="filterchannel">付款方式</label><select name="channel" id="filterchannel"><option value="">全部渠道</option><option value="test" {{if eq .Dashboard.Channel "test"}}selected{{end}}>内部测试</option><option value="wechat" {{if eq .Dashboard.Channel "wechat"}}selected{{end}}>微信</option><option value="alipay" {{if eq .Dashboard.Channel "alipay"}}selected{{end}}>支付宝</option></select></div>
-          <div class="filter-actions"><button>筛选</button><a class="button secondary" href="/?view=cards">重置</a></div>
+        <form class="filters" method="get" action="/"><input type="hidden" name="view" value="cards"><input type="hidden" name="status" value="{{.Dashboard.Status}}">{{if .Dashboard.OrderRef}}<input type="hidden" name="order_ref" value="{{.Dashboard.OrderRef}}">{{end}}{{if and .CardExpiryFilterEnabled (eq .Dashboard.ExpiringWithin "7d")}}<input type="hidden" name="expiring_within" value="7d">{{end}}
+          <div class="field"><label for="q">搜索</label><input name="q" id="q" maxlength="80" value="{{.Dashboard.Q}}" placeholder="搜索卡密前缀或订单编号"></div>
+          <details class="filter-fold" data-mobile-filter-fold open>
+            <summary>筛选<span class="filter-active-summary" id="filter-active-summary"{{if not .Dashboard.Channel}} hidden{{end}}>{{if .Dashboard.Channel}}渠道：{{channel .Dashboard.Channel}}{{end}}</span></summary>
+            <div class="filter-fold-body">
+              <div class="field"><label for="filterchannel">付款方式</label><select name="channel" id="filterchannel"><option value="">全部渠道</option><option value="test" {{if eq .Dashboard.Channel "test"}}selected{{end}}>内部测试</option><option value="wechat" {{if eq .Dashboard.Channel "wechat"}}selected{{end}}>微信</option><option value="alipay" {{if eq .Dashboard.Channel "alipay"}}selected{{end}}>支付宝</option></select></div>
+              <div class="filter-actions"><button>筛选</button><a class="button secondary" href="/?view=cards">重置</a></div>
+            </div>
+          </details>
         </form>
         <div class="list-summary"><span>匹配 {{.Dashboard.Count}} 张卡密</span>{{if eq .Principal.Role "owner"}}<label class="card-select-page"><input id="select-all" class="checkbox" type="checkbox">选择本页可操作卡密</label>{{end}}</div>
         <div class="table-wrap data-list card-list" role="region" aria-label="卡密列表">
           <table role="table">
-            <thead role="rowgroup"><tr role="row"><th scope="col">选择</th><th scope="col">卡密前缀</th><th scope="col">套餐</th><th scope="col">订单编号</th><th scope="col">付款 / 单价</th><th scope="col">状态</th><th scope="col">生成时间</th><th scope="col">激活时间</th><th scope="col">到期时间</th><th scope="col">操作</th></tr></thead>
+            <thead role="rowgroup"><tr role="row"><th scope="col" class="col-select">选择</th><th scope="col" class="col-prefix">卡密前缀</th><th scope="col" class="col-secondary">套餐</th><th scope="col">订单编号</th><th scope="col" class="col-secondary">付款 / 单价</th><th scope="col" class="col-status">状态</th><th scope="col" class="col-secondary">生成时间</th><th scope="col" class="col-secondary">激活时间</th><th scope="col" class="col-expires">到期时间</th><th scope="col" class="col-actions">操作</th></tr></thead>
             <tbody role="rowgroup">
               {{range .Dashboard.Cards}}<tr role="row"{{if .ExpiringSoon}} data-expiring-soon="yes"{{end}}>
                 <td role="cell" class="card-select-row">{{if and (not .Revoked) (eq $.Principal.Role "owner")}}<input class="checkbox" form="batch" type="checkbox" name="ids" value="{{.ID}}" data-can-unbind="{{if .Device}}yes{{else}}no{{end}}" aria-label="选择 {{.Prefix}}">{{else}}<span class="caption">—</span>{{end}}</td>
-                <td role="cell" class="mono card-prefix"><span class="card-mobile-label" aria-hidden="true">卡密前缀</span>{{.Prefix}}-…</td>
-                <td role="cell"><span class="card-mobile-label" aria-hidden="true">套餐</span>{{plan .Days}}</td>
-                <td role="cell" class="card-order"><span class="card-mobile-label" aria-hidden="true">订单编号</span><span class="card-order-text">{{.SaleRef}}</span></td>
-                <td role="cell"><span class="card-mobile-label" aria-hidden="true">付款 / 单价</span>{{channel .Channel}} / ¥{{unitMoney .AmountCents}}</td>
-                <td role="cell"><span class="card-mobile-label" aria-hidden="true">状态</span><span class="pill {{status . $.Now}}">{{status . $.Now}}</span></td>
-                <td role="cell"><span class="card-mobile-label" aria-hidden="true">生成时间</span><time>{{localTime .Created}}</time></td>
-                <td role="cell"><span class="card-mobile-label" aria-hidden="true">激活时间</span><time>{{when .Activated}}</time></td>
-                <td role="cell"><span class="card-mobile-label" aria-hidden="true">到期时间</span><time>{{if and .Activated (eq .Days 0)}}永久{{else}}{{when .Expires}}{{end}}</time>{{if .ExpiringSoon}}<span class="expiring-tag">7 天内到期</span>{{end}}</td>
+                <td role="cell" class="mono card-prefix nowrap-cell"><span class="card-mobile-label" aria-hidden="true">卡密前缀</span>{{.Prefix}}-…</td>
+                <td role="cell" class="col-secondary nowrap-cell"><span class="card-mobile-label" aria-hidden="true">套餐</span>{{plan .Days}}</td>
+                <td role="cell" class="card-order"><span class="card-mobile-label" aria-hidden="true">订单编号</span><span class="card-order-text" title="{{.SaleRef}}">{{.SaleRef}}</span></td>
+                <td role="cell" class="col-secondary nowrap-cell"><span class="card-mobile-label" aria-hidden="true">付款 / 单价</span>{{channel .Channel}} / ¥{{unitMoney .AmountCents}}</td>
+                <td role="cell" class="card-status nowrap-cell"><span class="card-mobile-label" aria-hidden="true">状态</span><span class="pill {{status . $.Now}}">{{status . $.Now}}</span></td>
+                <td role="cell" class="col-secondary nowrap-cell"><span class="card-mobile-label" aria-hidden="true">生成时间</span><time>{{localTime .Created}}</time></td>
+                <td role="cell" class="col-secondary nowrap-cell"><span class="card-mobile-label" aria-hidden="true">激活时间</span><time>{{when .Activated}}</time></td>
+                <td role="cell" class="col-expires nowrap-cell"><span class="card-mobile-label" aria-hidden="true">到期时间</span><time>{{if and .Activated (eq .Days 0)}}永久{{else}}{{when .Expires}}{{end}}</time>{{if .ExpiringSoon}}<span class="expiring-tag">7 天内到期</span>{{end}}</td>
                 <td role="cell" class="card-row-actions">
                   <div class="card-action-bar">
-                    <button type="button" class="secondary small-btn" data-inspect-card>详情</button>
+                    <button type="button" class="secondary small-btn" data-inspect-card aria-label="详情 {{.Prefix}}">详情</button>
                     {{if and (eq $.Principal.Role "owner") (or (not .Revoked) $.CardRecoveryEnabled)}}
-                      {{if $.CardRecoveryEnabled}}<form class="inline card-recovery-form" method="post" action="/?view=card-reveal"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="card_id" value="{{.ID}}"><button class="secondary small-btn" name="confirmed" value="yes">查看完整卡密</button></form>{{end}}
-                      {{if not .Revoked}}<details class="card-action-menu"><summary aria-label="更多操作 {{.Prefix}}">更多 <span aria-hidden="true">⌄</span></summary><div class="card-action-options"><form class="inline" method="post" action="/?view=cards{{if $.Dashboard.OrderRef}}&amp;order_ref={{urlquery $.Dashboard.OrderRef}}{{end}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">{{if .Device}}<button class="secondary small-btn" name="action" value="unbind">解绑</button>{{end}}<button class="danger small-btn" name="action" value="revoke">吊销</button></form>{{if and $.OfflineIssuance (or (not .Expires) (.Expires.After $.Now))}}<a class="button secondary small-btn" href="/?view=offline-activation#card={{.ID}}">离线签发</a>{{end}}</div></details>{{end}}
+                      <details class="card-action-menu"><summary aria-label="更多操作 {{.Prefix}}">更多 <span aria-hidden="true">⌄</span></summary><div class="card-action-options">{{if $.CardRecoveryEnabled}}<form class="inline card-recovery-form" method="post" action="/?view=card-reveal"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="card_id" value="{{.ID}}"><button class="secondary small-btn" name="confirmed" value="yes">查看完整卡密</button></form>{{end}}{{if not .Revoked}}<form class="inline" method="post" action="/?view=cards{{if $.Dashboard.OrderRef}}&amp;order_ref={{urlquery $.Dashboard.OrderRef}}{{end}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}">{{if .Device}}<button class="secondary small-btn" name="action" value="unbind">解绑</button>{{end}}<button class="danger small-btn" name="action" value="revoke">吊销</button></form>{{if and $.OfflineIssuance (or (not .Expires) (.Expires.After $.Now))}}<a class="button secondary small-btn" href="/?view=offline-activation#card={{.ID}}">离线签发</a>{{end}}{{end}}</div></details>
                     {{end}}
                   </div>
                 </td>
@@ -1412,7 +1505,7 @@ html[data-theme-switching="yes"] *::after{
         <div class="table-wrap data-list adaptive-list" tabindex="0" role="region" aria-label="订单列表">
           <table role="table">
             <thead role="rowgroup"><tr role="row"><th scope="col">订单编号</th><th scope="col">登记时间</th><th scope="col">付款方式</th><th scope="col">套餐</th><th scope="col">发卡数</th><th scope="col">曾激活 / 已吊销</th><th scope="col">登记金额</th><th scope="col">操作</th></tr></thead>
-            <tbody role="rowgroup">{{range .Operations.Orders}}<tr role="row"><td role="cell" class="adaptive-wide mono"><span class="adaptive-label" aria-hidden="true">订单编号</span><div class="adaptive-value">{{.Ref}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">登记时间</span><div class="adaptive-value">{{localTime .Created}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">付款方式</span><div class="adaptive-value">{{channel .Channel}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">套餐</span><div class="adaptive-value">{{plan .Days}}</div></td><td role="cell" class="mono"><span class="adaptive-label" aria-hidden="true">发卡数</span><div class="adaptive-value">{{.Count}}</div></td><td role="cell" class="mono"><span class="adaptive-label" aria-hidden="true">曾激活 / 已吊销</span><div class="adaptive-value">{{.Activated}} / {{.Revoked}}</div></td><td role="cell" class="mono"><span class="adaptive-label" aria-hidden="true">登记金额</span><div class="adaptive-value">¥{{money .Cents}}</div></td><td role="cell" class="adaptive-wide"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value"><a href="/?view=cards&amp;order_ref={{urlquery .Ref}}">查看卡密</a></div></td></tr>{{else}}<tr role="row"><td colspan="8" class="empty"><b>暂无匹配订单</b>生成卡密后可在此查看关联订单。</td></tr>{{end}}</tbody>
+            <tbody role="rowgroup">{{range .Operations.Orders}}<tr role="row"><td role="cell" class="adaptive-wide mono"><span class="adaptive-label" aria-hidden="true">订单编号</span><div class="adaptive-value"><span class="order-ellipsis" title="{{.Ref}}">{{.Ref}}</span></div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">登记时间</span><div class="adaptive-value"><time>{{localTime .Created}}</time></div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">付款方式</span><div class="adaptive-value">{{channel .Channel}}</div></td><td role="cell" class="nowrap-cell"><span class="adaptive-label" aria-hidden="true">套餐</span><div class="adaptive-value">{{plan .Days}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">发卡数</span><div class="adaptive-value">{{.Count}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">曾激活 / 已吊销</span><div class="adaptive-value">{{.Activated}} / {{.Revoked}}</div></td><td role="cell" class="mono nowrap-cell"><span class="adaptive-label" aria-hidden="true">登记金额</span><div class="adaptive-value">¥{{money .Cents}}</div></td><td role="cell" class="adaptive-wide nowrap-cell"><span class="adaptive-label" aria-hidden="true">操作</span><div class="adaptive-value"><a href="/?view=cards&amp;order_ref={{urlquery .Ref}}">查看卡密</a></div></td></tr>{{else}}<tr role="row"><td colspan="8" class="empty"><b>暂无匹配订单</b>生成卡密后可在此查看关联订单。</td></tr>{{end}}</tbody>
           </table>
         </div>
         <div class="pager"><span>匹配 {{.Operations.Count}} 条 · 第 {{.Operations.Page}} / {{.Operations.Pages}} 页</span><div class="pager-links">{{if .Operations.Prev}}<a class="button secondary small-btn" href="{{.Operations.Prev}}">上一页</a>{{end}}{{if .Operations.Next}}<a class="button secondary small-btn" href="{{.Operations.Next}}">下一页</a>{{end}}</div></div>
@@ -1491,6 +1584,13 @@ html[data-theme-switching="yes"] *::after{
 <dialog id="confirm-dialog" aria-labelledby="confirm-title">
   <h2 id="confirm-title">确认操作</h2>
   <p id="confirm-text"></p>
+  <div id="confirm-targets-wrap" class="confirm-targets-wrap" hidden>
+    <div class="confirm-targets-head">
+      <span id="confirm-targets-scope">仅作用于当前页已选卡密</span>
+      <strong id="confirm-targets-count">0 张</strong>
+    </div>
+    <div id="confirm-targets" class="confirm-targets" role="list"></div>
+  </div>
   <div class="actions"><button type="button" class="secondary" id="confirm-cancel">取消</button><button type="button" class="danger" id="confirm-ok">确认</button></div>
 </dialog>
 

@@ -95,7 +95,13 @@ with tempfile.TemporaryDirectory() as tmp:
                             rect=cell.bounding_box()
                             assert rect['x']>=-1 and rect['x']+rect['width']<=width+1,(name,width,rect)
                 if name=='account':
-                    assert page.get_by_role('link',name='账户与安全',exact=True).is_visible()
+                    if cloud and width<=720:
+                        toggle=page.locator('#mobile-nav-toggle')
+                        toggle.click()
+                        assert page.get_by_role('link',name='账户与安全',exact=True).is_visible()
+                        toggle.click()
+                    else:
+                        assert page.get_by_role('link',name='账户与安全',exact=True).is_visible()
                 assert not errors, errors
                 shot=None
                 if width in (1440,390):
@@ -282,6 +288,8 @@ with tempfile.TemporaryDirectory() as tmp:
                         assert rect and rect['x']>=0 and rect['x']+rect['width']<=width+1,(width,rect)
                     from playwright.sync_api import expect
                     prev_calls=len(calls)
+                    if cloud:
+                        menus.first.locator('.card-action-menu summary').click()
                     menus.first.get_by_role('button',name='查看完整卡密').click()
                     modal=page.locator('#card-reveal-dialog')
                     modal.wait_for(state='visible')
@@ -310,6 +318,7 @@ with tempfile.TemporaryDirectory() as tmp:
                         ):
                             response_status=err_status
                             prev_calls=len(calls)
+                            menus.last.locator('.card-action-menu summary').click()
                             menus.last.get_by_role('button',name='查看完整卡密').click()
                             modal.wait_for(state='visible')
                             assert len(calls)==prev_calls, calls

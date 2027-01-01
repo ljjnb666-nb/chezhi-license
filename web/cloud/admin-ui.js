@@ -665,30 +665,99 @@ document.querySelectorAll('[data-status-ring]').forEach(ring => {
   }
 }
 
-// ─── 9. Destructive action confirmation dialog ───
+// ─── 9. Destructive action confirmation dialog (with batch target list) ───
 const dialog = document.getElementById('confirm-dialog');
 if (dialog && typeof dialog.showModal === 'function') {
+  const titleEl = document.getElementById('confirm-title');
+  const textEl = document.getElementById('confirm-text');
+  const wrapEl = document.getElementById('confirm-targets-wrap');
+  const countEl = document.getElementById('confirm-targets-count');
+  const listEl = document.getElementById('confirm-targets');
+  const okEl = document.getElementById('confirm-ok');
+  const cancelEl = document.getElementById('confirm-cancel');
   let pending = null, approved = null;
+  const readBatchSelected = (form) => {
+    const boxes = Array.from(document.querySelectorAll('input[name="ids"][form="' + (form.id || 'batch') + '"]:checked'));
+    return boxes.map(box => {
+      const row = box.closest('tr');
+      const prefixCell = row && row.querySelector('.card-prefix');
+      let prefix = box.value.slice(0, 8);
+      if (prefixCell) {
+        const clone = prefixCell.cloneNode(true);
+        clone.querySelectorAll('.card-mobile-label').forEach(n => n.remove());
+        prefix = clone.textContent.trim() || prefix;
+      }
+      return { id: box.value, prefix };
+    });
+  };
   document.addEventListener('submit', e => {
     const b = e.submitter;
     if (!b || !['revoke', 'unbind', 'batch-revoke', 'batch-unbind', 'member-disable', 'member-reset', 'member-role'].includes(b.value)) return;
     if (approved === b) { approved = null; return; }
     e.preventDefault();
     if (dialog.open) return;
-    pending = { form: e.target, button: b };
-    document.getElementById('confirm-text').textContent = b.value.includes('revoke')
-      ? '吊销后授权不可恢复，请确认所选卡密。'
-      : b.value.startsWith('member-')
-        ? '此操作将使该成员当前登录会话失效，是否继续？'
-        : '解绑不会延长有效期，请确认所选卡密。';
+    const isBatch = b.value === 'batch-revoke' || b.value === 'batch-unbind';
+    const isRevoke = b.value.includes('revoke');
+    let expectedIds = null;
+    if (listEl) listEl.textContent = '';
+    if (isBatch) {
+      const selected = readBatchSelected(e.target);
+      if (!selected.length) return;
+      expectedIds = selected.map(s => s.id);
+      if (titleEl) titleEl.textContent = isRevoke ? '批量吊销确认' : '批量解绑确认';
+      if (textEl) textEl.textContent = isRevoke
+        ? '即将吊销当前页选中的 ' + selected.length + ' 张卡密，吊销后授权不可恢复，请核对目标前缀。'
+        : '即将解绑当前页选中的 ' + selected.length + ' 张卡密（不延长有效期），请核对目标前缀。';
+      if (countEl) countEl.textContent = selected.length + ' 张';
+      if (listEl) {
+        selected.forEach(item => {
+          const pill = document.createElement('span');
+          pill.className = 'confirm-target-pill';
+          pill.setAttribute('role', 'listitem');
+          pill.textContent = item.prefix;
+          listEl.appendChild(pill);
+        });
+      }
+      if (wrapEl) wrapEl.hidden = false;
+      if (okEl) {
+        okEl.textContent = (isRevoke ? '吊销 ' : '解绑 ') + selected.length + ' 张卡密';
+        okEl.className = isRevoke ? 'danger' : 'button';
+      }
+    } else {
+      if (wrapEl) wrapEl.hidden = true;
+      if (titleEl) titleEl.textContent = '确认操作';
+      if (textEl) textEl.textContent = isRevoke
+        ? '吊销后授权不可恢复，请确认所选卡密。'
+        : b.value.startsWith('member-')
+          ? '此操作将使该成员当前登录会话失效，是否继续？'
+          : '解绑不会延长有效期，请确认所选卡密。';
+      if (okEl) {
+        okEl.textContent = '确认';
+        okEl.className = isRevoke ? 'danger' : 'button';
+      }
+    }
+    pending = { form: e.target, button: b, expectedIds };
     dialog.showModal();
-    document.getElementById('confirm-cancel').focus();
+    if (cancelEl) cancelEl.focus();
   });
-  document.getElementById('confirm-cancel').addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => { pending = null; });
-  document.getElementById('confirm-ok').addEventListener('click', () => {
+  if (cancelEl) cancelEl.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => {
+    pending = null;
+    if (listEl) listEl.textContent = '';
+    if (wrapEl) wrapEl.hidden = true;
+  });
+  if (okEl) okEl.addEventListener('click', () => {
     if (!pending) return;
-    const { form, button } = pending;
+    const { form, button, expectedIds } = pending;
+    if (expectedIds) {
+      const actualIds = readBatchSelected(form).map(s => s.id);
+      const same = actualIds.length === expectedIds.length && actualIds.every((id, i) => id === expectedIds[i]);
+      if (!same) {
+        if (textEl) textEl.textContent = '选中项已发生变化，已取消提交。请重新核对所选卡密。';
+        pending = null;
+        return;
+      }
+    }
     pending = null;
     dialog.close();
     approved = button;
@@ -750,7 +819,7 @@ document.querySelectorAll('.audit-action').forEach(el => {
   }
 }
 
-// ─── 12. Mobile navigation progressive enhancement ───
+// ─── 12. Mobile navigation & collapsible filter progressive enhancement ───
 {
   const toggle = document.getElementById('mobile-nav-toggle');
   const navigation = document.getElementById('admin-navigation');
@@ -759,13 +828,21 @@ document.querySelectorAll('.audit-action').forEach(el => {
     const setExpanded = (expanded) => {
       navigation.dataset.collapsed = expanded ? 'no' : 'yes';
       toggle.setAttribute('aria-expanded', String(expanded));
-      toggle.textContent = expanded ? '收起后台导航' : '展开后台导航';
+      toggle.textContent = expanded ? '收起' : '菜单';
     };
     const adapt = () => { toggle.hidden = !narrow.matches; setExpanded(!narrow.matches); };
     toggle.addEventListener('click', () => setExpanded(toggle.getAttribute('aria-expanded') !== 'true'));
     if (narrow.addEventListener) narrow.addEventListener('change', adapt);
     else narrow.addListener(adapt);
     adapt();
+  }
+  const fold = document.querySelector('[data-mobile-filter-fold]');
+  if (fold) {
+    const narrow = window.matchMedia('(max-width:720px)');
+    const adaptFold = () => { fold.open = !narrow.matches; };
+    if (narrow.addEventListener) narrow.addEventListener('change', adaptFold);
+    else narrow.addListener(adaptFold);
+    adaptFold();
   }
 }
 
@@ -954,6 +1031,7 @@ document.querySelectorAll('.card-action-menu').forEach(menu => {
       if (form.getAttribute('action') !== '/?view=card-reveal' || form.method.toLowerCase() !== 'post') return;
       e.preventDefault();
       if (dialog.open) return;
+      document.querySelectorAll('.card-action-menu[open]').forEach(m => { m.open = false; });
       erase();
       pendingForm = form;
       const row = form.closest('tr');
