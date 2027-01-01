@@ -66,11 +66,12 @@ def prepare_review(root,manifest,images,run,compose,host,operator_pin,settings):
         publisher_pin=trust.sha(keys["publisher"]),commit=commit,minimum_sequence=1,root=bundle,
         operator_pin=operator_pin,custody_pin=trust.sha(keys["custody"]))
     profile=m.verify(**review)
-    settings["env"].update(monitoring.expected_env(node,manifest["deployment_id"],profile.manifest_sha256))
+    settings["env"].update({k:val for k,val in profile.environment().items() if k in (*monitoring.ENV_KEYS,m.RELEASE_ENV)})
     # Compare actual rendered base and candidate. Both use the reviewed
     # source bytes; local CI tags are bound separately by the fixture.
     original=list(compose)
-    compose.extend(["-f",str(bundle/m.OVERLAY)])
+    for overlay in profile.overlays():
+        compose.extend(["-f",str(bundle/overlay)])
     def render():
         return (json.loads(run(original+["config","--format","json"],timeout=15)),
                 json.loads(run(compose+["config","--format","json"],timeout=15)))

@@ -179,18 +179,20 @@ def verify_upgrade(root,cfg,old_review,old,previous,system_id,run,*,host):
     here=Path(old_review["root"])/"migration/linux"
     compose=["compose","-p",plan.PROJECT,"--env-file","/dev/null","-f",str(here/"compose.runtime-candidate.yml"),
              "-f",str(here/"compose.private-admin-candidate.yml"),"--profile","runtime","--profile","admin"]
-    full=compose+["-f",str(Path(old_review["root"])/m.OVERLAY)]
+    def full(profile):
+        bundle=Path(new_review["root"] if profile==new else old_review["root"])
+        return compose+[arg for overlay in profile.overlays() for arg in ("-f",str(bundle/overlay))]
     def configured(profile,args):
         current=dict(env)
         current["CHEZHI_ORIGIN_IMAGE"]=candidate if profile==new else env["CHEZHI_ORIGIN_IMAGE"]
-        current.update(monitoring.expected_env(profile.data["node_id"],profile.base["deployment_id"],
-                                              profile.manifest_sha256))
+        current.pop(m.RELEASE_ENV,None)
+        current.update({k:val for k,val in profile.environment().items() if k in (*monitoring.ENV_KEYS,m.RELEASE_ENV)})
         result=subprocess.run(base.DOCKER+args,env=current,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,check=True,timeout=90)
         require(len(result.stdout)<=262144,"monitored_upgrade_fixture_compose_output")
         return result.stdout.decode().strip()
     def render(profile):
-        return tuple(json.loads(configured(profile,c+["config","--format","json"])) for c in (compose,full))
+        return tuple(json.loads(configured(profile,c+["config","--format","json"])) for c in (compose,full(profile)))
     def trust_live(c,a,b):
         return c==expected and a==old and b==new and host_custody.observe_host(run)["host_sha256"]==ctx["host_sha256"]
     effects=[]
@@ -202,7 +204,7 @@ def verify_upgrade(root,cfg,old_review,old,previous,system_id,run,*,host):
         nonlocal interrupted
         require(profile==new,"monitored_upgrade_fixture_switch_profile")
         effects.append(tuple(args))
-        configured(profile,full+args)
+        configured(profile,full(profile)+args)
         if not interrupted:
             interrupted=True
             raise LostSwitch()

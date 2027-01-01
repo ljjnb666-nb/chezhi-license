@@ -20,19 +20,20 @@ import (
 const selfSignedReleaseDir = ".chezhi-client-updates-self-signed"
 
 type clientReleaseView struct {
-	Channel  string
-	State    string
-	Status   string
-	Sequence uint64
-	IssuedAt time.Time
-	Expires  string
-	Digest   string
-	Warning  string
-	Active   bool
-	Release  *updatefeed.Release
-	Draft    *releaseDraft
-	Outcomes *releaseOutcomeReport
-	History  *releaseHistory
+	Channel                     string
+	State                       string
+	Status                      string
+	Sequence                    uint64
+	IssuedAt                    time.Time
+	Expires                     string
+	Digest                      string
+	Warning                     string
+	Active                      bool
+	Release                     *updatefeed.Release
+	Draft                       *releaseDraft
+	DraftEnabled, ReviewEnabled bool
+	Outcomes                    *releaseOutcomeReport
+	History                     *releaseHistory
 }
 
 func clientReleaseRoot() string {
@@ -55,7 +56,7 @@ type releaseCatalogTrust struct {
 func loadReleaseCatalogTrust(root string) releaseCatalogTrust {
 	keys, _ := updatefeed.ParsePublicKeys(readReleaseFile(root, "catalog-public-key.hex", 1024))
 	trust := releaseCatalogTrust{schema: updatefeed.Schema, keys: keys}
-	if filepath.Base(root) == selfSignedReleaseDir {
+	if filepath.Base(root) == selfSignedReleaseDir || root == cloudReleaseInputs {
 		trust.schema = updatefeed.SelfSignedSchema
 		trust.packages, _ = updatefeed.ParsePublicKeys(readReleaseFile(root, "setup-public-key.hex", 1024))
 		for _, key := range trust.packages {
@@ -89,15 +90,13 @@ func (w Web) serveClientReleases(rw http.ResponseWriter, r *http.Request, who Pr
 		browserError(rw, r, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	channel,number,ok:=releaseHistoryQuery(r.URL.RawQuery)
-	if !ok || r.URL.ForceQuery || r.URL.RawPath!="" {
+	channel, number, ok := releaseHistoryQuery(r.URL.RawQuery)
+	if !ok || r.URL.ForceQuery || r.URL.RawPath != "" {
 		http.NotFound(rw, r)
 		return
 	}
-	var entries []clientReleaseView
-	if root := clientReleaseRoot(); root != "" {
-		entries = clientReleaseEntriesPage(root, time.Now(),channel,number)
-	}
+	storage := configuredReleaseStorage()
+	entries := releaseStorageEntries(storage, time.Now(), channel, number)
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
 	rw.Header().Set("Content-Security-Policy", adminWorkspaceCSP)
@@ -113,33 +112,62 @@ func (w Web) serveClientReleases(rw http.ResponseWriter, r *http.Request, who Pr
 	})
 }
 
-func releaseHistoryQuery(raw string)(string,int,bool){
-	if raw=="view=client-releases"{return "",1,true}
-	parts:=strings.Split(raw,"&")
-	if len(parts)!=3||parts[0]!="view=client-releases"||!strings.HasPrefix(parts[1],"history=")||!strings.HasPrefix(parts[2],"page="){return "",0,false}
-	channel:=strings.TrimPrefix(parts[1],"history=")
-	value:=strings.TrimPrefix(parts[2],"page=")
-	n,err:=strconv.Atoi(value)
-	if (channel!="stable"&&channel!="internal")||err!=nil||n<1||n>10000||strconv.Itoa(n)!=value{return "",0,false}
-	return channel,n,true
+func releaseHistoryQuery(raw string) (string, int, bool) {
+	if raw == "view=client-releases" {
+		return "", 1, true
+	}
+	parts := strings.Split(raw, "&")
+	if len(parts) != 3 || parts[0] != "view=client-releases" || !strings.HasPrefix(parts[1], "history=") || !strings.HasPrefix(parts[2], "page=") {
+		return "", 0, false
+	}
+	channel := strings.TrimPrefix(parts[1], "history=")
+	value := strings.TrimPrefix(parts[2], "page=")
+	n, err := strconv.Atoi(value)
+	if (channel != "stable" && channel != "internal") || err != nil || n < 1 || n > 10000 || strconv.Itoa(n) != value {
+		return "", 0, false
+	}
+	return channel, n, true
 }
 
 func clientReleaseEntries(root string, now time.Time) []clientReleaseView {
-	return clientReleaseEntriesPage(root,now,"",1)
+	return clientReleaseEntriesPage(root, now, "", 1)
 }
 
-func clientReleaseEntriesPage(root string,now time.Time,selected string,number int) []clientReleaseView {
+func clientReleaseEntriesPage(root string, now time.Time, selected string, number int) []clientReleaseView {
+	return releaseStorageEntries(legacyReleaseStorage(root), now, selected, number)
+}
+
+func releaseStorageEntries(storage releaseStorage, now time.Time, selected string, number int) []clientReleaseView {
+	if storage.input == "" && !storage.managed {
+		return nil
+	}
 	var result []clientReleaseView
+	root := storage.input
 	trust := loadReleaseCatalogTrust(root)
+	writable := storage.writable()
 	for _, channel := range []string{"stable", "internal"} {
 		raw, sig := managedReleaseFiles(root, channel)
 		row := managedReleaseWithTrust(channel, trust, raw, sig, now)
+		if storage.managed && row.Status == "no_verified_catalog" {
+			switch {
+			case !privateReleaseDirectory(root):
+				row.Status, row.State = "source_unavailable", "版本来源不可用"
+			case releaseCatalogAbsent(root, channel):
+				row.Status, row.State = "source_empty", "该渠道尚无签名清单"
+			}
+		}
 		row.Outcomes = readReleaseOutcomes(root, channel, now)
-		historyPage:=1
-		if selected==channel{historyPage=number}
-		row.History = readClientReleaseHistoryPage(root, channel, now,historyPage)
-		if draft, err := readReleaseDraft(root, channel); err == nil {
-			row.Draft = &draft
+		historyPage := 1
+		if selected == channel {
+			historyPage = number
+		}
+		if storage.drafts != "" {
+			row.History = readReleaseHistoryFrom(storage.drafts, root, channel, now, historyPage)
+			if draft, err := readReleaseDraft(storage.drafts, channel); err == nil && writable {
+				row.Draft = &draft
+				row.DraftEnabled = true
+				row.ReviewEnabled = row.Active && draft.Revision > 0 && (!storage.managed || reviewInputsReady(root, trust))
+			}
 		}
 		result = append(result, row)
 	}
@@ -203,8 +231,7 @@ func managedReleaseWithTrust(channel string, trust releaseCatalogTrust, raw, sig
 }
 
 func readReleaseFile(root, name string, limit int64) []byte {
-	parent, err := os.Lstat(root)
-	if err != nil || !parent.IsDir() || parent.Mode().Perm()&0077 != 0 {
+	if !privateReleaseDirectory(root) {
 		return nil
 	}
 	path := filepath.Join(root, name)

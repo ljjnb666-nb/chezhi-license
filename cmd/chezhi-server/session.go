@@ -325,7 +325,7 @@ func (g *adminGateway) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.URL.Path == "/" && r.URL.RawQuery == "view=client-releases" && r.Method == http.MethodPost {
-			g.handleReleaseDraft(rw, r, s, clientReleaseRoot())
+			g.handleReleaseDraftStorage(rw, r, s, configuredReleaseStorage())
 			return
 		}
 		rr := withPrincipal(r.Clone(r.Context()), p)
