@@ -485,6 +485,7 @@ document.querySelectorAll('[data-status-ring]').forEach(ring => {
 
 // ─── 8. Cards view: Inspector Drawer (server-projected expiry badges only) ───
 {
+  function initCardInspector() {
   // Count only authoritative server-projected rows (data-expiring-soon="yes");
   // never compute expiry from browser clock or parse Beijing-time text.
   const soonHint = document.getElementById('expiring-soon-count');
@@ -662,10 +663,14 @@ document.querySelectorAll('[data-status-ring]').forEach(ring => {
       if (targetRow) openForRow(targetRow);
     }
   }
+  }
+  initCardInspector();
 }
 
 // ─── 9. Destructive action confirmation dialog (with batch target list) ───
-const dialog = document.getElementById('confirm-dialog');
+{
+  function initBatchConfirm() {
+  const dialog = document.getElementById('confirm-dialog');
 if (dialog && typeof dialog.showModal === 'function') {
   const titleEl = document.getElementById('confirm-title');
   const textEl = document.getElementById('confirm-text');
@@ -762,6 +767,9 @@ if (dialog && typeof dialog.showModal === 'function') {
     approved = button;
     try { form.requestSubmit(button); } finally { approved = null; }
   });
+}
+  }
+  initBatchConfirm();
 }
 
 // ─── 10. Audit safe one-click ID copy (event tones are server-projected via data-audit-tone) ───
@@ -950,6 +958,7 @@ document.querySelectorAll('.card-action-menu').forEach(menu => {
 
 // ─── 16. Isolated owner-only reveal modal (2-step confirm, same-origin POST) ───
 {
+  function initCardReveal() {
   const dialog = document.getElementById('card-reveal-dialog');
   const value = document.getElementById('card-reveal-value');
   const wrap = document.getElementById('card-reveal-value-wrap');
@@ -1094,4 +1103,6 @@ document.querySelectorAll('.card-action-menu').forEach(menu => {
       }
     });
   }
+  }
+  initCardReveal();
 }
