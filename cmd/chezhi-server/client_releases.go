@@ -22,7 +22,9 @@ const selfSignedReleaseDir = ".chezhi-client-updates-self-signed"
 type clientReleaseView struct {
 	Channel  string
 	State    string
+	Status   string
 	Sequence uint64
+	IssuedAt time.Time
 	Expires  string
 	Digest   string
 	Warning  string
@@ -99,7 +101,16 @@ func (w Web) serveClientReleases(rw http.ResponseWriter, r *http.Request, who Pr
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	rw.Header().Set("Cache-Control", "no-store")
 	rw.Header().Set("Content-Security-Policy", adminWorkspaceCSP)
-	_ = page.Execute(rw, View{Production: productionUI(r), LeaseHistoryEnabled:w.leaseHistoryEnabled(r), OfflineIssuance:w.offlineIssuanceNav(r,who.Role), Section: "client-releases", Principal: who, ClientReleases: entries, CSRF: w.csrf})
+	_ = page.Execute(rw, View{
+		Production:          productionUI(r),
+		LeaseHistoryEnabled: w.leaseHistoryEnabled(r),
+		OfflineIssuance:     w.offlineIssuanceNav(r, who.Role),
+		Section:             "client-releases",
+		Principal:           who,
+		ClientReleases:      entries,
+		ClientVersionGroups: clientVersionGroups(entries),
+		CSRF:                w.csrf,
+	})
 }
 
 func releaseHistoryQuery(raw string)(string,int,bool){
@@ -156,7 +167,7 @@ func managedReleaseView(channel string, keys []ed25519.PublicKey, raw, sig []byt
 }
 
 func managedReleaseWithTrust(channel string, trust releaseCatalogTrust, raw, sig []byte, now time.Time) clientReleaseView {
-	row := clientReleaseView{Channel: channel, State: "无有效签名清单"}
+	row := clientReleaseView{Channel: channel, State: "无有效签名清单", Status: "no_verified_catalog"}
 	catalog, checkpoint, err := trust.accept(raw, sig, channel, now)
 	if err != nil {
 		// Expired input may only be attributed to the owner after validating
@@ -170,16 +181,20 @@ func managedReleaseWithTrust(channel string, trust releaseCatalogTrust, raw, sig
 			return row
 		}
 		row.State = "签名清单已过期"
+		row.Status = "expired"
 		row.Warning = "请离线续签并重新审批发布"
 	} else if catalog.Release == nil {
 		row.State = "签名清单已暂停提供更新"
+		row.Status = "withdrawn"
 	} else {
 		row.State = "有有效签名清单"
+		row.Status = "valid"
 	}
 	if now.Before(catalog.Expires) && catalog.Expires.Sub(now) <= 24*time.Hour {
 		row.Warning = "签名清单将在 24 小时内到期"
 	}
 	row.Sequence = catalog.Sequence
+	row.IssuedAt = catalog.Issued.UTC()
 	row.Active = now.Before(catalog.Expires)
 	row.Expires = catalog.Expires.UTC().Format(time.RFC3339)
 	row.Digest = checkpoint.CatalogSHA256

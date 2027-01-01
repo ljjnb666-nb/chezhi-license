@@ -83,6 +83,7 @@ type View struct {
 	SnapshotUnavailable  bool
 	Ops                  *opsView
 	ClientReleases       []clientReleaseView
+	ClientVersionGroups  []clientVersionGroupView
 }
 
 // Display mode is derived from trusted server configuration, never a
