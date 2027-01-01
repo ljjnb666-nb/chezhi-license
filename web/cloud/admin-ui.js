@@ -766,6 +766,7 @@ if (dialog && typeof dialog.showModal === 'function') {
 
 // ─── 10. Audit semantic highlighting & safe one-click ID copy ───
 document.querySelectorAll('.audit-table tbody td:nth-child(3) .adaptive-value').forEach(el => {
+  if (el.dataset.auditTone) return;
   const txt = el.textContent.trim();
   if (txt.includes('吊销') || txt.includes('停用')) el.dataset.auditTone = 'danger';
   else if (txt.includes('生成') || txt.includes('启用') || txt.includes('签发')) el.dataset.auditTone = 'ok';
@@ -907,11 +908,12 @@ document.querySelectorAll('[data-section-tabs]').forEach(nav => {
   choose();
 });
 
-// Direct release history URL opens its channel tab
+// Direct release history URL opens its channel tab via stable data-* hook
 {
-  const nav = document.querySelector('[data-section-tabs][aria-label="版本管理分类"]');
+  const nav = document.querySelector('[data-release-nav]');
   const selected = new URLSearchParams(location.search).get('history');
-  if (nav && !location.hash && ['stable', 'internal'].includes(selected)) {
+  const target = selected ? document.querySelector('[data-release-channel="' + selected + '"]') : null;
+  if (nav && !location.hash && target && ['stable', 'internal'].includes(selected)) {
     history.replaceState(null, '', '#release-' + selected);
     window.dispatchEvent(new Event('hashchange'));
   }

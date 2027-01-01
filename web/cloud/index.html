@@ -1323,7 +1323,7 @@ html[data-theme-switching="yes"] *::after{
       {{if eq .Section "client-releases"}}
       <div class="page-head"><div><h1>客户端版本管理</h1><p class="muted">公网自动更新当前处于延期状态（首批人工交付）。此处仅用于草稿与签名清单审核。</p></div><a class="button secondary" href="/?view=client-releases">刷新</a></div>
       {{if or .ClientReleases .ClientVersionGroups}}
-      <nav class="section-tabs" data-section-tabs aria-label="版本管理分类">{{range .ClientReleases}}<a href="#release-{{.Channel}}">{{if eq .Channel "stable"}}正式版{{else if eq .Channel "internal"}}内部验收{{else}}其他渠道{{end}}</a>{{end}}<a href="#release-all">全部</a></nav>
+      <nav class="section-tabs" data-section-tabs data-release-nav aria-label="版本管理分类">{{range .ClientReleases}}<a href="#release-{{.Channel}}" data-release-history-link="{{.Channel}}">{{if eq .Channel "stable"}}正式版{{else if eq .Channel "internal"}}内部验收{{else}}其他渠道{{end}}</a>{{end}}<a href="#release-all">全部</a></nav>
       <div id="release-overview">
         {{range .ClientVersionGroups}}
         <section class="panel" style="margin-bottom:14px" data-version-group="{{.ID}}">
@@ -1370,18 +1370,12 @@ html[data-theme-switching="yes"] *::after{
                     <div><dt>清单摘要</dt><dd><span class="mono source-digest" title="{{.Digest}}">{{.Digest}}</span></dd></div>
                     {{with .Release}}
                     <div><dt>版本</dt><dd class="mono">{{.Version}}</dd></div>
-                    <div><dt>更新策略</dt><dd>{{if eq .Policy "recommended"}}推荐更新{{else if eq .Policy "normal"}}普通更新{{else}}未知策略{{end}}</dd></div>
-                    <div><dt>灰度比例</dt><dd class="mono">{{if .RolloutPercent}}{{.RolloutPercent}}%{{else}}100%{{end}}</dd></div>
-                    {{if .MinimumVersion}}<div><dt>最低支持版本</dt><dd class="mono">{{.MinimumVersion}}</dd></div>{{end}}
-                    <div><dt>构建提交</dt><dd><span class="mono source-digest" title="{{.Commit}}">{{.Commit}}</span></dd></div>
-                    <div><dt>安装包大小</dt><dd class="mono">{{.Bytes}} 字节</dd></div>
-                    <div><dt>安装包 SHA256</dt><dd><span class="mono source-digest" title="{{.PackageSHA256}}">{{.PackageSHA256}}</span></dd></div>
-                    {{if .Notes}}<div><dt>更新说明</dt><dd><pre class="source-notes">{{.Notes}}</pre></dd></div>{{end}}
+                    {{template "cloudReleaseMeta" .}}
                     {{end}}
                     {{end}}
                   </dl>
                   {{if or (eq .Channel "stable") (eq .Channel "internal")}}
-                  <div class="channel-card-foot"><a href="#release-{{.Channel}}">管理草稿与历史 ›</a></div>
+                  <div class="channel-card-foot"><a href="#release-{{.Channel}}" data-release-history-link="{{.Channel}}">管理草稿与历史 ›</a></div>
                   {{end}}
                 </div>
                 {{end}}
@@ -1395,14 +1389,14 @@ html[data-theme-switching="yes"] *::after{
         <section class="panel"><div class="panel-head"><h2>发布流程</h2></div><div class="panel-body"><p>1. 准备安装包并保存版本草稿　→　2. 导入可信签名清单　→　3. 管理员审核　→　4. 在受信发布工作站完成分发。</p><p class="muted">本页不直接上传安装包或发布更新。签名清单、审批与实际分发需独立核验；没有分发回执不能视为已发布。</p></div></section>
       </div>
       {{end}}
-      {{range .ClientReleases}}<section class="section-stack" id="release-{{.Channel}}">
+      {{range .ClientReleases}}<section class="section-stack" id="release-{{.Channel}}" data-release-channel="{{.Channel}}">
         <div class="page-head"><div><h2>{{if eq .Channel "stable"}}正式版（stable）{{else if eq .Channel "internal"}}内部验收（内部候选）{{else}}未知发布渠道{{end}}</h2><p class="muted">{{if eq .Channel "stable"}}面向正式用户的正式发布版本。{{else if eq .Channel "internal"}}面向内部测试与验收人员的候选版本，非独立先行版渠道。{{end}}</p></div></div>
         <section class="panel"><div class="panel-head"><h3>版本与签名状态</h3></div><div class="panel-body">
           <p>{{if .Release}}清单版本：<strong>{{.Release.Version}}</strong>{{else}}当前没有可展示的已验签发布版本。{{end}}</p>
           <p>{{if .State}}{{.State}}{{else}}签名状态暂不可用{{end}}</p>{{if .Warning}}<p class="error" role="status">{{.Warning}}</p>{{end}}
           {{if not .Sequence}}<p class="muted">尚未取得有效的签名发布清单。未配置、签名不可信或清单不完整时均不会展示未经验证的版本。</p>{{end}}
           {{if .Sequence}}<p>清单序号 {{.Sequence}} · 到期时间 {{cloudReleaseTime .Expires}}</p><p>清单 SHA256 <code>{{.Digest}}</code></p>{{end}}
-          {{with .Release}}<p>更新策略：{{if eq .Policy "normal"}}普通更新{{else if eq .Policy "recommended"}}推荐更新{{else}}未知策略{{end}} · 安装包 {{.Bytes}} 字节</p><p>覆盖 {{if .RolloutPercent}}{{.RolloutPercent}}%{{else}}100%{{end}}{{if .MinimumVersion}} · 最低支持版本 {{.MinimumVersion}}{{end}}</p><p>提交 <code>{{.Commit}}</code></p><p>安装包 SHA256 <code>{{.PackageSHA256}}</code></p><pre>{{.Notes}}</pre>{{end}}
+          {{with .Release}}<dl class="channel-rows" style="margin-top:8px">{{template "cloudReleaseMeta" .}}</dl>{{end}}
         </div></section>
         <section class="panel"><div class="panel-head"><h3>版本草稿</h3></div><div class="panel-body">{{if and .Draft .DraftEnabled}}
           {{if not .Draft.Revision}}<p class="muted">尚未创建版本草稿。填写以下资料可保存首个草稿；保存不会发布更新。</p>{{end}}
@@ -1431,8 +1425,8 @@ html[data-theme-switching="yes"] *::after{
         <section class="panel"><div class="panel-head"><h3>更新结果</h3>{{with .Outcomes}}<span class="caption">{{.Day}}（协调世界时） · 已导入样本</span>{{end}}</div>
           {{with .Outcomes}}<div class="table-wrap"><table aria-label="已导入的更新结果"><thead><tr><th>操作</th><th>结果或原因</th><th>次数</th></tr></thead><tbody>{{range .Rows}}<tr><td>{{.Action}}</td><td>{{.Result}}</td><td>{{.Count}}</td></tr>{{end}}</tbody></table></div>{{else}}<div class="panel-body"><p class="muted">暂无可信的已导入统计。</p></div>{{end}}
         </section>
-        <section class="panel"><div class="panel-head"><h3>发布审核历史</h3>{{with .History}}<span class="caption">已保留 {{.Retained}} 个修订 · 每页 20 个</span>{{end}}</div>
-          {{with .History}}<div class="table-wrap data-list adaptive-list"><table role="table" aria-label="发布审核历史"><thead role="rowgroup"><tr role="row"><th scope="col">修订</th><th scope="col">版本</th><th scope="col">提交</th><th scope="col">操作者</th><th scope="col">记录时间</th><th scope="col">动作</th><th scope="col">清单</th><th scope="col">分发回执</th></tr></thead><tbody role="rowgroup">{{range .Rows}}<tr role="row"><td role="cell"><span class="adaptive-label" aria-hidden="true">修订</span><div class="adaptive-value">{{.Revision}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">版本</span><div class="adaptive-value">{{.Version}}</div></td><td role="cell" class="adaptive-wide"><span class="adaptive-label" aria-hidden="true">提交</span><div class="adaptive-value"><code>{{.Commit}}</code></div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">操作者</span><div class="adaptive-value">{{.Actor}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">记录时间</span><div class="adaptive-value">{{localTime .SavedAt}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">动作</span><div class="adaptive-value">{{.Event}}</div></td><td role="cell" class="adaptive-wide"><span class="adaptive-label" aria-hidden="true">清单</span><div class="adaptive-value">{{if .Digest}}{{.Sequence}} · <code>{{.Digest}}</code>{{else}}—{{end}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">分发回执</span><div class="adaptive-value">{{if .Receipt}}已登记{{else}}—{{end}}</div></td></tr>{{end}}</tbody></table></div>{{if .Skipped}}<p class="muted panel-body">本页 {{.Skipped}} 个修订无法读取。</p>{{end}}<div class="pager"><span>第 {{.Page}} / {{.Pages}} 页</span><div class="pager-links">{{if .Prev}}<a class="button secondary small-btn" href="{{.Prev}}">上一页</a>{{end}}{{if .Next}}<a class="button secondary small-btn" href="{{.Next}}">下一页</a>{{end}}</div></div>{{else}}<div class="panel-body"><p class="muted">暂无修订记录。</p></div>{{end}}
+        <section class="panel" data-release-history="{{.Channel}}"><div class="panel-head"><h3>发布审核历史</h3>{{with .History}}<span class="caption">已保留 {{.Retained}} 个修订 · 每页 20 个</span>{{end}}</div>
+          {{with .History}}<div class="table-wrap data-list adaptive-list"><table role="table" aria-label="发布审核历史" data-release-history-table="{{$.Channel}}"><thead role="rowgroup"><tr role="row"><th scope="col">修订</th><th scope="col">版本</th><th scope="col">提交</th><th scope="col">操作者</th><th scope="col">记录时间</th><th scope="col">动作</th><th scope="col">清单</th><th scope="col">分发回执</th></tr></thead><tbody role="rowgroup">{{range .Rows}}<tr role="row"><td role="cell"><span class="adaptive-label" aria-hidden="true">修订</span><div class="adaptive-value">{{.Revision}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">版本</span><div class="adaptive-value">{{.Version}}</div></td><td role="cell" class="adaptive-wide"><span class="adaptive-label" aria-hidden="true">提交</span><div class="adaptive-value"><code>{{.Commit}}</code></div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">操作者</span><div class="adaptive-value">{{.Actor}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">记录时间</span><div class="adaptive-value">{{localTime .SavedAt}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">动作</span><div class="adaptive-value">{{.Event}}</div></td><td role="cell" class="adaptive-wide"><span class="adaptive-label" aria-hidden="true">清单</span><div class="adaptive-value">{{if .Digest}}{{.Sequence}} · <code>{{.Digest}}</code>{{else}}—{{end}}</div></td><td role="cell"><span class="adaptive-label" aria-hidden="true">分发回执</span><div class="adaptive-value">{{if .Receipt}}已登记{{else}}—{{end}}</div></td></tr>{{end}}</tbody></table></div>{{if .Skipped}}<p class="muted panel-body">本页 {{.Skipped}} 个修订无法读取。</p>{{end}}<div class="pager"><span>第 {{.Page}} / {{.Pages}} 页</span><div class="pager-links">{{if .Prev}}<a class="button secondary small-btn" href="{{.Prev}}">上一页</a>{{end}}{{if .Next}}<a class="button secondary small-btn" href="{{.Next}}">下一页</a>{{end}}</div></div>{{else}}<div class="panel-body"><p class="muted">暂无修订记录。</p></div>{{end}}
         </section>
       </section>
       {{else}}<section class="panel"><div class="panel-body"><h2>版本管理尚未配置</h2><p class="muted">无法确定服务账号的版本管理目录。请联系部署维护人员完成配置后重新打开本页。</p></div></section>{{end}}
@@ -1665,6 +1659,7 @@ html[data-theme-switching="yes"] *::after{
 
       {{else if eq .Section "audit"}}
       <div class="page-head"><div><h1>操作日志</h1><p class="muted">共 {{.Dashboard.AuditCount}} 条审计记录</p></div></div>
+      <div class="info-callout" role="note">此处展示普通操作日志（<code>chezhi_audit</code>），不含单张卡密明文查看事件；单卡查看记录写入独立密封审计账本，与普通操作日志分开保存。</div>
       <section class="panel">
         <form class="filters audit-filters" method="get" action="/"><input type="hidden" name="view" value="audit">
           <div class="field"><label for="aa">操作者</label><input id="aa" name="aa" maxlength="64" value="{{.Dashboard.AuditFilter.Actor}}" placeholder="精确操作者账号" autocomplete="off"></div>
@@ -1723,12 +1718,12 @@ html[data-theme-switching="yes"] *::after{
 <dialog id="card-reveal-dialog" aria-labelledby="card-reveal-title">
   <h2 id="card-reveal-title">查看完整卡密</h2>
   <div class="reveal-meta" id="card-reveal-meta" hidden><span>目标卡密前缀</span><strong id="card-reveal-prefix" class="mono">—</strong></div>
-  <p class="reveal-audit-note" id="card-reveal-confirm-box"><strong>安全审计提示：</strong>查看完整卡密将记录安全审计日志。请仅在需要交付给对应客户时查看。</p>
+  <p class="reveal-audit-note" id="card-reveal-confirm-box"><strong>安全审计提示：</strong>查看完整卡密将写入独立密封审计账本（不显示在普通操作日志中）。请仅在需要交付给对应客户时查看。</p>
   <p id="card-reveal-note" role="status" aria-live="polite" hidden></p>
   <div id="card-reveal-value-wrap" hidden>
     <label for="card-reveal-value">完整卡密（关闭后自动清空）</label>
     <textarea id="card-reveal-value" readonly spellcheck="false" autocomplete="off" rows="2"></textarea>
-    <p class="caption" style="margin-top:6px">本次查看已记录审计日志，请仅交付给对应客户。关闭弹窗、切换卡片或离开页面后将立即清空显示内容。</p>
+    <p class="caption" style="margin-top:6px">本次查看已写入独立密封审计账本（不显示在普通操作日志中），请仅交付给对应客户。关闭弹窗、切换卡片或离开页面后将立即清空显示内容。</p>
   </div>
   <div class="actions">
     <button type="button" class="secondary" id="card-reveal-close">取消</button>
@@ -1737,4 +1732,4 @@ html[data-theme-switching="yes"] *::after{
   </div>
 </dialog>
 {{end}}
-</body></html>{{- define "issuedKeys"}}<section class="panel keys" id="issue-result"><div class="panel-head"><h2>本次生成的卡密（{{len .Keys}} 张）</h2><span class="pill generated" role="status">已生成</span></div><div class="panel-body"><textarea readonly aria-label="生成卡密">{{range .Keys}}{{.}}&#10;{{end}}</textarea><p class="caption">卡密仅在本次生成后显示，请复制并妥善保管。</p><div class="actions"><span id="copy-feedback" role="status" class="caption"></span><button type="button" id="copy-keys">复制全部</button></div></div></section>{{end}}
+</body></html>{{- define "issuedKeys"}}<section class="panel keys" id="issue-result"><div class="panel-head"><h2>本次生成的卡密（{{len .Keys}} 张）</h2><span class="pill generated" role="status">已生成</span></div><div class="panel-body"><textarea readonly aria-label="生成卡密">{{range .Keys}}{{.}}&#10;{{end}}</textarea><p class="caption">卡密仅在本次生成后显示，请复制并妥善保管。</p><div class="actions"><span id="copy-feedback" role="status" class="caption"></span><button type="button" id="copy-keys">复制全部</button></div></div></section>{{end}}{{- define "cloudReleaseMeta"}}<div><dt>更新策略</dt><dd>{{if eq .Policy "recommended"}}推荐更新{{else if eq .Policy "normal"}}普通更新{{else}}未知策略{{end}}</dd></div><div><dt>灰度比例</dt><dd class="mono">{{if .RolloutPercent}}{{.RolloutPercent}}%{{else}}100%{{end}}</dd></div>{{if .MinimumVersion}}<div><dt>最低支持版本</dt><dd class="mono">{{.MinimumVersion}}</dd></div>{{end}}<div><dt>构建提交</dt><dd><span class="mono source-digest" title="{{.Commit}}">{{.Commit}}</span></dd></div><div><dt>安装包大小</dt><dd class="mono">{{.Bytes}} 字节</dd></div><div><dt>安装包 SHA256</dt><dd><span class="mono source-digest" title="{{.PackageSHA256}}">{{.PackageSHA256}}</span></dd></div>{{if .Notes}}<div><dt>更新说明</dt><dd><pre class="source-notes">{{.Notes}}</pre></dd></div>{{end}}{{end}}
