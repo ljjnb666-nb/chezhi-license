@@ -130,6 +130,17 @@ const cardSearchSQL = ` AND ($3='' OR strpos(lower(c.prefix COLLATE "pg_c_utf8")
     OR strpos(lower(c.ref COLLATE "pg_c_utf8"),$3)>0)`
 
 func readCardsPage(ctx context.Context, tx *sql.Tx, now time.Time, d *Dashboard, q url.Values) error {
+	if d.InspectorCardID != "" {
+		if tx.QueryRowContext(ctx, "SELECT count(*) FROM chezhi_cards").Scan(&d.Stats.Total) != nil {
+			return errDatabase
+		}
+		cards, err := queryCards(ctx, tx, " WHERE c.id=$1", d.InspectorCardID)
+		d.Cards, d.Count, d.Page, d.Pages = cards, len(cards), 1, 1
+		for i := range d.Cards {
+			d.Cards[i].ExpiringSoon = cardExpiringSoon(d.Cards[i], now, now.Add(expiringWithinWindow))
+		}
+		return err
+	}
 	const from = ` FROM chezhi_cards c JOIN chezhi_orders o USING(ref)`
 	const filter = ` WHERE ($2='' OR ` + cardStatusSQL + `=$2)` + cardSearchSQL + ` AND ($4='' OR o.channel=$4) AND ($5='' OR c.ref=$5)
 	    AND ($6::numeric IS NULL OR (c.activated IS NOT NULL AND NOT c.revoked AND c.expires>$1::numeric AND c.expires<=$6::numeric))`
@@ -238,6 +249,7 @@ func (p *postgresStore) readUnfilteredOrdersPage(ctx context.Context, tx *sql.Tx
 		o.Orders = append(o.Orders, order)
 	}
 	if rows.Err() != nil || !seen { return errDatabase }
+	o.HasAnyOrders = o.Count > 0
 	o.Page, o.Pages = pageNum(q.Get("op"), o.Count)
 	o.addLinks("orders")
 	return nil
@@ -273,17 +285,38 @@ func (p *postgresStore) readOrdersPage(ctx context.Context, tx *sql.Tx, o *Opera
 	if rows.Err() != nil {
 		return errDatabase
 	}
+	o.HasAnyOrders = o.Count > 0
+	if !o.HasAnyOrders && tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT FROM chezhi_cards)").Scan(&o.HasAnyOrders) != nil {
+		return errDatabase
+	}
 	o.addLinks("orders")
 	return nil
 }
 
 func readAuditPage(ctx context.Context, tx *sql.Tx, d *Dashboard, q url.Values) error {
-	if tx.QueryRowContext(ctx, "SELECT count(*) FROM chezhi_audit").Scan(&d.AuditCount) != nil {
+	filter := ""
+	var args []any
+	if f := d.AuditFilter; f.Active() {
+		filter = ` WHERE ($1='' OR actor=$1) AND ($2='' OR action=$2) AND ($3='' OR card_id=$3)
+			AND ($4='' OR EXISTS (SELECT FROM chezhi_cards c WHERE c.id=chezhi_audit.card_id AND c.ref=$4))
+			AND ($5::numeric IS NULL OR occurred >= $5::numeric)
+			AND ($6::numeric IS NULL OR occurred < $6::numeric)`
+		var start, end any
+		if !f.start.IsZero() {
+			start = sqlTime(f.start)
+		}
+		if !f.end.IsZero() {
+			end = sqlTime(f.end)
+		}
+		args = []any{f.Actor, f.Action, f.CardID, f.OrderRef, start, end}
+	}
+	if tx.QueryRowContext(ctx, "SELECT count(*) FROM chezhi_audit"+filter, args...).Scan(&d.AuditCount) != nil {
 		return errDatabase
 	}
 	d.AuditPage, d.AuditPages = pageNum(q.Get("ap"), d.AuditCount)
 	var err error
-	d.Audits, err = queryAudit(ctx, tx, " ORDER BY position DESC LIMIT 20 OFFSET $1", (d.AuditPage-1)*20)
+	offset := " ORDER BY position DESC LIMIT 20 OFFSET $" + strconv.Itoa(len(args)+1)
+	d.Audits, err = queryAudit(ctx, tx, filter+offset, append(args, (d.AuditPage-1)*20)...)
 	d.addLinks()
 	return err
 }

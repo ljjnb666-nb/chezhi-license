@@ -124,6 +124,10 @@ func (p *postgresStore) revealCard(ctx context.Context, cardID string) (string, 
 			FROM public.chezhi_cards c JOIN chezhi_card_recovery.sealed r ON r.card_id=c.id
 			WHERE c.id=$1`, cardID).Scan(&hash,&namespace,&kid,&nonce,&ciphertext)
 		if errors.Is(err, sql.ErrNoRows) {
+			var expected bool
+			if tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT FROM chezhi_card_recovery.expected WHERE card_id=$1)", cardID).Scan(&expected) != nil || expected {
+				return errDatabase
+			}
 			return errCardRecoveryUnavailable
 		}
 		if err != nil || !bytes.Equal(namespace,p.cardVault.namespace[:]) || len(kid)!=16 || len(nonce)!=12 || len(ciphertext)!=45 {

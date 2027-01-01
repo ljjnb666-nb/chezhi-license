@@ -42,6 +42,8 @@ type Stats struct {
 	ManualCents                                              int64
 }
 type Dashboard struct {
+	InspectorCardID                                       string
+	AuditFilter                                           AuditFilter
 	CardOrderContext                                      url.Values
 	Stats                                                 Stats
 	Cards                                                 []Card
@@ -69,6 +71,8 @@ func pageNum(s string, n int) (int, int) {
 }
 func dashboardFilters(qq string, q url.Values) Dashboard {
 	d := Dashboard{QQ: qq, Q: strings.TrimSpace(q.Get("q")), Status: q.Get("status"), Channel: q.Get("channel"), OrderRef: q.Get("order_ref")}
+	d.InspectorCardID = q.Get("card_id")
+	d.AuditFilter, _ = parseAuditFilter(q)
 	if q.Get("view") == "cards" && validOrderNavigationRef(d.OrderRef) {
 		d.CardOrderContext = cloneOrderListContext(q)
 	}
@@ -125,7 +129,8 @@ func buildDashboard(s State, now time.Time, q url.Values) Dashboard {
 			orders[c.SaleRef] = true
 			d.Stats.ManualCents += int64(c.AmountCents)
 		}
-		if d.OrderRef != "" && c.SaleRef != d.OrderRef || d.Status != "" && st != d.Status || d.Channel != "" && c.Channel != d.Channel {
+		if d.InspectorCardID != "" && c.ID != d.InspectorCardID ||
+			d.OrderRef != "" && c.SaleRef != d.OrderRef || d.Status != "" && st != d.Status || d.Channel != "" && c.Channel != d.Channel {
 			continue
 		}
 		c.ExpiringSoon = cardExpiringSoon(c, now, deadline)
@@ -143,11 +148,7 @@ func buildDashboard(s State, now time.Time, q url.Values) Dashboard {
 	start := (d.Page - 1) * 20
 	end := min(start+20, len(filtered))
 	d.Cards = filtered[start:end]
-	d.AuditCount = len(s.Audit)
-	d.AuditPage, d.AuditPages = pageNum(q.Get("ap"), d.AuditCount)
-	for i := d.AuditCount - 1 - (d.AuditPage-1)*20; i >= 0 && len(d.Audits) < 20; i-- {
-		d.Audits = append(d.Audits, s.Audit[i])
-	}
+	d.readLocalAudit(s, q.Get("ap"))
 	d.addLinks()
 	return d
 }
@@ -166,10 +167,10 @@ func (d *Dashboard) addLinks() {
 		d.Next = link(d.Page+1, d.AuditPage)
 	}
 	if d.AuditPage > 1 {
-		d.AuditPrev = "/?view=audit&ap=" + strconv.Itoa(d.AuditPage-1)
+		d.AuditPrev = d.AuditFilter.pageURL(d.AuditPage-1)
 	}
 	if d.AuditPage < d.AuditPages {
-		d.AuditNext = "/?view=audit&ap=" + strconv.Itoa(d.AuditPage+1)
+		d.AuditNext = d.AuditFilter.pageURL(d.AuditPage+1)
 	}
 }
 

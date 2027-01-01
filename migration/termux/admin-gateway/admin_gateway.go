@@ -135,6 +135,14 @@ func allowedRoute(r *http.Request, private bool) bool {
 		if err != nil {
 			return false
 		}
+		if args.Has("card_id") {
+			return r.Method == http.MethodGet && len(args) == 2 &&
+				len(args["view"]) == 1 && args.Get("view") == "cards" &&
+				len(args["card_id"]) == 1 && inspectorCardID.MatchString(args.Get("card_id"))
+		}
+		if hasAuditFilters(args) {
+			return r.Method == http.MethodGet && validAuditFilters(args)
+		}
 		if args.Has("order_exact") {
 			ref := args.Get("order_exact")
 			return r.Method == http.MethodGet && len(args) == 2 && len(args["view"]) == 1 &&

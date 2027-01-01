@@ -26,6 +26,7 @@ type TrendDay struct {
 	Height        int
 }
 type Operations struct {
+	HasAnyOrders       bool
 	ExactOrderRef      string
 	Orders             []OrderRow
 	Devices            []DeviceRow
@@ -120,6 +121,7 @@ func buildOperations(s State, now time.Time, section string, q url.Values) Opera
 	}
 	o.scaleTrend()
 	if section == "orders" {
+		o.HasAnyOrders = len(s.Cards) > 0
 		o.Count = len(o.Orders)
 	} else if section == "devices" {
 		o.Count = len(o.Devices)

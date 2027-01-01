@@ -153,10 +153,14 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		var err error
 		query, err = url.ParseQuery(r.URL.RawQuery)
 		section := adminSection(query)
-		if (err != nil && (section == "cards" || section == "orders")) ||
+		if (err != nil && (section == "cards" || section == "orders" || section == "audit" || query.Has("card_id") || hasAuditFilter(query))) ||
 			(query.Has(expiringWithinParam) && (r.Method != http.MethodGet || len(query["view"]) != 1 ||
 				query.Get("view") != "cards" || !hasExpiryWindow(query[expiringWithinParam]))) {
 			http.Error(rw, "invalid card query", http.StatusBadRequest)
+			return
+		}
+		if !validInspectorNavigation(r.Method, query) || !validAuditNavigation(r.Method, query) {
+			http.Error(rw, "查询参数无效", http.StatusBadRequest)
 			return
 		}
 		if !validOrderNavigation(r.Method, query) {
@@ -189,7 +193,7 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	v.CardExpiryFilterEnabled = cardExpiryFilterEnabled(r)
 	if settings,ok:=r.Context().Value(serverRequestKey{}).(serverRequest);ok && v.Principal.Role=="owner" && settings.secure {
 		v.OfflineIssuance=w.offlineIssuanceNav(r,v.Principal.Role)
-		v.CardRecoveryEnabled=hasPrincipal && cardRecoveryPreviewAvailable(settings,w.s.pg)
+		v.CardRecoveryEnabled=hasPrincipal && v.Principal.Name=="admin" && cardRecoveryPreviewAvailable(settings,w.s.pg)
 	}
 	if !viewAllowed(v.Principal.Role, v.Section) {
 		http.Error(rw, "权限不足", 403)
@@ -331,6 +335,8 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			rw.WriteHeader(http.StatusServiceUnavailable)
 		}
 	}
+	projectDeviceSummaries(&v)
+	w.projectRecoveryStates(r.Context(), &v)
 	if v.Section == "cards" && v.CardRecoveryEnabled {
 		// Only the isolated owner card page can use the same-origin reveal POST.
 		rw.Header().Set("Content-Security-Policy", adminWorkspaceRevealCSP)

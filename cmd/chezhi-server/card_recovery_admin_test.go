@@ -126,6 +126,8 @@ func TestPostgresCardRecoveryAdminPreview(t *testing.T) {
 	form.Set("card_id",license.HashKey(historical[0])[:24])
 	reject(call("POST",cardRecoveryViewQuery,form,token,origin),409)
 	reject(call("POST",cardRecoveryViewQuery,form,token,origin,"application/json"),409)
+	pgExec(t,store,"INSERT INTO chezhi_card_recovery.expected(card_id) VALUES ($1)",form.Get("card_id"))
+	reject(call("POST",cardRecoveryViewQuery,form,token,origin,"application/json"),503)
 	form.Set("card_id",cardID)
 	pgExec(t,store,`ALTER TABLE chezhi_card_recovery.reveal_audit ADD CONSTRAINT reject_preview CHECK(false) NOT VALID`)
 	reject(call("POST",cardRecoveryViewQuery,form,token,origin),503)
