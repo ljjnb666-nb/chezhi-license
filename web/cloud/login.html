@@ -89,16 +89,16 @@ main{
   margin-bottom:26px;
 }
 .logo-wrap{
-  width:56px;height:56px;margin:0 auto 20px;
+  width:84px;height:54px;margin:0 auto 18px;
   display:grid;place-items:center;
   border-radius:16px;
   background:var(--logo-bg);
   border:1px solid var(--logo-line);
   box-shadow:var(--logo-shadow);
-  padding:10px;
+  padding:7px 10px;
 }
-.login-mark{
-  display:block;width:100%;height:100%;
+.login-brand-img{
+  display:block;width:100%;height:100%;object-fit:contain;
 }
 h1{
   font-size:24px;font-weight:700;letter-spacing:-.025em;
@@ -148,12 +148,8 @@ footer{
 <canvas class="login-ripple" id="login-ripple" aria-hidden="true"></canvas>
 <main>
   <div class="brand">
-    <div class="logo-wrap" aria-hidden="true">
-      <svg class="login-mark" viewBox="0 0 36 36" fill="none">
-        <rect x="2" y="2" width="32" height="32" rx="9" fill="#0071E3" fill-opacity="0.12"/>
-        <path d="M18 7.5L27 11.2V17.4C27 23.05 23.15 27.6 18 29.2C12.85 27.6 9 23.05 9 17.4V11.2L18 7.5Z" stroke="#0071E3" stroke-width="2" stroke-linejoin="round"/>
-        <path d="M14.2 18.2L16.9 20.9L22.2 15.2" stroke="#0071E3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
+    <div class="logo-wrap">
+      <img class="login-brand-img" src="/login-brand.webp" alt="澈知科技" width="128" height="73">
     </div>
     <h1>登录授权管理</h1>
     <p class="subtitle">澈知科技 · 云端管理工作台</p>
