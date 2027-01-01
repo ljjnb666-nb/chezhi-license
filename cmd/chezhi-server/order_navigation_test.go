@@ -34,10 +34,10 @@ func checkOrderNavigation(t *testing.T, s *Store) {
 	countOrders := func(q url.Values) Operations {
 		t.Helper()
 		if s.pg == nil {
-			return buildOperations(s.snapshot(), s.now(), "orders", q)
+			return buildOperations(s.snapshot(), s.now(), "orders", testAdminReadQuery(t, q))
 		}
 		v := View{Section: "orders", Now: s.now()}
-		if err := s.pg.dashboardPage(context.Background(), &v, q); err != nil {
+		if err := s.pg.dashboardPage(context.Background(), &v, testAdminReadQuery(t, q)); err != nil {
 			t.Fatal(err)
 		}
 		return v.Operations
@@ -57,8 +57,8 @@ func checkOrderNavigation(t *testing.T, s *Store) {
 	}
 	for _, row := range list.Orders {
 		down := parse(row.CardsURL)
-		d := dashboardFilters("", down)
-		if down.Get("order_ref") != row.Ref || !validOrderNavigation("GET", down) ||
+		d := dashboardFilters("", testAdminReadQuery(t, down))
+		if down.Get("order_ref") != row.Ref || !acceptsOrderNavigation("GET", down) ||
 			parse(d.OrderReturnURL()).Encode() != originating.Encode() {
 			t.Fatalf("roundtrip mismatch: %s -> %s", row.CardsURL, d.OrderReturnURL())
 		}
@@ -71,7 +71,7 @@ func checkOrderNavigation(t *testing.T, s *Store) {
 				t.Fatalf("lost filter context: %s", link)
 			}
 		}
-		if !validOrderNavigation("POST", parse(d.CardActionURL())) || parse(d.CardActionURL()).Has(expiringWithinParam) {
+		if !acceptsOrderNavigation("POST", parse(d.CardActionURL())) || parse(d.CardActionURL()).Has(expiringWithinParam) {
 			t.Fatalf("invalid mutation URL: %s", d.CardActionURL())
 		}
 	}
@@ -79,7 +79,7 @@ func checkOrderNavigation(t *testing.T, s *Store) {
 	if exact.Count != 1 || len(exact.Orders) != 1 || exact.Orders[0].Ref != ref || exact.Orders[0].Count != 1 {
 		t.Fatalf("exact results: %+v", exact)
 	}
-	deep := dashboardFilters("", parse(exact.Orders[0].CardsURL))
+	deep := dashboardFilters("", testAdminReadQuery(t, parse(exact.Orders[0].CardsURL)))
 	if deep.OrderReturnURL() != exactOrderURL(ref) || len(deep.CardOrderContext) != 0 {
 		t.Fatalf("unexpected direct return target: %q", deep.OrderReturnURL())
 	}
@@ -160,4 +160,18 @@ func checkOrderNavigation(t *testing.T, s *Store) {
 	if got := countOrders(parse(exactOrderURL(ref))).Orders[0]; got.Revoked != 1 || got.Count != 1 {
 		t.Fatalf("unexpected effect of card mutation: %+v", got)
 	}
+}
+
+func testAdminReadQuery(t testing.TB, q url.Values) adminReadQuery {
+	t.Helper()
+	parsed, ok := parseAdminReadQuery("GET", q)
+	if !ok {
+		t.Fatalf("invalid read fixture: %s", q.Encode())
+	}
+	return parsed
+}
+
+func acceptsOrderNavigation(method string, q url.Values) bool {
+	_, ok := parseAdminReadQuery(method, q)
+	return ok
 }

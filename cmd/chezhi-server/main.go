@@ -150,6 +150,7 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var query url.Values
+	var readQuery adminReadQuery
 	if r.URL.Path == "/" {
 		var err error
 		query, err = url.ParseQuery(r.URL.RawQuery)
@@ -164,7 +165,9 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			http.Error(rw, "查询参数无效", http.StatusBadRequest)
 			return
 		}
-		if !validOrderNavigation(r.Method, query) {
+		var valid bool
+		readQuery, valid = parseAdminReadQuery(r.Method, query)
+		if !valid {
 			http.Error(rw, "订单查询无效", http.StatusBadRequest)
 			return
 		}
@@ -205,13 +208,6 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		if !ok { http.Error(rw,"无效分页",http.StatusBadRequest); return }
 		v.MemberPageNumber = number
 	}
-	if query.Has("order_ref") {
-		values := query["order_ref"]
-		if len(values) != 1 || !validOrderRef(values[0]) {
-			http.Error(rw, "订单编号无效", http.StatusBadRequest)
-			return
-		}
-	}
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(rw, r.Body, 8192)
 		if e := parseScalarForm(r); e != nil {
@@ -231,7 +227,7 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			http.Error(rw, "权限不足", 403)
 			return
 		}
-		if v.Section == "cards" && hasOrderListContext(query) {
+		if v.Section == "cards" && hasOrderListContext(readQuery.order.returnFilters) {
 			switch f("action") {
 			case "revoke", "unbind", "batch-revoke", "batch-unbind":
 			default:
@@ -318,15 +314,15 @@ func (w Web) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	var err error
 	if _, shared := r.Context().Value(serverRequestKey{}).(serverRequest); shared {
-		err = w.s.pg.dashboardPage(r.Context(), &v, query)
+		err = w.s.pg.dashboardPage(r.Context(), &v, readQuery)
 	} else {
 		var snapshot State
 		var plans []Plan
 		snapshot, plans, err = w.s.readView(r.Context(), true)
 		if err == nil {
 			v.Plans = plans
-			v.Dashboard = buildDashboard(snapshot, v.Now, query)
-			v.Operations = buildOperations(snapshot, v.Now, v.Section, query)
+			v.Dashboard = buildDashboard(snapshot, v.Now, readQuery)
+			v.Operations = buildOperations(snapshot, v.Now, v.Section, readQuery)
 		}
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")

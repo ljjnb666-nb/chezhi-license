@@ -27,51 +27,89 @@ func validOrderNavigationRef(ref string) bool {
 	return utf8.ValidString(ref) && validOrderRef(ref)
 }
 
+type adminReadQuery struct {
+	url.Values
+	order orderNavigation
+}
+
+type orderNavigation struct {
+	ref, exact, search, channel, page string
+	returnFilters                     url.Values
+}
+
 // oq, oc and op describe the originating order list. They never affect card
-// selection, and a mutation may carry them only on an exact-order card route.
-func validOrderNavigation(method string, q url.Values) bool {
+// selection. The gateway separately decides which routes may reach the origin.
+func parseAdminReadQuery(method string, q url.Values) (adminReadQuery, bool) {
+	result := adminReadQuery{Values: q}
+	navigation := &result.order
 	if q.Has("order_exact") {
-		return method == http.MethodGet && len(q) == 2 && len(q["view"]) == 1 &&
-			q.Get("view") == "orders" && len(q["order_exact"]) == 1 &&
-			validOrderNavigationRef(q.Get("order_exact"))
+		navigation.exact = q.Get("order_exact")
+		return result, method == http.MethodGet && len(q) == 2 &&
+			len(q["view"]) == 1 && q.Get("view") == "orders" &&
+			len(q["order_exact"]) == 1 && validOrderNavigationRef(navigation.exact)
 	}
+	if q.Has("order_ref") {
+		navigation.ref = q.Get("order_ref")
+		if len(q["order_ref"]) != 1 || !validOrderNavigationRef(navigation.ref) {
+			return result, false
+		}
+	}
+	navigation.search = strings.TrimSpace(q.Get("oq"))
+	if !validOrderSearch(navigation.search) {
+		navigation.search = ""
+	}
+	navigation.channel = q.Get("oc")
+	if !validOrderChannel(navigation.channel) {
+		navigation.channel = ""
+	}
+	navigation.page = q.Get("op")
 	if adminSection(q) != "cards" || !hasOrderListContext(q) {
-		return true
+		return result, true
 	}
-	if len(q["view"]) != 1 || q.Get("view") != "cards" ||
-		len(q["order_ref"]) != 1 || !validOrderNavigationRef(q.Get("order_ref")) {
-		return false
+	if len(q["view"]) != 1 || q.Get("view") != "cards" || navigation.ref == "" {
+		return result, false
 	}
 	for name, values := range q {
 		if len(values) != 1 {
-			return false
+			return result, false
 		}
 		switch name {
 		case "oq":
-			if len(values[0]) > 80 || !utf8.ValidString(values[0]) || strings.ContainsRune(values[0], 0) {
-				return false
+			if !validOrderSearch(values[0]) {
+				return result, false
 			}
 		case "oc":
-			switch values[0] {
-			case "", "test", "wechat", "alipay":
-			default:
-				return false
+			if !validOrderChannel(values[0]) {
+				return result, false
 			}
 		case "op":
 			n, err := strconv.ParseInt(values[0], 10, 32)
 			if err != nil || n < 1 || strconv.FormatInt(n, 10) != values[0] {
-				return false
+				return result, false
 			}
 		case "view", "order_ref":
 		case "q", "status", "channel", "page", "ap", expiringWithinParam:
 			if method != http.MethodGet || len(values[0]) > 128 {
-				return false
+				return result, false
 			}
 		default:
-			return false
+			return result, false
 		}
 	}
-	return true
+	navigation.returnFilters = cloneOrderListContext(q)
+	return result, true
+}
+
+func validOrderSearch(value string) bool {
+	return len(value) <= 80 && utf8.ValidString(value) && !strings.ContainsRune(value, 0)
+}
+
+func validOrderChannel(value string) bool {
+	switch value {
+	case "", "test", "wechat", "alipay":
+		return true
+	}
+	return false
 }
 
 func hasOrderListContext(q url.Values) bool {
@@ -97,21 +135,21 @@ func cloneOrderListContext(context url.Values) url.Values {
 	return query
 }
 
-func (d Dashboard) cardOrderQuery() url.Values {
-	query := cloneOrderListContext(d.CardOrderContext)
+func cardOrderQuery(ref string, context url.Values) url.Values {
+	query := cloneOrderListContext(context)
 	query.Set("view", "cards")
-	if d.OrderRef != "" {
-		query.Set("order_ref", d.OrderRef)
+	if ref != "" {
+		query.Set("order_ref", ref)
 	}
 	return query
 }
 
 func (d Dashboard) CardActionURL() string {
-	return orderLink(d.cardOrderQuery())
+	return orderLink(cardOrderQuery(d.OrderRef, d.CardOrderContext))
 }
 
 func (d Dashboard) cardFilterQuery() url.Values {
-	query := d.cardOrderQuery()
+	query := cardOrderQuery(d.OrderRef, d.CardOrderContext)
 	query.Set("q", d.Q)
 	query.Set("channel", d.Channel)
 	query.Set("status", d.Status)

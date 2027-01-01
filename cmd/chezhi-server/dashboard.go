@@ -69,14 +69,11 @@ func pageNum(s string, n int) (int, int) {
 	}
 	return p, pages
 }
-func dashboardFilters(qq string, q url.Values) Dashboard {
-	d := Dashboard{QQ: qq, Q: strings.TrimSpace(q.Get("q")), Status: q.Get("status"), Channel: q.Get("channel"), OrderRef: q.Get("order_ref")}
+func dashboardFilters(qq string, q adminReadQuery) Dashboard {
+	d := Dashboard{QQ: qq, Q: strings.TrimSpace(q.Get("q")), Status: q.Get("status"), Channel: q.Get("channel"), OrderRef: q.order.ref, CardOrderContext: q.order.returnFilters}
 	d.InspectorCardID = q.Get("card_id")
-	d.AuditFilter, _ = parseAuditFilter(q)
-	if q.Get("view") == "cards" && validOrderNavigationRef(d.OrderRef) {
-		d.CardOrderContext = cloneOrderListContext(q)
-	}
-	if q.Get("view") == "cards" && hasExpiryWindow(q[expiringWithinParam]) {
+	d.AuditFilter, _ = parseAuditFilter(q.Values)
+	if q.Get("view") == "cards" && hasExpiryWindow(q.Values[expiringWithinParam]) {
 		d.ExpiringWithin = expiringWithinValue
 	}
 	if len(d.Q) > 80 {
@@ -99,14 +96,23 @@ func hasExpiryWindow(values []string) bool {
 	return len(values) == 1 && values[0] == expiringWithinValue
 }
 
-func cardExpiringSoon(c Card, now, deadline time.Time) bool {
-	return c.Activated != nil && !c.Revoked && c.Expires != nil &&
-		c.Expires.After(now) && !c.Expires.After(deadline)
+// The card window is (now, now+168h] and includes otherwise eligible unbound cards.
+type cardExpiryWindow struct {
+	start, end time.Time
 }
 
-func buildDashboard(s State, now time.Time, q url.Values) Dashboard {
+func expiryWindowAt(now time.Time) cardExpiryWindow {
+	return cardExpiryWindow{start: now, end: now.Add(expiringWithinWindow)}
+}
+
+func (window cardExpiryWindow) contains(c Card) bool {
+	return c.Activated != nil && !c.Revoked && c.Expires != nil &&
+		c.Expires.After(window.start) && !c.Expires.After(window.end)
+}
+
+func buildDashboard(s State, now time.Time, q adminReadQuery) Dashboard {
 	d := dashboardFilters(s.QQ, q)
-	deadline := now.Add(expiringWithinWindow)
+	window := expiryWindowAt(now)
 	orders := map[string]bool{}
 	var filtered []Card
 	for i := len(s.Cards) - 1; i >= 0; i-- {
@@ -133,7 +139,7 @@ func buildDashboard(s State, now time.Time, q url.Values) Dashboard {
 			d.OrderRef != "" && c.SaleRef != d.OrderRef || d.Status != "" && st != d.Status || d.Channel != "" && c.Channel != d.Channel {
 			continue
 		}
-		c.ExpiringSoon = cardExpiringSoon(c, now, deadline)
+		c.ExpiringSoon = window.contains(c)
 		if d.ExpiringWithin != "" && !c.ExpiringSoon {
 			continue
 		}
@@ -154,17 +160,16 @@ func buildDashboard(s State, now time.Time, q url.Values) Dashboard {
 }
 
 func (d *Dashboard) addLinks() {
-	link := func(p, ap int) string {
+	link := func(p int) string {
 		v := d.cardFilterQuery()
 		v.Set("page", strconv.Itoa(p))
-		v.Set("ap", strconv.Itoa(ap))
 		return orderLink(v)
 	}
 	if d.Page > 1 {
-		d.Prev = link(d.Page-1, d.AuditPage)
+		d.Prev = link(d.Page-1)
 	}
 	if d.Page < d.Pages {
-		d.Next = link(d.Page+1, d.AuditPage)
+		d.Next = link(d.Page+1)
 	}
 	if d.AuditPage > 1 {
 		d.AuditPrev = d.AuditFilter.pageURL(d.AuditPage-1)

@@ -23,15 +23,15 @@ func TestDashboardFiltersAndPagination(t *testing.T) {
 		t.Fatal(e)
 	}
 	check(t, s, keys[0], "A", true, "")
-	d := buildDashboard(s.snapshot(), now, url.Values{})
+	d := buildDashboard(s.snapshot(), now, testAdminReadQuery(t, url.Values{}))
 	if d.Stats.Total != 27 || d.Stats.Active != 1 || d.Stats.Unused != 26 || d.Stats.ManualCents != 24750 || d.Stats.Orders != 1 || len(d.Cards) != 20 || d.Pages != 2 || d.Next == "" {
 		t.Fatal(d.Stats, d.Pages)
 	}
-	d = buildDashboard(s.snapshot(), now, url.Values{"q": {"ALPHA"}, "status": {"未激活"}, "channel": {"wechat"}, "page": {"999"}})
+	d = buildDashboard(s.snapshot(), now, testAdminReadQuery(t, url.Values{"q": {"ALPHA"}, "status": {"未激活"}, "channel": {"wechat"}, "page": {"999"}}))
 	if d.Count != 24 || d.Page != 2 || len(d.Cards) != 4 || d.Prev == "" || d.Next != "" {
 		t.Fatal(d.Count, d.Page)
 	}
-	d = buildDashboard(s.snapshot(), now, url.Values{"q": {"nonexistent"}, "page": {"-1"}})
+	d = buildDashboard(s.snapshot(), now, testAdminReadQuery(t, url.Values{"q": {"nonexistent"}, "page": {"-1"}}))
 	if d.Count != 0 || d.Page != 1 || len(d.Cards) != 0 {
 		t.Fatal(d)
 	}
@@ -130,7 +130,7 @@ func TestLegacyStateUpgrade(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	d := buildDashboard(s.snapshot(), time.Now(), url.Values{})
+	d := buildDashboard(s.snapshot(), time.Now(), testAdminReadQuery(t, url.Values{}))
 	if d.QQ != "123456789" || d.Count != 1 || d.Cards[0].SaleRef != "legacy-order" {
 		t.Fatal("legacy data lost")
 	}

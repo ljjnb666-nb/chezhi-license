@@ -64,6 +64,12 @@ func checkCardExpiryFilter(t *testing.T, s *Store) {
 		t.Fatal(err)
 	}
 	clock = now
+	if s.pg != nil {
+		state, _, err = s.readView(context.Background(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	w := Web{s, "secret", "csrf", "127.0.0.1:12345"}
 	call := func(method, path, role string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "http://"+w.host+path, nil)
@@ -96,13 +102,25 @@ func checkCardExpiryFilter(t *testing.T, s *Store) {
 	readPage := func(q url.Values) Dashboard {
 		t.Helper()
 		if s.pg == nil {
-			return buildDashboard(s.snapshot(), now, q)
+			return buildDashboard(s.snapshot(), now, testAdminReadQuery(t, q))
 		}
+		query := testAdminReadQuery(t, q)
 		v := View{Section: "cards", Now: now}
-		if err := s.pg.dashboardPage(context.Background(), &v, q); err != nil {
+		if err := s.pg.dashboardPage(context.Background(), &v, query); err != nil {
 			t.Fatal(err)
 		}
-		return v.Dashboard
+		want := buildDashboard(state, now, query)
+		got := v.Dashboard
+		if got.Count != want.Count || got.Page != want.Page || got.Pages != want.Pages ||
+			got.Prev != want.Prev || got.Next != want.Next || len(got.Cards) != len(want.Cards) {
+			t.Fatalf("Go/PG paging mismatch for %s: count %d/%d, page %d/%d", q.Encode(), got.Count, want.Count, got.Page, want.Page)
+		}
+		for i, card := range got.Cards {
+			if card.ID != want.Cards[i].ID || card.ExpiringSoon != want.Cards[i].ExpiringSoon {
+				t.Fatalf("Go/PG row or badge mismatch for %s at position %d", q.Encode(), i)
+			}
+		}
+		return got
 	}
 	checkPage := func(extra string, wantPage int, want []string) {
 		t.Helper()
@@ -133,7 +151,6 @@ func checkCardExpiryFilter(t *testing.T, s *Store) {
 		}
 		q.Set("page", strconv.Itoa(3-wantPage))
 		q.Set("status", "")
-		q.Set("ap", strconv.Itoa(d.AuditPage))
 		if pager.Query().Encode() != q.Encode() {
 			t.Fatalf("pagination lost filters: %s", link)
 		}
@@ -150,6 +167,13 @@ func checkCardExpiryFilter(t *testing.T, s *Store) {
 				t.Errorf("incorrect expiry badge on unfiltered page %s for %s", p, card.Prefix)
 			}
 		}
+	}
+	q, err := url.Parse(filter + "&status=" + url.QueryEscape("已解绑"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := readPage(q.Query()); d.Count != 1 || len(d.Cards) != 1 || d.Cards[0].Prefix != expected[0] {
+		t.Fatal("unbound card missing from composed read model")
 	}
 	page := call(http.MethodGet, filter+"&status="+url.QueryEscape("已解绑"), "viewer")
 	if page.Code != 200 || !strings.Contains(page.Body.String(), "匹配 1 张卡密") {

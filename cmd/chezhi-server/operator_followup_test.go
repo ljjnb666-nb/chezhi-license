@@ -66,8 +66,8 @@ func checkOperatorFollowup(t *testing.T, s *Store) {
 		v := View{Section: section, Now: now}
 		if s.pg == nil {
 			snapshot := s.snapshot()
-			v.Dashboard, v.Operations = buildDashboard(snapshot, now, query), buildOperations(snapshot, now, section, query)
-		} else if err := s.pg.dashboardPage(ctx, &v, query); err != nil {
+			v.Dashboard, v.Operations = buildDashboard(snapshot, now, testAdminReadQuery(t, query)), buildOperations(snapshot, now, section, testAdminReadQuery(t, query))
+		} else if err := s.pg.dashboardPage(ctx, &v, testAdminReadQuery(t, query)); err != nil {
 			t.Fatal(err)
 		}
 		return v
@@ -207,7 +207,7 @@ func TestPostgresRecoveryProjectionPage(t *testing.T) {
 	view := View{Section: "cards", Now: s.now(), Principal: Principal{Role: "owner", Name: "admin"}, CardRecoveryEnabled: true}
 	s.pg.db.SetMaxOpenConns(1)
 	pgExec(t, s, "SET ROLE "+quotedRole)
-	if err := s.pg.dashboardPage(ctx, &view, url.Values{"view": {"cards"}}); err != nil {
+	if err := s.pg.dashboardPage(ctx, &view, testAdminReadQuery(t, url.Values{"view": {"cards"}})); err != nil {
 		t.Fatal(err)
 	}
 	if len(view.Dashboard.Cards) != 20 || view.Dashboard.Count != 101 {
