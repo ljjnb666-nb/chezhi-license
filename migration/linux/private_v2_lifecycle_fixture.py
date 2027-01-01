@@ -23,7 +23,7 @@ from private_host_binding import HELPER_PATH
 from host_probe_fixture import relay_exchange
 from private_unix_fixture import root_command, PEER_UID, PEER_GID, SOCKET_DIR
 
-def main(root,*,monitored=False):
+def main(root,*,monitored=False,release_storage=None):
     project = base.fixture_scope(root, os.environ)
     source = os.environ["CHEZHI_PG_VOLUME"]
     env = {"PATH":"/usr/local/bin:/usr/bin:/bin", "LC_ALL":"C"}
@@ -84,10 +84,17 @@ def main(root,*,monitored=False):
     made_volume=made_socket=compose_started=made_helper_dir=False
     monitoring_dirs=[]
     settings=None
+    require(release_storage is None or monitored and release_storage in ("readonly","drafts"),
+            "monitored_release_fixture_mode")
+    release_dirs=[]
+    if release_storage:
+        from monitored_release_storage_fixture import fixed_directories, release_files
+        require(not os.path.lexists(fixed_directories(release_storage)[0][0]),"monitored_release_fixture_existing_root")
     if monitored:
         import cloud_monitoring_contract as monitoring
         require(not any(os.path.lexists(p) for p in monitoring.DIRECTORIES),"monitored_fixture_existing_paths")
-        settings=dict(here=here,env=env,actual={r.replace("_","-"):tag for r,tag in actual.items()})
+        settings=dict(here=here,env=env,actual={r.replace("_","-"):tag for r,tag in actual.items()},
+                      release_storage=release_storage)
     def snapshot(*, allow_partial=False, allow_upgrade_created=False, selected_manifest=None, selected_images=None):
         ids=run(["ps","-aq","--no-trunc","--filter",label]).splitlines()
         containers={}
@@ -187,6 +194,15 @@ print("private_helper_digest_verified")
                 root_command("/usr/bin/mkdir","-m","0750",directory)
                 monitoring_dirs.append(directory)
                 root_command("/usr/bin/chown",f"{owner}:65532",directory)
+        if release_storage:
+            for directory,owner,mode in fixed_directories(release_storage):
+                root_command("/usr/bin/mkdir","-m",mode,directory)
+                release_dirs.append(directory)
+                root_command("/usr/bin/chown",owner,directory)
+            input_fixture=root/"release-input-fixture"
+            input_fixture.write_bytes(b"synthetic malformed envelope\n")
+            envelope=release_files()[0]
+            root_command("/usr/bin/install","-m","0600","-o","65532","-g","65532",input_fixture,envelope)
         compose_started=True
         from private_v2_install_fixture import verify_install
         installation=verify_install(root,manifest,image_ids,run,compose,check_inputs,request,source,monitored=settings)
@@ -207,6 +223,12 @@ print("private_helper_digest_verified")
             else:
                 require(False,"monitored_fixture_legacy_gate")
             verify_owner_page(root,settings["profile"],installation[0],first["container_ids"],env,run,here)
+            if release_storage:
+                from monitored_release_storage_fixture import verify_release_mount_flags, verify_workspace
+                verify_release_mount_flags(first["container_ids"]["origin"],release_storage,run,
+                    lambda pid: root_command("/usr/bin/cat",Path("/proc")/pid/"mountinfo"))
+                verify_workspace(root,settings["profile"],first["container_ids"],env,create=True)
+                print("U3_REAL_RELEASE_"+release_storage.upper()+"_SIGNED_INSTALL_FIXED_MOUNTS PASS",flush=True)
             from monitored_operation_fixture import verify_operations
             verify_operations(root,settings,installation,first["container_ids"],source,env,here)
             return
@@ -396,6 +418,12 @@ print("private_helper_digest_verified")
             root_command("/usr/bin/rmdir",HELPER_PATH.parent)
         if compose_started:
             run(compose+["down"],timeout=90)
+        if release_dirs:
+            for path in release_files():
+                if path.parent in release_dirs:
+                    root_command("/usr/bin/rm","-f","--",path)
+            for directory in reversed(release_dirs):
+                root_command("/usr/bin/rmdir",directory)
         for directory in reversed(monitoring_dirs):
             # Only files owned by this disposable hosted fixture.
             for name in ("host-resources.json","controller-status.json","runtime-status.json"):
@@ -412,5 +440,7 @@ print("private_helper_digest_verified")
                 "private_v2_final_inventory")
 
 if __name__=="__main__":
-    require(len(sys.argv)==2 or len(sys.argv)==3 and sys.argv[2]=="--monitored","private_v2_fixture_args")
-    main(Path(sys.argv[1]),monitored=len(sys.argv)==3)
+    args=sys.argv[2:]
+    require(len(sys.argv)>=2 and args in ([],["--monitored"],["--monitored","readonly"],
+                                         ["--monitored","drafts"]),"private_v2_fixture_args")
+    main(Path(sys.argv[1]),monitored=bool(args),release_storage=args[1] if len(args)==2 else None)

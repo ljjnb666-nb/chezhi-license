@@ -99,6 +99,11 @@ def verify_upgrade(root,cfg,old_review,old,previous,system_id,run,*,host):
         commit=release["source_commit"],minimum_sequence=release["sequence"])
     compat=txn.record_digest(["fixture-monitored-same-schema",old.manifest_sha256,trust.sha(target)])
     old_checked,new,transition,changed=upgrade.transition(old_review,new_review,compat)
+    storage=old.data.get("release_storage")
+    require(new.data.get("release_storage")==storage,"monitored_fixture_upgrade_release_mode")
+    if storage:
+        from monitored_release_storage_fixture import capture, verify_rebuild_restore, verify_release_mount_flags
+        version_state=capture(storage)
     require(old_checked==old and changed==("origin",),"monitored_upgrade_fixture_transition")
     expected=dict(host_sha256=ctx["host_sha256"],database_sha256=ctx["database_sha256"],
         system_identifier=system_id,deployment_id=ctx["deployment_id"],transaction_id=secrets.token_hex(16),
@@ -262,6 +267,10 @@ def verify_upgrade(root,cfg,old_review,old,previous,system_id,run,*,host):
                     and all(ids[r]==old_ids[r] for r in driver.ROLES if r!="origin")
                     and healthy(len(driver.STEPS),ids),"monitored_upgrade_fixture_final")
             print("U3_REAL_MONITORED_SIGNED_UPGRADE_LOST_SWITCH_NO_REPLAY PASS",flush=True)
+            if storage:
+                verify_release_mount_flags(ids["origin"],storage,run,
+                    lambda pid: (Path("/proc")/pid/"mountinfo").read_bytes())
+                verify_rebuild_restore(root,new,ids,env,version_state)
             aid=secrets.token_hex(16)
             report_sha=txn.record_digest(["hosted-fixture-review",committed,ids])
             data=dict(schema=proof.SCHEMA,host_sha256=ctx["host_sha256"],deployment_id=ctx["deployment_id"],
