@@ -80,8 +80,14 @@ def verify_workspace(root, profile, ids, env, *, create=False, expect_draft=True
     require(('value="save"' in body)==(mode=="drafts") and 'value="review"' not in body,
             "monitored_release_fixture_visible_capability")
     if create:
+        if mode=="readonly":
+            account_status,_,account=request("/?view=account",cookie=cookie)
+            require(account_status==200,"monitored_release_fixture_account")
+            csrf=token(account,"logout_csrf")
+        else:
+            csrf=token(body,"csrf")
         status,headers,_=request(url,cookie=cookie,fields=dict(
-            action="save",csrf=token(body,"csrf"),channel="stable",revision="0",
+            action="save",csrf=csrf,channel="stable",revision="0",
             current_password=password,version="1.2.3",commit="a"*40,policy="normal"))
         if mode=="readonly":
             require(status==503,"monitored_release_fixture_readonly_save")
