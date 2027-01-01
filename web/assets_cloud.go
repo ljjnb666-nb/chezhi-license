@@ -28,7 +28,7 @@ var PurchaseHTML string
 //go:embed cloud/activate.html
 var ActivationHTML string
 
-// The login HTML keeps the pattern valid while the optional script lands separately.
+// The login HTML keeps the pattern valid when optional login assets are absent.
 //
 //go:embed cloud/login*
 var loginAssets embed.FS
@@ -45,5 +45,10 @@ func mustReadLoginHTML() string {
 
 var LoginJS = func() string {
 	data, _ := loginAssets.ReadFile("cloud/login-ui.js")
+	return string(data)
+}()
+
+var LoginBrandWebP = func() string {
+	data, _ := loginAssets.ReadFile("cloud/login-brand.webp")
 	return string(data)
 }()

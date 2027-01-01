@@ -126,7 +126,7 @@ func allowedRoute(r *http.Request, private bool) bool {
 	switch r.URL.Path {
 	case "/login":
 		return true
-	case "/login-ui.js":
+	case "/login-ui.js", "/login-brand.webp":
 		return cloudAdminGateway && r.Host != edgeHost && r.Method == http.MethodGet
 	case "/admin-ui.js", "/server.webmanifest", "/admin-preview/activate", "/admin-preview/purchase":
 		return r.Method == http.MethodGet

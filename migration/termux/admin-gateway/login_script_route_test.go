@@ -9,19 +9,28 @@ import (
 	"testing"
 )
 
-func TestLoginScriptGatewayRoute(t *testing.T) {
+func TestLoginAssetGatewayRoutes(t *testing.T) {
+	for _, asset := range []struct{ path, content, mimeType string }{
+		{"/login-ui.js", "void 0;", "application/javascript; charset=utf-8"},
+		{"/login-brand.webp", "fixture WebP response bytes", "image/webp"},
+	} {
+		t.Run(asset.path[1:], func(t *testing.T) {
+			checkLoginAssetGatewayRoute(t, asset.path, asset.content, asset.mimeType)
+		})
+	}
+}
+
+func checkLoginAssetGatewayRoute(t *testing.T, path, content, mimeType string) {
 	const host = "admin.fixture.invalid"
-	const path = "/login-ui.js"
 	const validAssertion = "fixture-access"
-	const script = "void 0;"
 	for _, mode := range []string{"access", "private"} {
 		t.Run(mode, func(t *testing.T) {
 			g := &gate{host: host, budget: make(chan struct{}, 1), proxy: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.RequestURI() != path || r.Method != http.MethodGet {
 					t.Errorf("unexpected proxy request: %s %s", r.Method, r.URL.RequestURI())
 				}
-				w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-				_, _ = w.Write([]byte(script))
+				w.Header().Set("Content-Type", mimeType)
+				_, _ = w.Write([]byte(content))
 			})}
 			assertion := validAssertion
 			if mode == "private" {
@@ -39,11 +48,12 @@ func TestLoginScriptGatewayRoute(t *testing.T) {
 				}
 				w := httptest.NewRecorder()
 				g.ServeHTTP(w, r)
-				if w.Code != status || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
+				if w.Code != status || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") ||
+					w.Header().Get("X-Content-Type-Options") != "nosniff" {
 					t.Fatalf("%s %s: got %d, want %d", method, target, w.Code, status)
 				}
-				if status == http.StatusOK && (w.Body.String() != script || w.Header().Get("Content-Type") != "application/javascript; charset=utf-8") {
-					t.Fatal("gateway did not pass through JavaScript")
+				if status == http.StatusOK && (w.Body.String() != content || w.Header().Get("Content-Type") != mimeType) {
+					t.Fatal("gateway did not preserve login asset body and content type")
 				}
 			}
 
@@ -57,7 +67,7 @@ func TestLoginScriptGatewayRoute(t *testing.T) {
 			for _, method := range []string{http.MethodPost, http.MethodHead, http.MethodPut, http.MethodDelete} {
 				check(method, path, host, assertion, true, http.StatusNotFound)
 			}
-			for _, target := range []string{path + "?x=1", path + "?", path + "/", "/%6cogin-ui.js", "https://" + host + path} {
+			for _, target := range []string{path + "?x=1", path + "?", path + "/", "/%6c" + path[2:], "https://" + host + path} {
 				check(http.MethodGet, target, host, assertion, true, http.StatusNotFound)
 			}
 			check(http.MethodGet, path, "foreign.fixture.invalid", assertion, true, http.StatusNotFound)

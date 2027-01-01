@@ -33,3 +33,4 @@ var LoginHTML string
 const CloudAdminUI = false
 
 const LoginJS = ""
+const LoginBrandWebP = ""

@@ -14,6 +14,7 @@
 !web/cloud/*.html
 !web/cloud/admin-ui.js
 !web/cloud/login-ui.js
+!web/cloud/login-brand.webp
 !database/
 !database/assets.go
 !database/postgres_*.sql

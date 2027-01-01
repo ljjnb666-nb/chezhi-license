@@ -59,6 +59,7 @@ func TestExactRoutesAndHeaderIsolation(t *testing.T) {
 		test("POST",p,host,"{}",nil,true,404)
 	}
 	test("GET","/login-ui.js",host,"",nil,true,404)
+	test("GET","/login-brand.webp",host,"",nil,true,404)
 	path:="/api/v2/licenses/renew"
 	test("GET",path,host,"",nil,true,405)
 	test("OPTIONS",path,host,"",nil,true,405)

@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func TestPrivateAdminTLSIdentityAndRouteBoundary(t *testing.T) {
 			t.Fatal(err)
 		}
 		template := &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "fixture"},
-			NotBefore: now.Add(-2*time.Hour), NotAfter: now.Add(time.Hour), BasicConstraintsValid: true,
+			NotBefore: now.Add(-2 * time.Hour), NotAfter: now.Add(time.Hour), BasicConstraintsValid: true,
 			IsCA: isCA, KeyUsage: x509.KeyUsageDigitalSignature}
 		if expired {
 			template.NotAfter = now.Add(-time.Minute)
@@ -66,33 +67,44 @@ func TestPrivateAdminTLSIdentityAndRouteBoundary(t *testing.T) {
 	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw})
 	pin := func(cert *x509.Certificate) []byte {
 		digest := sha256.Sum256(cert.Raw)
-		return []byte(hex.EncodeToString(digest[:])+"\n")
+		return []byte(hex.EncodeToString(digest[:]) + "\n")
 	}
 	host := "admin.fixture.invalid"
-	caPath, pinPath := filepath.Join(t.TempDir(), "ca"), filepath.Join(t.TempDir(), "pin")
-	if err := os.WriteFile(caPath, caPEM, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(pinPath, pin(leaf), 0600); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range []struct{ host, ca, pin string; access bool }{
-		{edgeHost, caPath, pinPath, false}, {host, caPath, pinPath, true},
-		{host, caPath, "", false}, {host, "", pinPath, false},
-	} {
-		if cfg, check, err := privateMode(args.host, args.access, args.ca, args.pin); err == nil || cfg != nil || check != nil {
-			t.Fatal("ambiguous/private phone configuration accepted")
+	t.Run("identity_file_permissions", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("requires POSIX file permissions")
 		}
-	}
-	cfg, check, err := privateMode(host, false, caPath, pinPath)
+		caPath, pinPath := filepath.Join(t.TempDir(), "ca"), filepath.Join(t.TempDir(), "pin")
+		if err := os.WriteFile(caPath, caPEM, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(pinPath, pin(leaf), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range []struct {
+			host, ca, pin string
+			access        bool
+		}{
+			{edgeHost, caPath, pinPath, false}, {host, caPath, pinPath, true},
+			{host, caPath, "", false}, {host, "", pinPath, false},
+		} {
+			if cfg, check, err := privateMode(args.host, args.access, args.ca, args.pin); err == nil || cfg != nil || check != nil {
+				t.Fatal("ambiguous/private phone configuration accepted")
+			}
+		}
+		if cfg, check, err := privateMode(host, false, caPath, pinPath); err != nil || cfg == nil || check == nil {
+			t.Fatal("valid private configuration", err)
+		}
+		if err := os.Chmod(pinPath, 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := privateMode(host, false, caPath, pinPath); err == nil {
+			t.Fatal("unprotected pin accepted")
+		}
+	})
+	cfg, check, err := privateIdentity(caPEM, pin(leaf))
 	if err != nil || cfg == nil || check == nil {
-		t.Fatal("valid private configuration", err)
-	}
-	if err := os.Chmod(pinPath, 0644); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := privateMode(host, false, caPath, pinPath); err == nil {
-		t.Fatal("unprotected pin accepted")
+		t.Fatal("valid private identity rejected", err)
 	}
 	for _, raw := range [][]byte{nil, []byte(strings.Repeat("0", 64)), []byte("wrong")} {
 		if _, _, err := privateIdentity(caPEM, raw); err == nil {
@@ -122,7 +134,7 @@ func TestPrivateAdminTLSIdentityAndRouteBoundary(t *testing.T) {
 		}
 		tr := &http.Transport{TLSClientConfig: clientTLS}
 		defer tr.CloseIdleConnections()
-		client := &http.Client{Transport: tr, Timeout: 5*time.Second}
+		client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
 		body := ""
 		if method == http.MethodPost {
 			body = "csrf=fixture"
@@ -156,9 +168,11 @@ func TestPrivateAdminTLSIdentityAndRouteBoundary(t *testing.T) {
 		}
 	}
 	run(cfg, check, &valid, "GET", "/login", "", "", 200)
-	run(cfg, check, &valid, "GET", "/login-ui.js", "", "", 200)
-	run(cfg, check, &valid, "GET", "/login-ui.js", "", "forged", 403)
-	run(cfg, check, nil, "GET", "/login-ui.js", "", "", 0)
+	for _, path := range []string{"/login-ui.js", "/login-brand.webp"} {
+		run(cfg, check, &valid, "GET", path, "", "", 200)
+		run(cfg, check, &valid, "GET", path, "", "forged", 403)
+		run(cfg, check, nil, "GET", path, "", "", 0)
+	}
 	run(cfg, check, &valid, "POST", "/login", "https://"+host, "", 200)
 	run(cfg, check, &valid, "POST", "/login", "https://foreign.invalid", "", 403)
 	run(cfg, check, &valid, "GET", "/login", "", "forged", 403)
@@ -167,7 +181,10 @@ func TestPrivateAdminTLSIdentityAndRouteBoundary(t *testing.T) {
 	for _, cert := range []*tls.Certificate{nil, &other, &foreign} {
 		run(cfg, check, cert, "GET", "/login", "", "", 0)
 	}
-	for _, item := range []struct{ leaf *x509.Certificate; cert *tls.Certificate }{
+	for _, item := range []struct {
+		leaf *x509.Certificate
+		cert *tls.Certificate
+	}{
 		{expiredLeaf, &expired}, {unconstrainedLeaf, &unconstrained},
 	} {
 		c, v, err := privateIdentity(caPEM, pin(item.leaf))
