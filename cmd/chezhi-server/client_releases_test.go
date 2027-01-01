@@ -130,7 +130,7 @@ func TestClientReleasePageChineseAndUnconfiguredGuidance(t *testing.T) {
 		want []string
 	}{
 		{"unconfigured", []clientReleaseView{{Channel: "stable", State: "无有效签名清单"}, {Channel: "internal", State: "无有效签名清单"}}, []string{"正式发布", "内部测试", "版本与签名状态", "版本草稿暂不可用", "保存版本草稿", "没有分发回执不能视为已发布"}},
-		{"readonly", []clientReleaseView{{Channel: "stable", State: "有有效签名清单", Active: true, Digest: strings.Repeat("a", 64), Sequence: 8}}, []string{"有有效签名清单", "版本草稿暂不可用"}},
+		{"readonly", []clientReleaseView{{Channel: "stable", State: "有有效签名清单", Active: true, clientVersionCatalogView: clientVersionCatalogView{Digest: strings.Repeat("a", 64), Sequence: 8}}}, []string{"有有效签名清单", "版本草稿暂不可用"}},
 		{"empty-configured", []clientReleaseView{{Channel: "stable", State: "无有效签名清单", Draft: &releaseDraft{}, DraftEnabled: true}}, []string{"尚未创建版本草稿", "保存草稿", "保存不会发布更新"}},
 		{"missing-root", nil, []string{"版本管理尚未配置"}},
 	} {

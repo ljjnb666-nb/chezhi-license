@@ -62,8 +62,27 @@ func readClientReleaseHistory(root, channel string, now time.Time) *releaseHisto
 	return readClientReleaseHistoryPage(root, channel, now, 1)
 }
 
+func releaseHistoryPath(channel string, number int) string {
+	return "/?view=client-releases&history=" + channel + "&page=" + strconv.Itoa(number)
+}
+
 func releaseHistoryLink(channel string, number int) string {
-	return "/?view=client-releases&history=" + channel + "&page=" + strconv.Itoa(number) + "#release-" + channel
+	return releaseHistoryPath(channel, number) + "#release-" + channel
+}
+
+func releaseHistoryEntryURL(channel string) string {
+	anchor := releaseHistoryAnchor(channel)
+	if anchor == "" {
+		return ""
+	}
+	return releaseHistoryPath(channel, 1) + "#" + anchor
+}
+
+func releaseHistoryAnchor(channel string) string {
+	if channel != "stable" && channel != "internal" {
+		return ""
+	}
+	return "release-history-" + channel
 }
 
 // Page immutable revision filenames before reading or verifying contents.
