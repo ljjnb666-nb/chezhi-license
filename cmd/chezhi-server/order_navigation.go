@@ -19,10 +19,6 @@ func exactOrderURL(ref string) string {
 	return orderLink(url.Values{"view": {"orders"}, "order_exact": {ref}})
 }
 
-func (c Card) OrderURL() string {
-	return exactOrderURL(c.SaleRef)
-}
-
 func validOrderNavigationRef(ref string) bool {
 	return utf8.ValidString(ref) && validOrderRef(ref)
 }

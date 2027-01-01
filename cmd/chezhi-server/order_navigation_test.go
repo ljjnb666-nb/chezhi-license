@@ -75,7 +75,7 @@ func checkOrderNavigation(t *testing.T, s *Store) {
 			t.Fatalf("invalid mutation URL: %s", d.CardActionURL())
 		}
 	}
-	exact := countOrders(parse((Card{SaleRef: ref}).OrderURL()))
+	exact := countOrders(parse(newCardPageRow(Card{SaleRef: ref}).OrderURL()))
 	if exact.Count != 1 || len(exact.Orders) != 1 || exact.Orders[0].Ref != ref || exact.Orders[0].Count != 1 {
 		t.Fatalf("exact results: %+v", exact)
 	}

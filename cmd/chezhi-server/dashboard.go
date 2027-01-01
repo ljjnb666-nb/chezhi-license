@@ -46,7 +46,7 @@ type Dashboard struct {
 	AuditFilter                                           AuditFilter
 	CardOrderContext                                      url.Values
 	Stats                                                 Stats
-	Cards                                                 []Card
+	Cards                                                 []cardPageRow
 	Audits                                                []Audit
 	QQ                                                    string
 	Q, Status, Channel, OrderRef                          string
@@ -139,8 +139,7 @@ func buildDashboard(s State, now time.Time, q adminReadQuery) Dashboard {
 			d.OrderRef != "" && c.SaleRef != d.OrderRef || d.Status != "" && st != d.Status || d.Channel != "" && c.Channel != d.Channel {
 			continue
 		}
-		c.ExpiringSoon = window.contains(c)
-		if d.ExpiringWithin != "" && !c.ExpiringSoon {
+		if d.ExpiringWithin != "" && !window.contains(c) {
 			continue
 		}
 		if d.Q != "" && !strings.Contains(strings.ToLower(c.Prefix), strings.ToLower(d.Q)) && !strings.Contains(strings.ToLower(c.SaleRef), strings.ToLower(d.Q)) {
@@ -153,7 +152,7 @@ func buildDashboard(s State, now time.Time, q adminReadQuery) Dashboard {
 	d.Page, d.Pages = pageNum(q.Get("page"), d.Count)
 	start := (d.Page - 1) * 20
 	end := min(start+20, len(filtered))
-	d.Cards = filtered[start:end]
+	d.Cards = cardPageRows(filtered[start:end], window)
 	d.readLocalAudit(s, q.Get("ap"))
 	d.addLinks()
 	return d

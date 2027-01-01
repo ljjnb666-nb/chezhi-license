@@ -31,31 +31,18 @@ func projectDeviceSummaries(v *View) {
 	if v.Principal.Role != "owner" || v.Principal.Name != "admin" {
 		return
 	}
-	set := func(c *Card) {
-		if c.BindingState() == "bound" {
-			c.DeviceSummary = c.Device[:12]
-		}
-	}
 	switch v.Section {
 	case "cards":
 		for i := range v.Dashboard.Cards {
-			set(&v.Dashboard.Cards[i])
+			row := &v.Dashboard.Cards[i]
+			row.DeviceSummary = row.devicePrefix
 		}
 	case "devices":
 		for i := range v.Operations.Devices {
-			set(&v.Operations.Devices[i].Card)
+			row := &v.Operations.Devices[i].Card
+			row.DeviceSummary = row.devicePrefix
 		}
 	}
-}
-
-func (c Card) BindingState() string {
-	if len(c.Device) == 64 && stateHex.MatchString(c.Device) {
-		return "bound"
-	}
-	if c.Activated != nil {
-		return "unbound"
-	}
-	return "never_bound"
 }
 
 func (w Web) projectRecoveryStates(ctx context.Context, v *View) {
@@ -76,7 +63,11 @@ func (w Web) projectRecoveryStates(ctx context.Context, v *View) {
 			// Only use the metadata as a hint. Reveal POST still verifies and audits.
 			ctx, cancel := context.WithTimeout(ctx, time.Second)
 			defer cancel()
-			if states, err := w.s.pg.cardRecoveryStates(ctx, cards); err == nil {
+			ids := make([]string, len(cards))
+			for i, card := range cards {
+				ids[i] = card.ID
+			}
+			if states, err := w.s.pg.cardRecoveryStates(ctx, ids); err == nil {
 				for i := range cards {
 					cards[i].RecoveryState = states[cards[i].ID]
 				}
@@ -89,13 +80,9 @@ func (w Web) projectRecoveryStates(ctx context.Context, v *View) {
 	}
 }
 
-func (p *postgresStore) cardRecoveryStates(ctx context.Context, cards []Card) (map[string]string, error) {
-	if len(cards) > 20 {
+func (p *postgresStore) cardRecoveryStates(ctx context.Context, ids []string) (map[string]string, error) {
+	if len(ids) > 20 {
 		return nil, errDatabase
-	}
-	ids := make([]string, 0, len(cards))
-	for _, card := range cards {
-		ids = append(ids, card.ID)
 	}
 	active, err := p.cardVault.vault.ActiveID()
 	if err != nil {

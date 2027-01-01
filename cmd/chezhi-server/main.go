@@ -35,7 +35,7 @@ var purchaseHTML = webassets.PurchaseHTML
 var purchasePage = template.Must(template.New("purchase").Parse(purchaseHTML))
 
 var activationHTML = webassets.ActivationHTML
-var funcs = template.FuncMap{"plan": plan, "when": when, "localTime": localTime, "status": cardStatus, "money": money, "unitMoney": func(c int) string { return money(int64(c)) }, "channel": channelName, "auditLabel": auditLabel, "roleLabel": roleLabel, "viewAllowed": viewAllowed, "actionAllowed": actionAllowed, "cloudReleaseTime": cloudReleaseTime}
+var funcs = template.FuncMap{"plan": plan, "when": when, "localTime": localTime, "status": cardPageStatus, "money": money, "unitMoney": func(c int) string { return money(int64(c)) }, "channel": channelName, "auditLabel": auditLabel, "roleLabel": roleLabel, "viewAllowed": viewAllowed, "actionAllowed": actionAllowed, "cloudReleaseTime": cloudReleaseTime}
 var page = newAdminPage()
 
 func newAdminPage() *template.Template {

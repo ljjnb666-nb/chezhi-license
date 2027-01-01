@@ -85,7 +85,7 @@ func checkOperatorFollowup(t *testing.T, s *Store) {
 		d.Cards[0].BindingState() != "bound" || len(d.Cards[0].DeviceSummary) != 12 {
 		t.Fatal("same-prefix card or device summary mismatch")
 	}
-	if unbound := (Card{Activated: &now}); unbound.BindingState() != "unbound" {
+	if unbound := newCardPageRow(Card{Activated: &now}); unbound.BindingState() != "unbound" {
 		t.Fatal("wrong unbound card state")
 	}
 	viewer := project("cards", u.Query())
@@ -224,7 +224,7 @@ func TestPostgresRecoveryProjectionPage(t *testing.T) {
 	}
 	t.Logf("20 projections × 20 cards from 101-card fixture: %s", time.Since(started))
 	legacyID := license.HashKey(legacy[0])[:24]
-	view.Dashboard.Cards = []Card{{ID: legacyID}}
+	view.Dashboard.Cards = []cardPageRow{{ID: legacyID}}
 	w.projectRecoveryStates(ctx, &view)
 	if view.Dashboard.Cards[0].RecoveryState != "missing" {
 		t.Fatal("legacy card absent from the vault must be marked missing")

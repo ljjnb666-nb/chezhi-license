@@ -136,10 +136,7 @@ func readCardsPage(ctx context.Context, tx *sql.Tx, now time.Time, d *Dashboard,
 			return errDatabase
 		}
 		cards, err := queryCards(ctx, tx, " WHERE c.id=$1", d.InspectorCardID)
-		d.Cards, d.Count, d.Page, d.Pages = cards, len(cards), 1, 1
-		for i := range d.Cards {
-			d.Cards[i].ExpiringSoon = window.contains(d.Cards[i])
-		}
+		d.Cards, d.Count, d.Page, d.Pages = cardPageRows(cards, window), len(cards), 1, 1
 		return err
 	}
 	const from = ` FROM chezhi_cards c JOIN chezhi_orders o USING(ref)`
@@ -159,11 +156,8 @@ func readCardsPage(ctx context.Context, tx *sql.Tx, now time.Time, d *Dashboard,
 		return errDatabase
 	}
 	d.Page, d.Pages = pageNum(q.Get("page"), d.Count)
-	var err error
-	d.Cards, err = queryCards(ctx, tx, filter+" ORDER BY c.position DESC LIMIT 20 OFFSET $7", append(args, (d.Page-1)*20)...)
-	for i := range d.Cards {
-		d.Cards[i].ExpiringSoon = window.contains(d.Cards[i])
-	}
+	cards, err := queryCards(ctx, tx, filter+" ORDER BY c.position DESC LIMIT 20 OFFSET $7", append(args, (d.Page-1)*20)...)
+	d.Cards = cardPageRows(cards, window)
 	d.addLinks()
 	return err
 }
@@ -180,7 +174,7 @@ func readDevicesPage(ctx context.Context, tx *sql.Tx, now time.Time, o *Operatio
 		return err
 	}
 	for _, c := range cards {
-		o.Devices = append(o.Devices, DeviceRow{Card: c, State: cardStatus(c, now)})
+		o.Devices = append(o.Devices, DeviceRow{Card: newCardPageRow(c), State: cardStatus(c, now)})
 	}
 	o.addLinks("devices")
 	return nil

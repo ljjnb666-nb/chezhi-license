@@ -15,7 +15,7 @@ type OrderRow struct {
 	Cents                           int64
 }
 type DeviceRow struct {
-	Card  Card
+	Card  cardPageRow
 	State string
 }
 type TrendDay struct {
@@ -104,8 +104,11 @@ func buildOperations(s State, now time.Time, section string, q adminReadQuery) O
 				v.Revoked++
 			}
 		}
-		if section == "devices" && c.Device != "" && (o.State == "" || cardStatus(c, now) == o.State) && (match(c.Prefix) || match(c.SaleRef)) {
-			o.Devices = append(o.Devices, DeviceRow{Card: c, State: cardStatus(c, now)})
+		if section == "devices" && c.Device != "" && (match(c.Prefix) || match(c.SaleRef)) {
+			state := cardStatus(c, now)
+			if o.State == "" || state == o.State {
+				o.Devices = append(o.Devices, DeviceRow{Card: newCardPageRow(c), State: state})
+			}
 		}
 	}
 	for i := range o.Trend {
