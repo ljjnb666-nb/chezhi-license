@@ -598,6 +598,7 @@ document.querySelectorAll('[data-status-ring]').forEach(ring => {
         wrap.append(dt, dd);
         dl.appendChild(wrap);
       };
+      const orderUrl = row.dataset.orderUrl || row.querySelector('[data-inspect-card]')?.dataset.orderUrl || '';
       addRow('套餐', planText);
       addRow('订单编号', orderRef, { mono: true, href: orderRef ? '/?view=cards&order_ref=' + encodeURIComponent(orderRef) : '' });
       addRow('付款 / 单价', payText);
@@ -611,6 +612,11 @@ document.querySelectorAll('[data-status-ring]').forEach(ring => {
 
       // Mirror real row actions via native button click delegation (preserves CSRF & confirm-dialog).
       inspActions.textContent = '';
+      if (orderUrl) {
+        const oa = document.createElement('a');
+        oa.className = 'button secondary'; oa.href = orderUrl; oa.textContent = '查看原订单';
+        inspActions.appendChild(oa);
+      }
       const revealBtn = row.querySelector('.card-recovery-form button[name="confirmed"]');
       if (revealBtn) {
         const b = document.createElement('button');
